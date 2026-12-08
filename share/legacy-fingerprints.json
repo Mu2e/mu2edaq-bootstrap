@@ -1,0 +1,205 @@
+{
+  "1ba9a28d3958e487d5828c37ee885374cc48d2bdb2b90ef5607256eb2ca2d6b3": {
+    "commit": "f64d4e9",
+    "date": "2026-09-10",
+    "installed_as": ".bashrc",
+    "path": "login/bashrc",
+    "source": "mu2edaq-shifter-tools"
+  },
+  "2584c4ba8b0d2a52d94023f420b7e356a1b1a3f2291ad5eba06683d58c48570d": {
+    "commit": "b5c84d4",
+    "date": "2026-06-30",
+    "installed_as": ".bash_logout",
+    "path": "login/bash_logout",
+    "source": "mu2edaq-shifter-tools"
+  },
+  "3935cfbac241376cce74254acfc87540473921e34398ec42b57e33c0b67a9322": {
+    "commit": "f64d4e9",
+    "date": "2026-09-10",
+    "installed_as": ".bash_profile",
+    "path": "login/bash_profile",
+    "source": "mu2edaq-shifter-tools"
+  },
+  "437772bd0c948e1a749af9a7447637dc0999daf95970f5d0419ae7c60dc00904": {
+    "commit": "b5c84d4",
+    "date": "2026-06-30",
+    "installed_as": ".profile",
+    "path": "login/profile",
+    "source": "mu2edaq-shifter-tools"
+  },
+  "45e2ed5116dda5b48fd4e6778b21da922731c0d94ad11da7d21d7071fcdf2d0e": {
+    "commit": "73796a4",
+    "date": "2026-06-30",
+    "installed_as": ".bashrc",
+    "path": "login/bashrc",
+    "source": "mu2edaq-shifter-tools"
+  },
+  "4764e2431716ce2e93dcc02aa40d9713b5ffbfaff4739491be146407ce21cdfe": {
+    "commit": "bc8b831",
+    "date": "2026-07-06",
+    "installed_as": ".bashrc",
+    "path": "login/bashrc",
+    "source": "mu2edaq-shifter-tools"
+  },
+  "4cdf731379452c11c1f9b40dc577b75e927b721e457333e47162bc25129cfe6c": {
+    "commit": "404067a",
+    "date": "2024-04-29",
+    "installed_as": ".bashrc",
+    "path": "dotFiles/.bashrc",
+    "source": "Bootstrap"
+  },
+  "64af7f60ddb32d3f826818b11089054f14ece99b1b0e03b3c4aaaba171f1b123": {
+    "commit": "f8abdb6",
+    "date": "2022-12-12",
+    "installed_as": ".bash_profile",
+    "path": "dotFiles/.bash_profile",
+    "source": "Bootstrap"
+  },
+  "68ed0aa72521908bf1d438a83b0d261de59e5133eb273870942f35e5ccfe43b2": {
+    "commit": "b5c84d4",
+    "date": "2026-06-30",
+    "installed_as": ".bashrc",
+    "path": "login/bashrc",
+    "source": "mu2edaq-shifter-tools"
+  },
+  "76f0aca5f7110cfd912ddccdbf4d8f31922ae4a427feac6a23b528954f4f17ad": {
+    "commit": "73796a4",
+    "date": "2026-06-30",
+    "installed_as": ".bash_profile",
+    "path": "login/bash_profile",
+    "source": "mu2edaq-shifter-tools"
+  },
+  "85a9b0bbc722392402f4c62098a69e8ed0992bf2e2303bdfb53440ed4e9e5c6c": {
+    "commit": "591e2c5",
+    "date": "2024-04-29",
+    "installed_as": ".bashrc",
+    "path": "dotFiles/.bashrc",
+    "source": "Bootstrap"
+  },
+  "96cffeb141d776950a7f48f7c87f95598c32259512728b695a2fd0b2f23ca27d": {
+    "commit": "e8a8e18",
+    "date": "2022-04-06",
+    "installed_as": ".bash_profile",
+    "path": "dotFiles/.bash_profile",
+    "source": "Bootstrap"
+  },
+  "9b589df340a57313d812d1293ac69f626187f141b5a1071f0d813c80ac7a5cfe": {
+    "commit": "c4daa75",
+    "date": "2024-04-26",
+    "installed_as": ".bashrc",
+    "path": "dotFiles/.bashrc",
+    "source": "Bootstrap"
+  },
+  "a2d209c8fcdcb5acb144857ec4c86786753947f85cd5c508de4bb5bd521df265": {
+    "commit": "f64d4e9",
+    "date": "2026-09-10",
+    "installed_as": ".aliases",
+    "path": "login/aliases",
+    "source": "mu2edaq-shifter-tools"
+  },
+  "a7605bb86fcb5e9940ee921a38904849a1ec871d34bcccebac4d1a4ea9cd8793": {
+    "commit": "56cc1db",
+    "date": "2026-06-30",
+    "installed_as": ".aliases",
+    "path": "login/aliases",
+    "source": "mu2edaq-shifter-tools"
+  },
+  "a7ac4b4852bd0069dc809e027e7f958daa48d4f8dab0350f8b7ddb6b4f166a98": {
+    "commit": "b5c84d4",
+    "date": "2026-06-30",
+    "installed_as": ".bash_profile",
+    "path": "login/bash_profile",
+    "source": "mu2edaq-shifter-tools"
+  },
+  "ab49e31a95860c3134fce8e6420f6d28bea422151a73c167cef7f76b33b89cde": {
+    "commit": "e8a8e18",
+    "date": "2022-04-06",
+    "installed_as": ".bashrc",
+    "path": "dotFiles/.bashrc",
+    "source": "Bootstrap"
+  },
+  "af5a7e3e94ce51de74d621c7582798cbe80ecf5beaebcd4c587de6110522856b": {
+    "commit": "3ad34eb",
+    "date": "2026-09-10",
+    "installed_as": ".bashrc",
+    "path": "login/bashrc",
+    "source": "mu2edaq-shifter-tools"
+  },
+  "c042d7f4cbb077d30ede236f5f8ba68e183d6187e8abf31ef7da37ad427ce315": {
+    "commit": "165fc27",
+    "date": "2022-12-12",
+    "installed_as": ".bashrc",
+    "path": "dotFiles/.bashrc",
+    "source": "Bootstrap"
+  },
+  "c39f0b30ed32808b4241037a93d66e58da94186c3ccf32413d0756f71a9cd602": {
+    "commit": "1b0cf3c",
+    "date": "2026-10-28",
+    "installed_as": ".bashrc",
+    "path": "login/bashrc",
+    "source": "mu2edaq-shifter-tools"
+  },
+  "d157b709da5d6838dc59b7f065825285e2752d1debb28da04d9cccc62950037e": {
+    "commit": "56cc1db",
+    "date": "2026-06-30",
+    "installed_as": ".bashrc",
+    "path": "login/bashrc",
+    "source": "mu2edaq-shifter-tools"
+  },
+  "d33949dfc64efb33c081428e2cf9d5d17aa982102e9586eb1681687b4548960f": {
+    "commit": "1b0cf3c",
+    "date": "2026-10-28",
+    "installed_as": ".aliases",
+    "path": "login/aliases",
+    "source": "mu2edaq-shifter-tools"
+  },
+  "d74dc7c7311a6e9c14802f1e719be3d7268a99df8b7d29d1a0e5c2583cf723b1": {
+    "commit": "404067a",
+    "date": "2024-04-29",
+    "installed_as": ".bash_profile",
+    "path": "dotFiles/.bash_profile",
+    "source": "Bootstrap"
+  },
+  "dba99f749e17fe8bdef932d22700cd68a48c88ad4a48b89766714dc472daa796": {
+    "commit": "3ad34eb",
+    "date": "2026-09-10",
+    "installed_as": ".bash_profile",
+    "path": "login/bash_profile",
+    "source": "mu2edaq-shifter-tools"
+  },
+  "dd8bf998c5f11330c6313772c2d463ff9a6fc2bd688b58a4baa53968afe087f7": {
+    "commit": "e1c03fd",
+    "date": "2026-06-30",
+    "installed_as": ".bash_profile",
+    "path": "login/bash_profile",
+    "source": "mu2edaq-shifter-tools"
+  },
+  "ea681b176401561b2d2bf9ef77e79536dd9586d55a39a0392b720e74994d7b9f": {
+    "commit": "8e2f3d4",
+    "date": "2026-06-30",
+    "installed_as": ".bashrc",
+    "path": "login/bashrc",
+    "source": "mu2edaq-shifter-tools"
+  },
+  "ec3609b66a27d3f7066013826eeb518feb0d876c3bdfe6f3006ea0bc1bc9c70b": {
+    "commit": "e47f05a",
+    "date": "2024-04-26",
+    "installed_as": ".bash_profile",
+    "path": "dotFiles/.bash_profile",
+    "source": "Bootstrap"
+  },
+  "f03c0c5db93af5cc3a59a8d2853f38883b6768ab0103de09deaff962e432925b": {
+    "commit": "e47f05a",
+    "date": "2024-04-26",
+    "installed_as": ".bashrc",
+    "path": "dotFiles/.bashrc",
+    "source": "Bootstrap"
+  },
+  "f15d3034bd1b039d818c59938f9ba2fd6abcc2a98dc1cdba08dffae035ee7e2e": {
+    "commit": "550ff80",
+    "date": "2026-07-01",
+    "installed_as": ".aliases",
+    "path": "login/aliases",
+    "source": "mu2edaq-shifter-tools"
+  }
+}
