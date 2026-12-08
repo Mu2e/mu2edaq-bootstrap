@@ -18,6 +18,7 @@ the system expects (~/.bashrc sources /etc/bashrc, ~/.bash_profile sources ~/.ba
 
 import collections
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -186,8 +187,11 @@ def test_noninteractive_leaves_no_driver_state(tmp_path):
                         and n not in allowed)
         assert leaked == [], (kind, leaked)
         assert ("_mu2edaq_sh_done" in names) == (kind != "bash"), kind
+        # the system may define aliases (EL /etc/bashrc -> profile.d/colorgrep.sh): none of ours
         aliases = tail.split("END")[0]
-        assert aliases.strip() == "", (kind, aliases)
+        ours = set(a1.LEGACY_ALIASES + a1.TOOL_ALIASES + a1.IDENTITY_NAMES + ("exit", "logout"))
+        names = {re.sub(r"^(alias |')", "", l).split("=", 1)[0] for l in aliases.splitlines() if "=" in l}
+        assert not names & ours, (kind, sorted(names & ours))
     r = run_shell("bash", home, ". ~/.bashrc; declare -F | grep -E ' (exit|logout|_mu2edaq_[a-z_]+)$' || echo none")
     assert r.out == "none\n"
     r = run_shell("dash", home, ". ~/.profile; command -v _mu2edaq_noexit; command -v _mu2edaq_after || echo gone")

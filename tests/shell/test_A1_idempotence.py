@@ -22,7 +22,7 @@ def snapshot(tag):
     """sh code printing one line A1:<tag>=<state> with the variables, the alias names and the count
     of functions, the same way in bash and dash."""
     vars_part = "|".join('${%s-<unset>}' % v for v in STATE_VARS)
-    return ('printf "A1:%s=%%s|%%s\\n" "%s" "$(alias | sed "s/^alias //; s/=.*//" | sort | tr "\\n" ",")"'
+    return ('printf "A1:%s=%%s|%%s\\n" "%s" "$(alias | sed "s/^alias //; s/^\'//; s/=.*//" | sort | tr "\\n" ",")"'
             % (tag, vars_part))
 
 

@@ -51,8 +51,12 @@ def report(names=NAMES, variables=VARS):
     for n in names:
         parts.append('case $(type %s 2>/dev/null) in *function*) echo "A1:type.%s=function";; '
                      '*alias*) echo "A1:type.%s=alias";; *) echo "A1:type.%s=none";; esac' % (n, n, n, n))
-        parts.append('if _a1v=$(alias %s 2>/dev/null); then _a1v=${_a1v#alias }; _a1v=${_a1v#%s=}; '
-                     'eval "_a1v=$_a1v"; printf "A1:alias.%%s=%%s\\n" %s "$_a1v"; fi' % (n, n, n))
+        # "alias NAME" prints  alias NAME='v' (bash), NAME='v' (dash 0.5.11, bash --posix) or
+        # 'NAME=v' (dash 0.5.13, EL10): unquote the way each one needs.
+        parts.append('if _a1v=$(alias %s 2>/dev/null); then _a1v=${_a1v#alias }; '
+                     'case $_a1v in %s=*) _a1v=${_a1v#%s=}; eval "_a1v=$_a1v" ;; '
+                     '*) eval "_a1v=$_a1v"; _a1v=${_a1v#%s=} ;; esac; '
+                     'printf "A1:alias.%%s=%%s\\n" %s "$_a1v"; fi' % (n, n, n, n, n))
     return "; ".join(parts)
 
 
@@ -423,8 +427,9 @@ def test_reset_and_envreset(home, tmp_path):
     path = "%s:%s" % (fake, layout.BASE_PATH)
     r, _got, _ = _run(MODES[0], home, tmp_path, "reset -q", extra={"PATH": path})
     assert r.out.endswith("external-reset -q\n\x1b[3J"), repr(r.out)
-    r, _got, _ = _run(MODES[0], home, tmp_path, "envreset; echo not-reached",
-                      extra={"SHELL": str(fake / "fakeshell"), "DISPLAY": ":7", "TERM": "xterm"}, name="e")
+    # SHELL is set in the command: EL's /etc/bashrc sets SHELL=/bin/bash in non-login shells
+    r, _got, _ = _run(MODES[0], home, tmp_path, "SHELL=%s; envreset; echo not-reached" % a1.sq(fake / "fakeshell"),
+                      extra={"DISPLAY": ":7", "TERM": "xterm"}, name="e")
     lines = r.out.split("argv=")[1].splitlines()
     assert lines[0] == "--login"
     env = dict(l.split("=", 1) for l in lines[1:] if "=" in l)

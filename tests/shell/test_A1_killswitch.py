@@ -67,6 +67,17 @@ def _run_entry(entry, home, tmp_path, extra=None, interactive=True):
     return run_shell(kind, home, SHOW, interactive=interactive, login=login, env=env), env
 
 
+def _seen_host(entry, home, tmp_path):
+    """The short host name the stub of this entry sees. The tests pass HOSTNAME=HOST..., but EL's
+    /etc/profile sets HOSTNAME again in login shells (to the real name, as in production)."""
+    _id, kind, login, _extra = entry
+    if kind == "dash" and login and not _dash_reads_profile(home):
+        pytest.skip("this platform's /etc/profile stops dash -l before ~/.profile (EL9/EL10)")
+    env = _env(entry, home, tmp_path, {"MU2EDAQ_DOTFILES_DISABLE": "1"})
+    r = run_shell(kind, home, 'h=${HOSTNAME:-}; echo "A1:H=${h%%.*}"', login=login, env=env)
+    return a1.kv_lines(r.out).get("H") or HOST
+
+
 def _safe_lines(err):
     return [l for l in err.splitlines() if l.startswith("mu2edaq-dotfiles: SAFE MODE")]
 
@@ -88,8 +99,9 @@ def test_switch_selects_safe_mode_with_one_line(entry, switch, tmp_path):
     if entry[1] == "posix" and a1.bash_version() < (4,):
         pytest.skip("bash 3.2 --posix -i reads ~/.bashrc, not $ENV (covered by test_A1_platform)")
     home = _home(tmp_path)
+    host = _seen_host(entry, home, tmp_path)
     for name in switch[2]:
-        (home / ".mu2edaq" / name).write_text("")
+        (home / ".mu2edaq" / name.replace(HOST, host)).write_text("")
     r, _env_used = _run_entry(entry, home, tmp_path, switch[1])
     got = a1.kv_lines(r.out)
     assert _safe_lines(r.err) == [a1.SAFE_LINE % switch[3]], r
