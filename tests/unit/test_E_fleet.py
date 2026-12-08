@@ -84,7 +84,7 @@ def test_remote_command_runs_in_sandbox_home(fleet, tmp_path):
 
 
 def test_exec_sh_s_payload_on_stdin(fleet):
-    # the shell reads its commands from stdin unbuffered, so "read" gets the line after it
+    # the fake ssh hands stdin to "exec /bin/sh -s", like sshd
     payload = (b'echo "__MU2EDAQ_BEGIN__ n1 mu2eshift"\n'
                b'getent passwd mu2eshift | cut -d: -f1,3,6\n'
                b'read -r line; echo "rest-of-stdin:$line"\n'
@@ -96,7 +96,14 @@ def test_exec_sh_s_payload_on_stdin(fleet):
     begin = lines.index("__MU2EDAQ_BEGIN__ n1 mu2eshift")
     home = sandbox_home(fleet["FAKE_FLEET"], MGR, "mu2eshift")
     assert lines[begin + 1] == "mu2eshift:55438:%s" % home
-    assert lines[begin + 2] == "rest-of-stdin:more input for the payload"
+    # bash (/bin/sh on EL and macOS) reads a non-seekable "-s" script byte by byte, so "read" gets
+    # the next line; dash (/bin/sh on Debian/Ubuntu CI runners) reads stdin in blocks and has
+    # already consumed it. Payloads must never rely on unread stdin (B's here-document transport
+    # does not); this only documents the difference.
+    if os.path.basename(os.path.realpath("/bin/sh")) == "dash":
+        assert lines[begin + 2] == "rest-of-stdin:"
+    else:
+        assert lines[begin + 2] == "rest-of-stdin:more input for the payload"
     assert lines[-1] == "__MU2EDAQ_END__ n1 mu2eshift rc=0"
 
 
