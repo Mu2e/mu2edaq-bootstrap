@@ -97,20 +97,13 @@ done
 
 LC_ALL=C
 export LC_ALL
-_tmp=
-
-# shellcheck disable=SC2317,SC2329 # invoked by the EXIT trap
-_cleanup() {
-  [ -z "$_tmp" ] || rm -rf "$_tmp"
-}
-trap _cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
 # _finish STATUS EXIT [MESSAGE]: print the report (text or JSON) and exit.
 #   STATUS is clean, drift, no-release, manifest-missing, manifest-corrupt, outside-home,
-#   no-hash-tool or no-home. The drift lines are in $_tmp/sorted when STATUS is drift.
+#   no-hash-tool or no-home. The drift lines are in $_out when STATUS is drift.
 _finish() {
   _f_status=$1
   _f_exit=$2
@@ -118,9 +111,7 @@ _finish() {
     printf '%s: %s\n' "$_me" "$3" >&2
   fi
   _f_lines=
-  if [ "$_f_status" = drift ] && [ -s "$_tmp/sorted" ]; then
-    _f_lines=$(cat "$_tmp/sorted")
-  fi
+  [ "$_f_status" != drift ] || _f_lines=${_out:-}
   if [ -z "$_json" ]; then
     [ -z "$_f_lines" ] || printf '%s\n' "$_f_lines"
     exit "$_f_exit"
@@ -160,11 +151,20 @@ EOF
   exit "$_f_exit"
 }
 
-_hp=$(cd -P "$_home" 2>/dev/null && pwd -P) || _hp=
-[ -n "$_hp" ] || _finish no-home 4 "home $_home is not a directory"
+_corrupt() {
+  _finish manifest-corrupt 4 "manifest corrupt: run mu2edaq-dotfiles repair"
+}
+
+# Physical paths through "cd -P" and $PWD (no subshell: this runs in every interactive start).
+_hp=
+_rp=
+_out=
+cd -P -- "$_home" 2>/dev/null || _finish no-home 4 "home $_home is not a directory"
+_hp=$PWD
 _target=${_rel:-$_hp/.mu2edaq/current}
-_rp=$(cd -P "$_target" 2>/dev/null && pwd -P) || _rp=
-[ -n "$_rp" ] || _finish no-release 4 "no release at $_target (missing or dangling): run mu2edaq-dotfiles repair"
+cd -P -- "$_target" 2>/dev/null ||
+  _finish no-release 4 "no release at $_target (missing or dangling): run mu2edaq-dotfiles repair"
+_rp=$PWD
 case $_rp in
   "$_hp"/?*) ;;
   *) _finish outside-home 4 "release $_rp is not inside the home $_hp" ;;
@@ -180,88 +180,87 @@ elif command -v shasum >/dev/null 2>&1; then
 else
   _finish no-hash-tool 4 "neither sha256sum nor shasum is installed"
 fi
-_tmp=$(mktemp -d "${TMPDIR:-/tmp}/mu2edaq-integrity.XXXXXX") || _tmp=
-[ -n "$_tmp" ] || _finish no-home 4 "cannot create a temporary directory"
-: >"$_tmp/out"
+cd "$_hp" || _finish no-home 4 "cannot enter the home $_hp"
 
-# 1. Validate the MANIFEST: "<64 hex>  <path>", path in the INTERFACES 0 charset, relative, no
-#    empty, "." or ".." components. Lines naming never-scanned paths are dropped.
-#    $_tmp/valid gets "<hash> <path>" lines.
-if ! awk -v out="$_tmp/valid" '
-  {
-    line = $0
-    if (length(line) < 67 || substr(line, 65, 2) != "  ") exit 3
-    h = substr(line, 1, 64)
-    p = substr(line, 67)
-    if (h ~ /[^0-9a-f]/) exit 3
-    if (p ~ /[^-A-Za-z0-9._\/@+]/) exit 3
-    if (p ~ /^\// || p ~ /\/$/ || p ~ /\/\//) exit 3
-    if (("/" p "/") ~ /\/\.\.?\//) exit 3
-    if (p ~ /^\.mu2edaq\/(local|state|gnupg|backups|packages)(\/|$)/) next
-    if (p == ".mu2edaq/secrets.env" || p == ".mu2edaq/dotfiles.env") next
-    if (p ~ /\.local(\/|$)/) next
-    print h " " p > out
-  }
-  END { close(out) }
-' "$_manifest"; then
-  _finish manifest-corrupt 4 "manifest corrupt: run mu2edaq-dotfiles repair"
-fi
-[ -f "$_tmp/valid" ] || : >"$_tmp/valid"
-
-# 2. Regular readable files are hashed in one run; anything else is missing.
+# 1. Validate the MANIFEST with builtins: "<64 hex>  <path>", the path in the INTERFACES 0
+#    charset, relative, without empty, "." or ".." components; one bad line makes it corrupt.
+#    Lines naming never-scanned paths are dropped unread. Regular readable files become the
+#    positional parameters (hashed in one run); anything else is missing at once, unopened.
+#    _valid gets "<hash> <path> <h|m>" lines (h: hashed, m: reported missing already).
+_valid=
+_missing=
 set --
-: >"$_tmp/hashed"
-while IFS=' ' read -r _h _p; do
-  if [ -f "$_hp/$_p" ] && [ -r "$_hp/$_p" ]; then
+while IFS= read -r _l || [ -n "$_l" ]; do
+  _h=${_l%%"  "*}
+  _p=${_l#*"  "}
+  if [ "$_h  $_p" != "$_l" ] || [ ${#_h} -ne 64 ]; then _corrupt; fi
+  case $_h in *[!0-9a-f]*) _corrupt ;; esac
+  case $_p in '' | /* | */ | *//* | *[!A-Za-z0-9._/@+-]*) _corrupt ;; esac
+  case /$_p/ in */./* | */../*) _corrupt ;; esac
+  case $_p in
+    .mu2edaq/local | .mu2edaq/local/* | .mu2edaq/state | .mu2edaq/state/* | .mu2edaq/gnupg | \
+      .mu2edaq/gnupg/* | .mu2edaq/backups | .mu2edaq/backups/* | .mu2edaq/packages | \
+      .mu2edaq/packages/* | .mu2edaq/secrets.env | .mu2edaq/dotfiles.env | *.local | *.local/*)
+      continue ;;
+  esac
+  if [ -f "$_p" ] && [ -r "$_p" ]; then
     set -- "$@" "$_p"
-    printf '%s %s\n' "$_h" "$_p" >>"$_tmp/hashed"
+    _valid="$_valid$_h $_p h$_df_nl"
   else
-    printf 'missing %s\n' "$_p" >>"$_tmp/out"
+    _valid="$_valid$_h $_p m$_df_nl"
+    _missing="${_missing}missing $_p$_df_nl"
   fi
-done <"$_tmp/valid"
-: >"$_tmp/actual"
-if [ $# -gt 0 ]; then
-  (cd "$_hp" && _hash "$@") >"$_tmp/actual" 2>/dev/null
-fi
-awk -v actual="$_tmp/actual" '
-  BEGIN {
-    while ((getline line < actual) > 0)
-      if (length(line) > 66 && substr(line, 65, 2) == "  ") got[substr(line, 67)] = substr(line, 1, 64)
-  }
-  {
-    if (!($2 in got)) print "missing " $2
-    else if (got[$2] != $1) print "modified " $2
-  }
-' "$_tmp/hashed" >>"$_tmp/out"
+done <"$_manifest"
 
-# 3. Unexpected files in the release directories that the login code sources or runs.
-set --
-for _d in sh.d csh.d functions.d host.d account.d init lib libexec bin; do
-  [ -d "$_rp/$_d" ] && set -- "$@" "$_rp/$_d"
-done
-if [ $# -gt 0 ]; then
-  find "$@" ! -type d -print >"$_tmp/found" 2>/dev/null
-  awk -v pre="$_hp/" -v valid="$_tmp/valid" '
-    BEGIN {
-      while ((getline line < valid) > 0) {
-        split(line, f, " ")
-        listed[f[2]] = 1
-      }
+# _scan: the non-directories in the release directories that login code sources or runs.
+_scan() {
+  set --
+  for _d in sh.d csh.d functions.d host.d account.d init lib libexec bin; do
+    [ -d "$_rp/$_d" ] && set -- "$@" "$_rp/$_d"
+  done
+  [ $# -eq 0 ] || find "$@" ! -type d -print 2>/dev/null
+}
+
+# 2. One awk pass: the missing lines and ~/.tcshrc go straight through; then come the MANIFEST
+#    entries, the hashes and the scanned files, each after a marker line ("#" never starts a
+#    path or a hash). The result is sorted by path, then status.
+_out=$(
+  {
+    printf '%s' "$_missing"
+    if [ -e .tcshrc ] || [ -L .tcshrc ]; then
+      printf 'unexpected .tcshrc\n'
+    fi
+    printf '#valid\n%s' "$_valid"
+    printf '#actual\n'
+    [ $# -eq 0 ] || _hash "$@" 2>/dev/null
+    printf '#found\n'
+    _scan
+  } | awk -v pre="$_hp/" '
+    $0 == "#valid" { sec = 1; next }
+    $0 == "#actual" { sec = 2; next }
+    $0 == "#found" { sec = 3; next }
+    sec == 0 { print; next }
+    sec == 1 { want[$2] = $1; hashed[$2] = ($3 == "h"); next }
+    sec == 2 {
+      if (length($0) > 66 && substr($0, 65, 2) == "  ") got[substr($0, 67)] = substr($0, 1, 64)
+      next
     }
-    {
+    sec == 3 {
       p = $0
       if (index(p, pre) == 1) p = substr(p, length(pre) + 1)
-      if (p ~ /\.local(\/|$)/) next
-      if (!(p in listed)) print "unexpected " p
+      if (p !~ /\.local(\/|$)/ && !(p in want)) print "unexpected " p
+      next
     }
-  ' "$_tmp/found" >>"$_tmp/out"
-fi
-if [ -e "$_hp/.tcshrc" ] || [ -L "$_hp/.tcshrc" ]; then
-  printf 'unexpected .tcshrc\n' >>"$_tmp/out"
-fi
-
-sort -t ' ' -k2,2 -k1,1 "$_tmp/out" >"$_tmp/sorted"
-if [ -s "$_tmp/sorted" ]; then
+    END {
+      for (p in want) {
+        if (!hashed[p]) continue
+        if (!(p in got)) print "missing " p
+        else if (got[p] != want[p]) print "modified " p
+      }
+    }
+  ' | sort -t ' ' -k2,2 -k1,1
+)
+if [ -n "$_out" ]; then
   _finish drift 1
 fi
 _finish clean 0
