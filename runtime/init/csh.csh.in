@@ -1,0 +1,94 @@
+# mu2edaq-bootstrap init/csh.csh: the csh/tcsh driver (stream A2), sourced by ~/.cshrc.
+#
+# Rendered at install: @RT@ becomes this release's absolute directory. Contract:
+# docs/INTERFACES.md sections 3, 4, 5 and 7; docs/DESIGN.md B.2, B.4 and B.12.
+#
+# Every csh invocation reads ~/.cshrc, so everything outside the interactive branches also runs
+# for scp, sftp, rsync and "ssh host cmd": builtins only, nothing forks, nothing reads stdin.
+# Interactive means $?prompt and a terminal on stdin (tcsh also sets prompt when it reads its
+# commands from a pipe). The stub sources this file with "< /dev/null >& /dev/null" when the
+# shell is not interactive, so the test below agrees with the stub's.
+#
+#  1. Knobs (INTERFACES 5): environment > ~/.mu2edaq/dotfiles.env > generated/env.csh >
+#     lib/knobs.csh. dotfiles.env is applied in interactive shells only, before everything
+#     else, because csh can parse it only through the mu2edaq-dotenv helper (a fork).
+#  2. ENV phase: csh.d/[01][0-9]-*.csh, then ~/.mu2edaq/local/env.csh.
+#  3. Interactive shells only: generated/config.csh and the remaining built-in knob defaults,
+#     INSTALLED.csh, csh.d/[2-8][0-9]-*.csh, then ~/.mu2edaq/local/interactive.csh.
+#  4. TAIL: mu2edaq-tail --shell=csh --login=0 once per process, in interactive non-login shells
+#     only. Login shells run it from init/login.csh, which ~/.login sources after this file.
+# Each fragment goes through lib/frag.csh (readable regular file, SKIP, TRACE). The fragment
+# globs are expanded with nonomatch set and noglob unset, and both are restored before any
+# fragment runs.
+# tcsh has no error containment: an error in any sourced file unwinds every enclosing "source"
+# up to the startup reader, so the rest of ~/.cshrc and all of ~/.login are skipped (silently in a
+# non-interactive shell, whose command still runs). The managed fragments are written and tested
+# not to fail; _mu2edaq_frag, when still set at the prompt, names the file that failed.
+set _mu2edaq_rt='@RT@'
+set _mu2edaq_drv_i=0
+if ($?prompt) then
+  if (-t 0) set _mu2edaq_drv_i=1
+endif
+
+# 1. Knobs.
+if ($_mu2edaq_drv_i == 1) then
+  if ($?home) then
+    if (-r "$home/.mu2edaq/dotfiles.env") then
+      if (-x "$_mu2edaq_rt/libexec/mu2edaq-dotenv") then
+        eval "`'$_mu2edaq_rt/libexec/mu2edaq-dotenv' --csh '$home/.mu2edaq/dotfiles.env' < /dev/null`"
+      endif
+    endif
+  endif
+endif
+if (-r "$_mu2edaq_rt/generated/env.csh") source "$_mu2edaq_rt/generated/env.csh"
+if (-r "$_mu2edaq_rt/lib/knobs.csh") source "$_mu2edaq_rt/lib/knobs.csh"
+
+# 2. ENV phase.
+set _mu2edaq_drv_nm=$?nonomatch
+set _mu2edaq_drv_ng=$?noglob
+set nonomatch
+unset noglob
+set _mu2edaq_drv_l=("$_mu2edaq_rt"/csh.d/[01][0-9]-*.csh)
+if ($_mu2edaq_drv_ng == 1) set noglob
+if ($_mu2edaq_drv_nm == 0) unset nonomatch
+if ($?home) then
+  set _mu2edaq_drv_l=($_mu2edaq_drv_l:q "$home/.mu2edaq/local/env.csh")
+endif
+if (-r "$_mu2edaq_rt/lib/frag.csh") then
+  foreach _mu2edaq_drv_f ($_mu2edaq_drv_l:q)
+    source "$_mu2edaq_rt/lib/frag.csh"
+  end
+endif
+
+# 3. Interactive phase.
+if ($_mu2edaq_drv_i == 1) then
+  if (-r "$_mu2edaq_rt/generated/config.csh") source "$_mu2edaq_rt/generated/config.csh"
+  set _mu2edaq_kb_all=1
+  if (-r "$_mu2edaq_rt/lib/knobs.csh") source "$_mu2edaq_rt/lib/knobs.csh"
+  unset _mu2edaq_kb_all
+  if (-r "$_mu2edaq_rt/INSTALLED.csh") source "$_mu2edaq_rt/INSTALLED.csh"
+  set _mu2edaq_drv_nm=$?nonomatch
+  set _mu2edaq_drv_ng=$?noglob
+  set nonomatch
+  unset noglob
+  set _mu2edaq_drv_l=("$_mu2edaq_rt"/csh.d/[2-8][0-9]-*.csh)
+  if ($_mu2edaq_drv_ng == 1) set noglob
+  if ($_mu2edaq_drv_nm == 0) unset nonomatch
+  if ($?home) then
+    set _mu2edaq_drv_l=($_mu2edaq_drv_l:q "$home/.mu2edaq/local/interactive.csh")
+  endif
+  if (-r "$_mu2edaq_rt/lib/frag.csh") then
+    foreach _mu2edaq_drv_f ($_mu2edaq_drv_l:q)
+      source "$_mu2edaq_rt/lib/frag.csh"
+    end
+  endif
+
+  # 4. TAIL, last.
+  if (! $?loginsh) then
+    if (! $?_mu2edaq_tail_done) then
+      set _mu2edaq_tail_done=1
+      if (-x "$_mu2edaq_rt/libexec/mu2edaq-tail") "$_mu2edaq_rt/libexec/mu2edaq-tail" --shell=csh --login=0
+    endif
+  endif
+endif
+unset _mu2edaq_drv_* _mu2edaq_frag

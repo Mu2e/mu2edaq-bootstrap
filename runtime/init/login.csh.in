@@ -1,0 +1,40 @@
+# mu2edaq-bootstrap init/login.csh: the csh/tcsh login driver (stream A2), sourced by ~/.login.
+#
+# Rendered at install: @RT@ becomes this release's absolute directory. Contract:
+# docs/INTERFACES.md sections 3 and 4; docs/DESIGN.md B.2 and B.12.
+# ~/.login sources this file only after ~/.cshrc ran init/csh.csh in normal mode, so the knobs
+# are already resolved in this shell.
+#  1. Re-apply the ENV phase: csh.d/[01][0-9]-*.csh again, idempotent by contract (for csh
+#     builds or system files that change the path between ~/.cshrc and ~/.login). Builtins
+#     only. ~/.mu2edaq/local/env.csh is not run twice: it already ran from init/csh.csh, and
+#     a user file need not be idempotent.
+#  2. Interactive login shells: the TAIL, mu2edaq-tail --shell=csh --login=1, once per process
+#     and last. A non-interactive login shell is sourced silently and runs no helper.
+set _mu2edaq_rt='@RT@'
+
+# 1. ENV phase again.
+set _mu2edaq_drv_nm=$?nonomatch
+set _mu2edaq_drv_ng=$?noglob
+set nonomatch
+unset noglob
+set _mu2edaq_drv_l=("$_mu2edaq_rt"/csh.d/[01][0-9]-*.csh)
+if ($_mu2edaq_drv_ng == 1) set noglob
+if ($_mu2edaq_drv_nm == 0) unset nonomatch
+if (-r "$_mu2edaq_rt/lib/frag.csh") then
+  foreach _mu2edaq_drv_f ($_mu2edaq_drv_l:q)
+    source "$_mu2edaq_rt/lib/frag.csh"
+  end
+endif
+
+# 2. TAIL, last, in interactive shells ($?prompt and a terminal on stdin).
+set _mu2edaq_drv_i=0
+if ($?prompt) then
+  if (-t 0) set _mu2edaq_drv_i=1
+endif
+if ($_mu2edaq_drv_i == 1) then
+  if (! $?_mu2edaq_tail_done) then
+    set _mu2edaq_tail_done=1
+    if (-x "$_mu2edaq_rt/libexec/mu2edaq-tail") "$_mu2edaq_rt/libexec/mu2edaq-tail" --shell=csh --login=1
+  endif
+endif
+unset _mu2edaq_drv_* _mu2edaq_frag
