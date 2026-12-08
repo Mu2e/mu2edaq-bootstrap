@@ -1,0 +1,19 @@
+#!/bin/sh
+# Test stub of libexec/mu2edaq-identity (stream A3; INTERFACES section 7), used by the stream A1
+# tests. Contract followed: "--sh|--csh identity <user>|--clear|'' . krb <id>|--group|--back|--list .
+# vault-login . whoami". For identity, krb and vault-login it prints eval-able code that records
+# the arguments in A1_IDENTITY; for whoami it prints a report line on stdout (the wrapper must not
+# eval it). One line per call goes to $A1_STUB_LOG. Control: A1_IDENTITY_RC (the code is printed
+# first, then the helper fails: the wrapper must not evaluate it).
+log=${A1_STUB_LOG:-/dev/null}
+printf 'mu2edaq-identity %s\n' "$*" >>"$log"
+[ "${1:-}" = --sh ] || { echo "mu2edaq-identity: --sh or --csh is required" >&2; exit 2; }
+shift
+sub=${1:-}
+[ "$#" -eq 0 ] || shift
+case $sub in
+  identity | krb | vault-login) printf "export A1_IDENTITY='%s %s';\n" "$sub" "$*" ;;
+  whoami) printf 'whoami-stub %s\n' "$*" ;;
+  *) printf 'mu2edaq-identity: unknown subcommand %s\n' "$sub" >&2; exit 2 ;;
+esac
+exit "${A1_IDENTITY_RC:-0}"

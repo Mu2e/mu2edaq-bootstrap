@@ -1,0 +1,35 @@
+#!/bin/sh
+# Test stub of libexec/mu2edaq-session (stream A3; INTERFACES sections 7 and 10), used by the
+# stream A1 tests. Contract followed: "--sh|--csh [--login]"; stdout carries only eval-able
+# code, messages go to stderr; exit 0. One line per call goes to $A1_STUB_LOG:
+#   mu2edaq-session <args> tty=<0|1|2 that are terminals>
+# Like the real helper it ignores HUP, INT, QUIT and TSTP (the Kerberos critical section).
+# Controls: A1_SESSION_RC (exit status; the code is printed first, as a crashing helper might),
+# A1_SESSION_CODE (replaces the printed code), A1_SESSION_SLEEP (seconds, before printing).
+trap '' HUP INT QUIT TSTP
+log=${A1_STUB_LOG:-/dev/null}
+ttys=
+[ -t 0 ] && ttys=${ttys}0
+[ -t 1 ] && ttys=${ttys}1
+[ -t 2 ] && ttys=${ttys}2
+printf 'mu2edaq-session %s tty=%s\n' "$*" "${ttys:--}" >>"$log"
+mode=
+login=0
+for a do
+  case $a in
+    --sh | --csh) mode=${a#--} ;;
+    --login) login=1 ;;
+    *) printf 'mu2edaq-session: unknown argument %s\n' "$a" >&2; exit 2 ;;
+  esac
+done
+[ "$mode" = sh ] || { echo "mu2edaq-session: --sh or --csh is required" >&2; exit 2; }
+if [ -n "${A1_SESSION_SLEEP:-}" ]; then
+  echo "A1-SESSION-SLEEPING" >&2
+  sleep "$A1_SESSION_SLEEP"
+fi
+if [ -n "${A1_SESSION_CODE+set}" ]; then
+  printf '%s\n' "$A1_SESSION_CODE"
+else
+  printf "export A1_SESSION='login=%s';\n" "$login"
+fi
+exit "${A1_SESSION_RC:-0}"

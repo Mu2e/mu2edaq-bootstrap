@@ -1,0 +1,21 @@
+#!/bin/sh
+# Test stub of libexec/mu2edaq-tail (stream A5; INTERFACES section 7), used by the stream A1 tests.
+# Contract followed: "--shell=bash|sh|csh --login=0|1". One line per call goes to $A1_STUB_LOG:
+#   mu2edaq-tail <args> tty=<which of fds 0 1 2 are terminals>
+# and "TAIL-STUB <args>" is printed on stdout (the real tail talks to the terminal), so tests
+# can check that it ran last. Controls: A1_TAIL_RC (exit status), A1_TAIL_SLEEP (seconds).
+log=${A1_STUB_LOG:-/dev/null}
+ttys=
+[ -t 0 ] && ttys=${ttys}0
+[ -t 1 ] && ttys=${ttys}1
+[ -t 2 ] && ttys=${ttys}2
+printf 'mu2edaq-tail %s tty=%s\n' "$*" "${ttys:--}" >>"$log"
+for a do
+  case $a in
+    --shell=bash | --shell=sh | --shell=csh | --login=0 | --login=1) ;;
+    *) printf 'mu2edaq-tail: unknown argument %s\n' "$a" >&2; exit 2 ;;
+  esac
+done
+if [ -n "${A1_TAIL_SLEEP:-}" ]; then sleep "$A1_TAIL_SLEEP"; fi
+printf 'TAIL-STUB %s\n' "$*"
+exit "${A1_TAIL_RC:-0}"
