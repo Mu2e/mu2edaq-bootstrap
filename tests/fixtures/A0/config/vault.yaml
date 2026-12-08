@@ -1,0 +1,7 @@
+# A0 test fixture: consistent with defaults.yaml (the renderer cross-checks these keys).
+vault:
+  addr: "https://vault.example.org:8200"
+  kv_mount: fixture
+  auth_path: auth/fixture/login
+  login_at_session_start: true
+  secrets_enabled: true

@@ -1,0 +1,36 @@
+# A0 test fixture (tests/unit/test_A0_render_config.py, golden output in ../golden/generated).
+# Every knob is defined; values differ from the built-in defaults in runtime/lib/core.sh where
+# the type allows it, so tests/shell/test_A0_core.py can tell the generated layer from the
+# built-in layer. Exercises the three $HOME forms, an int scalar and SKIP in the env section.
+env:
+  PATH_PREPEND: "~/.local/fixture-bin"
+  PATH_APPEND: "${HOME}/fixture-bin:/opt/fixture/bin"
+  MANPATH_PREPEND: "$HOME/fixture-man"
+  SKIP: "13-none"
+interactive:
+  TRACE: "0"
+  BANNER: always
+  KRB: "off"
+  KRB_GROUP_KINIT: always
+  KRB_PURGE_SHARED: person
+  KRB_KEYTAB_DIR: "$HOME/.krb5-fixture"
+  KRB_FALLBACK_KEYTAB: fixture.keytab
+  KRB_PRINCIPAL: ""
+  KRB_REALM: EXAMPLE.ORG
+  KRB_TIMEOUT: 11
+  IDENTITY_AUTO: "off"
+  IDENTITY_BIND: "off"
+  VAULT_ADDR: "https://vault.example.org:8200"
+  VAULT_KV_MOUNT: fixture
+  VAULT_AUTH_PATH: auth/fixture/login
+  VAULT_LOGIN: "on"
+  VAULT_SECRETS: "on"
+  VAULT_TIMEOUT: "7"
+  UPDATE_MODE: notify
+  UPDATE_REMOTE: "https://example.org/fixture.git"
+  UPDATE_INTERVAL_H: "12"
+  UPDATE_RETRY_H: "2"
+  PROMPT_TIMEOUT: "9"
+  SNOOZE_H: "48"
+  INTEGRITY: "off"
+  SECRETS_FILE: "~/.mu2edaq/fixture-secrets.env"

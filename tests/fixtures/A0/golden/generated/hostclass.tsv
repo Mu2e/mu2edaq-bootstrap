@@ -1,0 +1,5 @@
+box-mgr-*	mgr	shared
+box-a[0-9]*	alpha-class	alpha
+box-a?x	alpha-class	alpha
+box-m*	mgr	shared
+*	other	shared

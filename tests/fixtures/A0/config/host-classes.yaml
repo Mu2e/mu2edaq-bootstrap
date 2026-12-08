@@ -1,0 +1,11 @@
+# A0 test fixture: rule order matters (box-mgr-01 must be mgr although box-m* comes later),
+# a class used by two rules, and a default class that no rule names.
+classes:
+  - {class: mgr,         patterns: [box-mgr-*]}
+  - {class: alpha-class, patterns: ["box-a[0-9]*", "box-a?x"]}
+  - {class: mgr,         patterns: [box-m*]}
+default_class: other
+ssh_class:
+  mgr: shared
+  alpha-class: alpha
+  other: shared

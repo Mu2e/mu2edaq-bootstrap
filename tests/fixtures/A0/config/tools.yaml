@@ -1,0 +1,9 @@
+# A0 test fixture: a fully specified tarball tool, a detect-only tool with an empty
+# min_version, and a tarball tool whose fields are still TBD.
+tools:
+  zz: {required: false, min_version: "1.2", method: tarball, version: "1.2.3",
+       url: "https://example.org/dl/zz-1.2.3-linux-amd64.tar.gz",
+       sha256: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+       bin_relpath: "zz-1.2.3/bin/zz"}
+  aa: {required: true, min_version: "", method: none}
+  mm: {required: false, min_version: "0.4", method: tarball, version: TBD, url: TBD, sha256: TBD, bin_relpath: TBD}

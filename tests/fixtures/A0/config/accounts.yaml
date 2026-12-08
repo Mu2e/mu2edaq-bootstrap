@@ -1,0 +1,6 @@
+# A0 test fixture: unsorted on purpose (accounts.tsv is sorted), an explicit keytab identity,
+# and an empty expected_on list.
+accounts:
+  zeta:  {kind: expert,  expected_on: [mgr, alpha-class], keytab: ""}
+  alpha: {kind: shifter, expected_on: [], keytab: "alpha-svc"}
+  mid:   {kind: console, expected_on: [alpha-class], keytab: ""}

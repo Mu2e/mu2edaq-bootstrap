@@ -1,0 +1,5 @@
+# A0 test fixture: fictional service principals, unsorted.
+realm: EXAMPLE.ORG
+group_principals:
+- svc-b/host/box.example.org@EXAMPLE.ORG
+- svc-a/host/box.example.org@EXAMPLE.ORG

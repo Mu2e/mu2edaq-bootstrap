@@ -1,0 +1,4 @@
+# A0 test fixture: fictional people only (public repo); a space and non-ASCII letters in a name.
+people:
+  zmuller: {name: "Zoë Müller", email: zm@example.org}
+  jdoe:    {name: "Jane Doe", email: jdoe@example.org}

@@ -1,0 +1,2 @@
+svc-a/host/box.example.org@EXAMPLE.ORG
+svc-b/host/box.example.org@EXAMPLE.ORG

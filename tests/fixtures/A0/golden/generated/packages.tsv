@@ -1,0 +1,2 @@
+pkg-a	https://example.org/pkg-a.git	-	./install.sh	-	-
+pkg-b	https://example.org/pkg-b.git	v1.0.0	./install.sh --yes	mkdir -p "$HOME/.config/x" && cp a "$HOME/.config/x/a"	pkg-b --version

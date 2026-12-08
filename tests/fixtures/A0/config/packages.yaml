@@ -1,0 +1,13 @@
+# A0 test fixture: a released package with a post_install that contains shell quoting, and an
+# unreleased one (ref TBD) without the optional commands.
+packages:
+  pkg-b:
+    repo: https://example.org/pkg-b.git
+    ref: v1.0.0
+    install_cmd: "./install.sh --yes"
+    post_install: "mkdir -p \"$HOME/.config/x\" && cp a \"$HOME/.config/x/a\""
+    status_cmd: "pkg-b --version"
+  pkg-a:
+    repo: https://example.org/pkg-a.git
+    ref: TBD
+    install_cmd: ./install.sh

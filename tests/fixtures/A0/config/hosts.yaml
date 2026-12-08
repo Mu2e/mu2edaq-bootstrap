@@ -1,0 +1,5 @@
+# A0 test fixture: overlapping groups (box-a1x is in alpha and beta), bracket and ? globs.
+groups:
+  zeta-grp: [box-z*]
+  beta:     [box-b*, box-a1*]
+  alpha:    ["box-a[0-9]*", box-mgr-*]
