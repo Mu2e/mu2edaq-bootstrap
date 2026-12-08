@@ -1,0 +1,259 @@
+# H-06 classifier corpus: realistic OpenSSH client stderr as the fleet tools see it
+# ("ssh -F <run cfg> [-J <jump_user>@<jump>] <login>@<host> 'exec /bin/sh -s'", LogLevel INFO).
+#
+# Sources: OpenSSH 8.7p1 (EL9.0-9.5, prints kex_exchange_identification at error level), 9.9p1 (EL9.6+), 10.x
+# (macOS). Lines marked "captured" were produced by the real clients against loopback ports (OpenSSH 10.5p1 on
+# macOS and 9.9p1 in almalinux9-dev, 2026-12-08); the others follow the clients' message formats in sshconnect.c,
+# sshconnect2.c, channels.c, packet.c and mux.c. ssh terminates its messages with CRLF.
+#
+# Fields: id, rc (ssh exit status; 255 = ssh's own error), timed_out (executor killed it), stderr, expect.
+cases:
+  # ---------------------------------------------------------------- ok: the remote command ran
+  - id: ok-silent
+    rc: 0
+    stderr: ""
+    expect: ok
+  - id: ok-known-hosts-note
+    rc: 0
+    stderr: "Warning: Permanently added 'mu2e-trk-01.fnal.gov' (ED25519) to the list of known hosts.\r\n"
+    expect: ok
+  - id: ok-payload-failed-with-scary-stderr
+    # the payload's own stderr; ssh exited with the payload's status, so ssh itself succeeded
+    rc: 3
+    stderr: "mu2etrk@mu2e-trk-01.fnal.gov: Permission denied (gssapi-keyex,gssapi-with-mic).\nConnection refused\n"
+    expect: ok
+  - id: ok-nologin-shell
+    rc: 1
+    stderr: "This account is currently not available.\r\n"
+    expect: ok
+
+  # ---------------------------------------------------------------- auth_denied: the target refused us
+  - id: auth-denied-direct
+    rc: 255
+    stderr: "mu2eshift@mu2e-mgr-01.fnal.gov: Permission denied (gssapi-keyex,gssapi-with-mic).\r\n"
+    expect: auth_denied
+  - id: auth-denied-target-through-working-jump
+    rc: 255
+    stderr: "mu2etem@mu2e-mc1-worker-16.fnal.gov: Permission denied (gssapi-keyex,gssapi-with-mic,keyboard-interactive).\r\n"
+    expect: auth_denied
+  - id: auth-denied-publickey-in-list
+    rc: 255
+    stderr: "root@mu2e-mc1-worker-05.fnal.gov: Permission denied (publickey,gssapi-keyex,gssapi-with-mic,password).\r\n"
+    expect: auth_denied
+  - id: auth-denied-old-format-without-user
+    rc: 255
+    stderr: "Permission denied (gssapi-with-mic).\r\n"
+    expect: auth_denied
+  - id: auth-denied-after-banner
+    rc: 255
+    stderr: "\r\n********************************************************************\r\nNOTICE TO USERS: unauthorized access is prohibited and permission\r\ndenied (logged). Connection refused to unauthorized users.\r\n********************************************************************\r\nmu2edcs@mu2e-dcs-01.fnal.gov: Permission denied (gssapi-keyex,gssapi-with-mic).\r\n"
+    expect: auth_denied
+  - id: auth-too-many-failures-direct
+    rc: 255
+    stderr: "Received disconnect from 131.225.240.12 port 22:2: Too many authentication failures\r\nDisconnected from 131.225.240.12 port 22\r\n"
+    expect: auth_denied
+  - id: auth-too-many-failures-through-jump
+    rc: 255
+    stderr: "Received disconnect from UNKNOWN port 65535:2: Too many authentication failures\r\nDisconnected from UNKNOWN port 65535\r\n"
+    expect: auth_denied
+  - id: auth-stale-control-socket-noise
+    rc: 255
+    stderr: "Control socket connect(/Users/op/.cache/mu2edaq-bootstrap/cm/0123abcd): Connection refused\r\nmu2eshift@mu2e-mgr-01.fnal.gov: Permission denied (gssapi-with-mic).\r\n"
+    expect: auth_denied
+
+  # ---------------------------------------------------------------- jump_down: the ProxyJump hop failed
+  - id: jump-refused-captured
+    rc: 255
+    stderr: "ssh: connect to host g2gateway01.fnal.gov port 22: Connection refused\r\nConnection closed by UNKNOWN port 65535\r\n"
+    expect: jump_down
+  - id: jump-dns-captured-el9
+    rc: 255
+    stderr: "ssh: Could not resolve hostname g2gateway01.fnal.gov: Name or service not known\r\nConnection closed by UNKNOWN port 65535\r\n"
+    expect: jump_down
+  - id: jump-dns-captured-macos
+    rc: 255
+    stderr: "ssh: Could not resolve hostname g2gateway01.fnal.gov: nodename nor servname provided, or not known\r\nConnection closed by UNKNOWN port 65535\r\n"
+    expect: jump_down
+  - id: jump-auth-denied-99
+    rc: 255
+    stderr: "mu2edaq@g2gateway01.fnal.gov: Permission denied (gssapi-keyex,gssapi-with-mic).\r\nConnection closed by UNKNOWN port 65535\r\n"
+    expect: jump_down
+  - id: jump-auth-denied-87
+    rc: 255
+    stderr: "mu2edaq@g2gateway01.fnal.gov: Permission denied (gssapi-keyex,gssapi-with-mic).\r\nkex_exchange_identification: Connection closed by remote host\r\nConnection closed by UNKNOWN port 65535\r\n"
+    expect: jump_down
+  - id: jump-timeout-87
+    rc: 255
+    stderr: "ssh: connect to host mu2egateway01.fnal.gov port 22: Connection timed out\r\nkex_exchange_identification: Connection closed by remote host\r\nConnection closed by UNKNOWN port 65535\r\n"
+    expect: jump_down
+  - id: jump-unreachable
+    rc: 255
+    stderr: "ssh: connect to host mu2edaq-gateway.fnal.gov port 22: No route to host\r\nConnection closed by UNKNOWN port 65535\r\n"
+    expect: jump_down
+  - id: jump-reset
+    rc: 255
+    stderr: "kex_exchange_identification: read: Connection reset by peer\r\nConnection reset by UNKNOWN port 65535\r\n"
+    expect: jump_down
+  - id: jump-kex-closed-bare
+    rc: 255
+    stderr: "kex_exchange_identification: Connection closed by remote host\r\n"
+    expect: jump_down
+  - id: jump-old-ssh-exchange-identification
+    rc: 255
+    stderr: "ssh_exchange_identification: Connection closed by remote host\r\n"
+    expect: jump_down
+  - id: jump-forwarding-prohibited
+    rc: 255
+    stderr: "channel 0: open failed: administratively prohibited: open failed\r\nstdio forwarding failed\r\nConnection closed by UNKNOWN port 65535\r\n"
+    expect: jump_down
+  - id: jump-host-key-mismatch
+    rc: 255
+    stderr: "Host key verification failed.\r\nConnection closed by UNKNOWN port 65535\r\n"
+    expect: jump_down
+  - id: jump-via-controlmaster-session-refused
+    rc: 255
+    stderr: "Stdio forwarding request failed: Session open refused by peer\r\nConnection closed by UNKNOWN port 65535\r\n"
+    expect: jump_down
+
+  # ---------------------------------------------------------------- target failures reported by a working jump
+  - id: target-refused-via-jump
+    rc: 255
+    stderr: "channel 0: open failed: connect failed: Connection refused\r\nstdio forwarding failed\r\nConnection closed by UNKNOWN port 65535\r\n"
+    expect: refused
+  - id: target-noroute-via-jump
+    rc: 255
+    stderr: "channel 0: open failed: connect failed: No route to host\r\nstdio forwarding failed\r\nConnection closed by UNKNOWN port 65535\r\n"
+    expect: unreachable
+  - id: target-timeout-via-jump
+    rc: 255
+    stderr: "channel 0: open failed: connect failed: Connection timed out\r\nstdio forwarding failed\r\nConnection closed by UNKNOWN port 65535\r\n"
+    expect: timeout
+  - id: target-dns-via-jump
+    rc: 255
+    stderr: "channel 0: open failed: connect failed: Name or service not known\r\nstdio forwarding failed\r\nConnection closed by UNKNOWN port 65535\r\n"
+    expect: dns
+  - id: target-dns-tempfail-via-jump
+    rc: 255
+    stderr: "channel 0: open failed: connect failed: Temporary failure in name resolution\r\nstdio forwarding failed\r\nConnection closed by UNKNOWN port 65535\r\n"
+    expect: dns
+  - id: target-unspecified-via-jump
+    rc: 255
+    stderr: "channel 0: open failed: connect failed: open failed\r\nstdio forwarding failed\r\nConnection closed by UNKNOWN port 65535\r\n"
+    expect: error
+  - id: target-banner-timeout-via-jump
+    rc: 255
+    stderr: "Connection timed out during banner exchange\r\nConnection to UNKNOWN port 65535 timed out\r\n"
+    expect: timeout
+
+  # ---------------------------------------------------------------- dns
+  - id: dns-el9-captured
+    rc: 255
+    stderr: "ssh: Could not resolve hostname mu2e-trk-15.fnal.gov: Name or service not known\r\n"
+    expect: dns
+  - id: dns-macos-captured
+    rc: 255
+    stderr: "ssh: Could not resolve hostname mu2e-trk-15.fnal.gov: nodename nor servname provided, or not known\r\n"
+    expect: dns
+  - id: dns-tempfail
+    rc: 255
+    stderr: "ssh: Could not resolve hostname mu2e-dl-01.fnal.gov: Temporary failure in name resolution\r\n"
+    expect: dns
+
+  # ---------------------------------------------------------------- refused
+  - id: refused-captured
+    rc: 255
+    stderr: "ssh: connect to host 127.0.0.1 port 1: Connection refused\r\n"
+    expect: refused
+  - id: refused-direct
+    rc: 255
+    stderr: "ssh: connect to host mu2egateway02.fnal.gov port 22: Connection refused\r\n"
+    expect: refused
+  - id: target-closed-before-banner-87
+    rc: 255
+    stderr: "kex_exchange_identification: Connection closed by remote host\r\nConnection closed by 131.225.240.31 port 22\r\n"
+    expect: refused
+  - id: target-closed-before-banner-99
+    # 9.9 logs the kex_exchange_identification line at VERBOSE only
+    rc: 255
+    stderr: "Connection closed by 131.225.240.31 port 22\r\n"
+    expect: refused
+  - id: target-reset-99
+    rc: 255
+    stderr: "Connection reset by 131.225.240.31 port 22\r\n"
+    expect: refused
+  - id: target-reset-before-banner
+    rc: 255
+    stderr: "kex_exchange_identification: read: Connection reset by peer\r\nConnection reset by 131.225.240.31 port 22\r\n"
+    expect: refused
+
+  # ---------------------------------------------------------------- timeout
+  - id: timeout-linux
+    rc: 255
+    stderr: "ssh: connect to host mu2e-crv-03.fnal.gov port 22: Connection timed out\r\n"
+    expect: timeout
+  - id: timeout-macos
+    rc: 255
+    stderr: "ssh: connect to host mu2e-crv-03.fnal.gov port 22: Operation timed out\r\n"
+    expect: timeout
+  - id: timeout-banner-direct
+    rc: 255
+    stderr: "Connection timed out during banner exchange\r\nConnection to 131.225.240.40 port 22 timed out\r\n"
+    expect: timeout
+  - id: timeout-executor-killed
+    rc: -15
+    timed_out: true
+    stderr: ""
+    expect: timeout
+  - id: timeout-flag-beats-anything
+    rc: 255
+    timed_out: true
+    stderr: "mu2eshift@mu2e-mgr-01.fnal.gov: Permission denied (gssapi-with-mic).\r\n"
+    expect: timeout
+
+  # ---------------------------------------------------------------- unreachable
+  - id: unreachable-no-route
+    rc: 255
+    stderr: "ssh: connect to host mu2edaq22.fnal.gov port 22: No route to host\r\n"
+    expect: unreachable
+  - id: unreachable-network
+    rc: 255
+    stderr: "ssh: connect to host 10.226.1.4 port 22: Network is unreachable\r\n"
+    expect: unreachable
+  - id: unreachable-host-down
+    rc: 255
+    stderr: "ssh: connect to host mu2e-stm-02.fnal.gov port 22: Host is down\r\n"
+    expect: unreachable
+
+  # ---------------------------------------------------------------- error
+  - id: host-key-changed
+    rc: 255
+    stderr: "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\n@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @\r\n@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\r\nIT IS POSSIBLE THAT SOMEONE IS DOING SOMETHING NASTY!\r\nHost key for mu2e-trk-02.fnal.gov has changed and you have requested strict checking.\r\nHost key verification failed.\r\n"
+    expect: error
+  - id: bad-configuration
+    rc: 255
+    stderr: "/home/op/runs/20261208T150405Z/ssh_config: line 12: Bad configuration option: gssapikeyexchange\r\n/home/op/runs/20261208T150405Z/ssh_config: terminating, 1 bad configuration options\r\n"
+    expect: error
+  - id: empty-255
+    rc: 255
+    stderr: ""
+    expect: error
+  - id: remote-killed-by-signal-no-message
+    rc: 255
+    stderr: "Warning: Permanently added 'mu2e-dl-02.fnal.gov' (ED25519) to the list of known hosts.\r\n"
+    expect: error
+  - id: executor-spawn-failed
+    rc: 255
+    stderr: "mu2edaq executor: cannot run ssh: No such file or directory"
+    expect: error
+  - id: ssh-killed-by-external-signal
+    rc: -9
+    stderr: ""
+    expect: error
+  - id: never-ran
+    rc: null
+    stderr: ""
+    expect: error
+  - id: banner-text-alone-is-not-a-verdict
+    rc: 255
+    stderr: "Permission denied (unauthorised use prohibited)\r\nConnection refused for strangers\r\n"
+    expect: error
