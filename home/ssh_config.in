@@ -1,0 +1,16 @@
+# Managed by mu2edaq-bootstrap (stub API 1). Do not edit: put changes in ~/.mu2edaq/local/
+# ~/.ssh/config of a Mu2e DAQ group account, rendered from home/ssh_config.in (INTERFACES 13).
+#
+# Your own ssh options go in ~/.ssh/config.local, never in this file (mu2edaq-dotfiles verify
+# reports an edit here, and repair puts it back). ssh uses the FIRST value it obtains for each
+# option, and ~/.ssh/config.local is read before the managed options, so a setting there wins.
+# The managed options are the ssh/config.d fragments selected for this host's ssh class, in
+# ~/.mu2edaq/current/ssh/config. See what ssh will do with:  ssh -G <host> true
+#
+# IgnoreUnknown must stay the first option: ssh aborts the whole parse at an option it does not
+# know (WarnWeakCrypto exists only from OpenSSH 10.1; GSSAPIKeyExchange and GSSAPIRenewalForcesRekey
+# only in the Red Hat/Debian GSSAPI patch; UseKeychain only on macOS). ssh keeps the first
+# IgnoreUnknown it reads, so ~/.ssh/config.local cannot extend this list.
+IgnoreUnknown GSSAPIKeyExchange,WarnWeakCrypto,UseKeychain,GSSAPIRenewalForcesRekey
+Include ~/.ssh/config.local
+Include ~/.mu2edaq/current/ssh/config

@@ -1,0 +1,46 @@
+# Let an ssh that does not know GSSAPIKeyExchange or WarnWeakCrypto (e.g. the Spack-built ssh in an otsdaq environment, or the older system ssh) skip it.
+IgnoreUnknown GSSAPIKeyExchange,WarnWeakCrypto
+
+# OpenSSH 10.x prints a post-quantum key exchange warning for mu2e-cfo-01's sshd that otsdaq reads as part of
+# scp output (breaks the shift gateway's parsing of remote subsystem ActiveTableGroups.cfg).
+Host mu2e-cfo-01 mu2e-cfo-01.fnal.gov mu2e-cfo-01-data mu2e-cfo-01-data.fnal.gov
+	WarnWeakCrypto no
+
+Host *-data*
+        GSSAPIAuthentication no
+        GSSAPIKeyExchange no
+        PubkeyAuthentication yes
+
+Host mu2e-*
+	GSSAPIDelegateCredentials no
+
+Host calo-01
+	HostName mu2e-calo-01
+Host calo-02
+	HostName mu2e-calo-02
+Host calo-03
+	HostName mu2e-calo-03
+Host calo-04
+	HostName mu2e-calo-04
+Host calo-05
+	HostName mu2e-calo-05
+Host calo-06
+	HostName mu2e-calo-06
+Host calo-07
+	HostName mu2e-calo-07
+Host calo-08
+	HostName mu2e-calo-08
+Host calo-09
+	HostName mu2e-calo-09
+host calo-10
+	HostName mu2e-calo-10
+Host calo-11
+	HostName mu2e-calo-11
+Host calo-12
+	HostName mu2e-calo-12
+
+# OpenSSH 10.x (Spack env) prints a post-quantum key exchange warning on stderr for every host whose sshd
+# lacks PQ kex; otsdaq (scp of ActiveTableGroups.cfg) and DAQInterface (utilities.get_pids) treat any
+# ssh stderr as an error. Suppress it for all lab hosts (full names, short mu2e-* names, data-network IPs).
+Host *.fnal.gov mu2e-* 10.226.*
+	WarnWeakCrypto no
