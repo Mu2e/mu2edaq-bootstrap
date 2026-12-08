@@ -7,7 +7,8 @@
 #  - Builtins only, in the idioms verified on tcsh 6.21, 6.22 and 6.24: block ifs (a one-line
 #    if expands its whole line before testing), $%VAR for emptiness, switch on $VAR:q (a "$VAR"
 #    holding a newline aborts tcsh), ">> /dev/stderr" (">" fails under noclobber and truncates
-#    a log file), and no "!" before a word (history substitution in interactive shells).
+#    a log file), "$HOST:ar" (tcsh 6.21 strips only one domain in $HOST:ar:q), and no "!"
+#    before a word (history substitution in interactive shells).
 #  - Kill switches, first match wins: MU2EDAQ_DOTFILES_DISABLE non-empty and not 0 (env);
 #    ~/.mu2edaq/disable (file); ~/.mu2edaq/disable.<short host> (host-file); the entry file
 #    ~/.mu2edaq/current/init/csh.csh is unreadable (no-runtime).
@@ -44,7 +45,7 @@ if (! $?_mu2edaq_rc) then
       endif
       if ($%_mu2edaq_safe == 0) then
         if ($?HOST) then
-          set _mu2edaq_safe_h=$HOST:ar:q
+          set _mu2edaq_safe_h="$HOST:ar"
           if ($%_mu2edaq_safe_h != 0) then
             if (-e "$home/.mu2edaq/disable.$_mu2edaq_safe_h") set _mu2edaq_safe=host-file
           endif

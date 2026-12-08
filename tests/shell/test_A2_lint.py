@@ -76,6 +76,13 @@ def test_no_bracket_ranges(path):
         assert not re.search(r"\[\^?[^\]\s]*\w-\w[^\]]*\]", line), "%s:%d %s" % (path.name, n, line)
 
 
+@pytest.mark.parametrize("path", CSH_FILES, ids=IDS)
+def test_no_q_after_ar(path):
+    """tcsh 6.21 applies :r only once in $VAR:ar:q (test_A2_tcsh_facts.test_short_host_idiom)."""
+    for n, line in a2.code_lines(path.read_text()):
+        assert ":ar:q" not in line, "%s:%d %s" % (path.name, n, line)
+
+
 def test_history_checker_finds_hazards():
     assert a2.history_hazards('echo "a!b"\n') == ['1: echo "a!b"']
     assert a2.history_hazards('if (! $?x) echo\nif ($a != 1) echo\nalias x "y \\!*"\n') == []

@@ -150,3 +150,11 @@ def test_explicit_digit_sets_select_the_fragments(tmp_path):
             "echo $e:gt\necho $i:gt")
     rc, out, err = script(tmp_path, body)
     assert (out, err) == ("10-a.csh 12-b.csh\n20-d.csh 85-e.csh\n", "")
+
+
+def test_short_host_idiom(tmp_path):
+    """"$HOST:ar" strips every domain on all versions; tcsh 6.21 applies :r only once in
+    $HOST:ar:q, so the csh files never chain :q after :ar."""
+    body = 'setenv HOST mu2e-dcs-01.fnal.gov\nset h="$HOST:ar"\necho $h\nsetenv HOST nodots\nset h="$HOST:ar"\necho $h'
+    rc, out, err = script(tmp_path, body)
+    assert (out, err) == ("mu2e-dcs-01\nnodots\n", "")

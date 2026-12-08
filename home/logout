@@ -29,7 +29,7 @@ if (! $?_mu2edaq_rc) then
       endif
       if ($%_mu2edaq_safe == 0) then
         if ($?HOST) then
-          set _mu2edaq_safe_h=$HOST:ar:q
+          set _mu2edaq_safe_h="$HOST:ar"
           if ($%_mu2edaq_safe_h != 0) then
             if (-e "$home/.mu2edaq/disable.$_mu2edaq_safe_h") set _mu2edaq_safe=host-file
           endif
