@@ -1,0 +1,147 @@
+# CI for mu2edaq-bootstrap (owner: stream E; docs/INTERFACES.md section 15, DESIGN C.4/C.5).
+# Gate G0 needs every job green: hermetic tests (H-01..H-22) on Python 3.9 and 3.12, the macOS
+# bash 3.2 subset, the AlmaLinux 9/10 container suites (H-23), shellcheck (H-21), the rendered
+# config check (D24), mandoc (H-18) and, for a release tag, VERSION == tag without its "v" (D20).
+name: ci
+
+on:
+  push:
+    branches: ["**"]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  unit:
+    name: unit tests (Python ${{ matrix.python }}, ubuntu)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.9", "3.12"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install tcsh and dash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq tcsh dash
+      - name: Install Python dependencies (stdlib + PyYAML only, plus pytest)
+        run: python -m pip install --disable-pip-version-check "PyYAML>=5.4" "pytest>=7"
+      - name: pytest
+        env:
+          MU2EDAQ_TEST_REQUIRE_SHELLS: "bash sh posix dash tcsh"
+        run: python -m pytest -ra
+
+  macos-smoke:
+    name: macOS smoke (bash 3.2, tcsh 6.21)
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install Python dependencies
+        run: python -m pip install --disable-pip-version-check "PyYAML>=5.4" "pytest>=7"
+      - name: pytest (not slow)
+        run: python -m pytest -ra -m "not slow"
+
+  container:
+    name: container suite (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [alma9, alma10]
+    steps:
+      - uses: actions/checkout@v4
+      - name: tests/container/run.sh ${{ matrix.target }}
+        run: tests/container/run.sh ${{ matrix.target }} -ra
+
+  shellcheck:
+    name: shellcheck
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install shellcheck
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck
+          shellcheck --version
+      - name: shellcheck runtime/ home/ share/remote/ tests/fakes/ tests/container/
+        run: python3 tests/helpers/shellfiles.py --shellcheck runtime home share/remote tests/fakes tests/container
+
+  render-config:
+    name: rendered config is current (tools/render-config.py --check)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.9"
+      - run: python -m pip install --disable-pip-version-check "PyYAML>=5.4"
+      - name: tools/render-config.py --check
+        run: |
+          if [ -f tools/render-config.py ]; then
+            python tools/render-config.py --check
+          else
+            echo "::notice::tools/render-config.py does not exist yet; skipped"
+          fi
+
+  mandoc:
+    name: mandoc lint of man/
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install mandoc
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mandoc
+      - name: mandoc -T lint -W warning
+        run: |
+          pages=
+          if [ -d man ]; then
+            pages=$(find man -type f -name '*.[1-9]' | sort)
+          fi
+          if [ -z "$pages" ]; then
+            echo "::notice::no man pages under man/; skipped"
+            exit 0
+          fi
+          # shellcheck disable=SC2086 # one argument per page; managed names have no spaces
+          mandoc -T lint -W warning $pages
+
+  tag-version:
+    name: VERSION matches the release tag
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: VERSION == tag without its v
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if ! printf '%s\n' "$tag" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::tag $tag is not a strict vX.Y.Z release tag (D20)"
+            exit 1
+          fi
+          version="$(tr -d '[:space:]' < VERSION)"
+          if [ "$version" != "${tag#v}" ]; then
+            echo "::error::VERSION is '$version' but the tag is $tag"
+            exit 1
+          fi
+          echo "VERSION $version matches $tag"
