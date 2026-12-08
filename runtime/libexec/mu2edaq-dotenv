@@ -1,0 +1,303 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+# mu2edaq-dotenv: a dotenv file as eval-able code (mu2edaq-bootstrap, stream A3).
+# Contract: docs/INTERFACES.md sections 7, 9.6 and 9.7; docs/rollout/handoff/A0.md 1.5.
+#
+#   eval "`~/.mu2edaq/current/libexec/mu2edaq-dotenv --csh ~/.mu2edaq/dotfiles.env`"   init/csh.csh
+#   eval "$(~/.mu2edaq/current/libexec/mu2edaq-dotenv --sh FILE --prefix P)"
+#
+# stdout carries only eval-able code; notes go to stderr and never contain a value. A missing
+# FILE is not an error (no code). Exit status 0; 2 for usage errors.
+#
+# Grammar 1, dotfiles.env (no --prefix, or --prefix MU2EDAQ_DOTFILES_): exactly A0 1.5, the
+# rules lib/core.sh applies in sh shells:
+#   1. a line counts only if it starts in column 1 with MU2EDAQ_DOTFILES_<KNOB>=, <KNOB> being
+#      [A-Z0-9_]+ (comments, blank lines, "export X=..." and indented lines are ignored);
+#   2. in the value "#" starts a comment; then leading and trailing white space (also the CR of
+#      a CRLF line) is removed;
+#   3. the value must then match [A-Za-z0-9 _./:@%+=,~-]*, or the line is ignored;
+#   4. a leading "~/" becomes "$HOME/"; nothing else is expanded or unquoted;
+#   5. MU2EDAQ_DOTFILES_DISABLE is ignored (environment only);
+#   6. for a repeated knob the last valid line wins; an empty value counts as unset;
+#   7. a knob that is already non-empty (environment, or an earlier load in the same shell) wins.
+#   The knobs become shell variables, never exported. Rule 7 is decided when the code is
+#   eval'ed, so the code is conditional:
+#     sh:   [ -n "${K:-}" ] || K='V';
+#     csh:  if (! $?K) set K='V';
+#           if ($?K) eval 'if ($%K == 0) set K="V"';
+#   (tcsh substitutes variables for a whole eval'ed line before running any of it, and $%K
+#   fails when K is unset: the length test is deferred into an inner eval that runs only when
+#   K exists.) For csh a value that has, after the ~/ expansion, a character outside the rule-3
+#   set is dropped with a note naming the knob.
+#
+# Grammar 2, generic dotenv (INTERFACES 9.7; any other --prefix, "" meaning every key):
+#   [export ]KEY=VALUE, KEY matching [A-Za-z_][A-Za-z0-9_]* and starting with the prefix.
+#   Leading blanks before "export"/KEY are allowed; lines whose first non-blank character is
+#   "#", and blank lines, are comments. The VALUE is the rest of the line without a trailing CR
+#   and without surrounding blanks; one pair of '...' or "..." around it is removed. There is no
+#   expansion, no escape processing and no inline comment ("#" belongs to the value). Any other
+#   line is ignored with a note giving its line number only. For a repeated KEY the last line
+#   wins. A KEY whose environment value is already non-empty is skipped (environment wins).
+#   Output: exported variables through lib/emit.sh (csh drops ' ! \ ` $ and newline values
+#   with a note naming the variable).
+#
+# Sourcing: with _DF_DOTENV_LIB=1 set, ". mu2edaq-dotenv" only defines the parser functions
+# (mu2edaq-secrets uses the generic one):
+#   _dv_each_knob FILE CALLBACK          CALLBACK KNOB VALUE for each valid dotfiles.env line
+#   _dv_each_generic FILE PREFIX CALLBACK
+#                                        CALLBACK KEY VALUE for each valid generic line; notes
+#                                        for invalid ones
+
+_dv_prog=mu2edaq-dotenv
+
+_dv_usage() {
+  printf '%s\n' \
+    "usage: $_dv_prog --sh|--csh FILE [--prefix P]" \
+    "       $_dv_prog -h|--help|--version" \
+    "" \
+    "Print FILE as eval-able code. Without --prefix (or with MU2EDAQ_DOTFILES_) FILE is read" \
+    "with the dotfiles.env grammar and gives shell variables; with any other prefix it is a" \
+    "generic dotenv file whose keys starting with P become exported variables. See" \
+    "docs/INTERFACES.md sections 9.6 and 9.7."
+}
+
+_dv_note() {
+  printf '%s: %s\n' "$_dv_prog" "$*" >&2
+}
+
+# _dv_trim: strip leading and trailing white space from _dv_v.
+_dv_trim() {
+  _dv_v=${_dv_v#"${_dv_v%%[![:space:]]*}"}
+  _dv_v=${_dv_v%"${_dv_v##*[![:space:]]}"}
+}
+
+_dv_each_knob() {
+  [ -f "$1" ] && [ -r "$1" ] || return 0
+  while IFS= read -r _dv_l || [ -n "$_dv_l" ]; do
+    case $_dv_l in
+      MU2EDAQ_DOTFILES_DISABLE=* | MU2EDAQ_DOTFILES_=*) continue ;;
+      MU2EDAQ_DOTFILES_?*=*) ;;
+      *) continue ;;
+    esac
+    _dv_k=${_dv_l%%=*}
+    case $_dv_k in *[!A-Z0-9_]*) continue ;; esac
+    _dv_v=${_dv_l#*=}
+    _dv_v=${_dv_v%%#*}
+    _dv_trim
+    case $_dv_v in *[!A-Za-z0-9\ _./:@%+=,~-]*) continue ;; esac
+    # A literal "~/" prefix (no tilde expansion intended here).
+    # shellcheck disable=SC2088
+    case $_dv_v in '~/'*) _dv_v=${HOME:-}/${_dv_v#??} ;; esac
+    "$2" "$_dv_k" "$_dv_v"
+  done 2>/dev/null <"$1"
+  return 0
+}
+
+_dv_each_generic() {
+  [ -f "$1" ] && [ -r "$1" ] || return 0
+  _dv_n=0
+  while IFS= read -r _dv_l || [ -n "$_dv_l" ]; do
+    _dv_n=$((_dv_n + 1))
+    _dv_v=$_dv_l
+    _dv_trim
+    case $_dv_v in '' | '#'*) continue ;; esac
+    case $_dv_v in
+      export[[:blank:]]*)
+        _dv_v=${_dv_v#export}
+        _dv_v=${_dv_v#"${_dv_v%%[![:blank:]]*}"}
+        ;;
+    esac
+    case $_dv_v in
+      [A-Za-z_]*=*) ;;
+      *)
+        _dv_note "${1##*/}:$_dv_n ignored (not [export ]KEY=VALUE)"
+        continue
+        ;;
+    esac
+    _dv_k=${_dv_v%%=*}
+    case $_dv_k in
+      *[!A-Za-z0-9_]*)
+        _dv_note "${1##*/}:$_dv_n ignored (not [export ]KEY=VALUE)"
+        continue
+        ;;
+    esac
+    case $_dv_k in "$2"*) ;; *) continue ;; esac
+    # The value: the raw rest of the line (its leading blanks were not trimmed above).
+    _dv_v=${_dv_l#*=}
+    _dv_trim
+    case $_dv_v in
+      \'*\') [ ${#_dv_v} -ge 2 ] && _dv_v=${_dv_v#\'} && _dv_v=${_dv_v%\'} ;;
+      \"*\") [ ${#_dv_v} -ge 2 ] && _dv_v=${_dv_v#\"} && _dv_v=${_dv_v%\"} ;;
+    esac
+    "$3" "$_dv_k" "$_dv_v"
+  done <"$1"
+  return 0
+}
+
+# --- grammar 1 output ------------------------------------------------------------------------
+
+_dv_knob_names=' '
+
+_dv_collect() {
+  case $_dv_knob_names in *" $1 "*) ;; *) _dv_knob_names="$_dv_knob_names$1 " ;; esac
+  eval "_dv_val_$1=\$2"
+}
+
+# _dv_sq VALUE: set _dv_q to VALUE with each ' replaced by '\'' (sh single quoting).
+_dv_sq() {
+  _dv_q=
+  _dv_r=$1
+  while :; do
+    case $_dv_r in
+      *"'"*)
+        _dv_q=$_dv_q${_dv_r%%"'"*}"'\\''"
+        _dv_r=${_dv_r#*"'"}
+        ;;
+      *)
+        _dv_q=$_dv_q$_dv_r
+        break
+        ;;
+    esac
+  done
+}
+
+_dv_emit_knobs() {
+  for _dv_k in $_dv_knob_names; do
+    eval "_dv_v=\${_dv_val_$_dv_k}"
+    [ -n "$_dv_v" ] || continue
+    if [ "$_dv_mode" = csh ]; then
+      case $_dv_v in
+        *[!A-Za-z0-9\ _./:@%+=,~-]*)
+          _dv_note "$_dv_k not set: its value has a character csh cannot carry here"
+          continue
+          ;;
+      esac
+      printf "if (! \$?%s) set %s='%s';\n" "$_dv_k" "$_dv_k" "$_dv_v" >&3
+      printf "if (\$?%s) eval 'if (\$%%%s == 0) set %s=\"%s\"';\n" "$_dv_k" "$_dv_k" "$_dv_k" "$_dv_v" >&3
+    else
+      _dv_sq "$_dv_v"
+      printf "[ -n \"\${%s:-}\" ] || %s='%s';\n" "$_dv_k" "$_dv_k" "$_dv_q" >&3
+    fi
+  done
+}
+
+# --- grammar 2 output ------------------------------------------------------------------------
+
+_dv_gen_names=' '
+
+_dv_gen_collect() {
+  case $_dv_gen_names in *" $1 "*) ;; *) _dv_gen_names="$_dv_gen_names$1 " ;; esac
+  eval "_dv_gval_$1=\$2"
+}
+
+_dv_emit_generic() {
+  df_emit_init "$_dv_mode" 3 || return 0
+  for _dv_k in $_dv_gen_names; do
+    eval "_dv_cur=\${$_dv_k:-}"
+    [ -z "$_dv_cur" ] || continue
+    eval "_dv_v=\${_dv_gval_$_dv_k}"
+    df_emit_export "$_dv_k" "$_dv_v" || :
+  done
+}
+
+_dv_main() {
+  _dv_mode=
+  _dv_file=
+  _dv_prefix=MU2EDAQ_DOTFILES_
+  _dv_have_file=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --sh | --csh)
+        if [ -n "$_dv_mode" ]; then
+          _dv_note "give one of --sh and --csh"
+          return 2
+        fi
+        _dv_mode=${1#--}
+        ;;
+      --prefix)
+        if [ $# -lt 2 ]; then
+          _dv_note "--prefix needs a value"
+          return 2
+        fi
+        _dv_prefix=$2
+        shift
+        ;;
+      --prefix=*) _dv_prefix=${1#--prefix=} ;;
+      -h | --help)
+        _dv_usage
+        return 0
+        ;;
+      --version)
+        printf '%s (mu2edaq-bootstrap)\n' "$_dv_prog"
+        return 0
+        ;;
+      -?*)
+        _dv_note "unknown option: $1"
+        _dv_usage >&2
+        return 2
+        ;;
+      *)
+        if [ "$_dv_have_file" = 1 ]; then
+          _dv_note "one FILE only"
+          return 2
+        fi
+        _dv_file=$1
+        _dv_have_file=1
+        ;;
+    esac
+    shift
+  done
+  if [ -z "$_dv_mode" ] || [ "$_dv_have_file" = 0 ]; then
+    _dv_usage >&2
+    return 2
+  fi
+  case $_dv_prefix in
+    '' | [A-Za-z_]*) ;;
+    *)
+      _dv_note "--prefix must start like a variable name"
+      return 2
+      ;;
+  esac
+  case $_dv_prefix in
+    *[!A-Za-z0-9_]*)
+      _dv_note "--prefix must be [A-Za-z0-9_]*"
+      return 2
+      ;;
+  esac
+  exec 3>&1 1>&2
+  if [ ! -e "$_dv_file" ]; then
+    return 0
+  fi
+  if [ ! -f "$_dv_file" ] || [ ! -r "$_dv_file" ]; then
+    _dv_note "$_dv_file is not a readable file"
+    return 0
+  fi
+  if [ "$_dv_prefix" = MU2EDAQ_DOTFILES_ ]; then
+    _dv_each_knob "$_dv_file" _dv_collect
+    _dv_code=$(_dv_emit_knobs 3>&1 1>&2)
+  else
+    _dv_rt=
+    if [ -n "${DF_RT:-}" ]; then
+      _dv_rt=$DF_RT
+    else
+      case $0 in */*) _dv_rt=$(cd -P "${0%/*}/.." 2>/dev/null && pwd -P) || _dv_rt= ;; esac
+    fi
+    if [ -z "$_dv_rt" ] || [ ! -r "$_dv_rt/lib/emit.sh" ]; then
+      _dv_note "lib/emit.sh not found; nothing done"
+      return 0
+    fi
+    # shellcheck source=../lib/emit.sh
+    . "$_dv_rt/lib/emit.sh"
+    _dv_each_generic "$_dv_file" "$_dv_prefix" _dv_gen_collect
+    _dv_code=$(_dv_emit_generic 3>&1 1>&2)
+  fi
+  if [ -n "$_dv_code" ]; then
+    printf '%s\n' "$_dv_code" >&3
+  fi
+  return 0
+}
+
+if [ -z "${_DF_DOTENV_LIB:-}" ]; then
+  _dv_main "$@"
+  exit $?
+fi
