@@ -40,15 +40,15 @@ request into `docs/rollout/handoff/<stream>.md`; the merge captain applies or de
 | Path | Owner |
 |---|---|
 | `docs/INTERFACES.md`, `docs/DESIGN.md`, `docs/REQUIREMENTS.md`, `VERSION`, `keys/*`, `config/release-signers.fpr` | captain |
-| `config/{defaults,accounts,hosts,host-classes,people,vault,secrets,tools,packages}.yaml` | captain (initial); A1 may extend |
-| `tools/render-config.py`, `runtime/generated/*` (rendered and committed, D24) | A1 |
+| `config/{defaults,accounts,hosts,host-classes,people,vault,secrets,tools,packages}.yaml` | captain (initial); A0 may extend |
+| `tools/render-config.py`, `runtime/generated/*` (rendered and committed, D24), `runtime/lib/{core.sh,common.sh,emit.sh}` | **A0 foundation** (phase 1; A1–A6 consume and request changes via handoff) |
 | `home/{bashrc,bash_profile,bash_logout,profile}` | A1 |
-| `runtime/init/{bash.sh.in,sh.sh.in,shrc.sh,bash_logout.sh}`, `runtime/lib/core.sh` | A1 |
+| `runtime/init/{bash.sh.in,sh.sh.in,shrc.sh,bash_logout.sh}` | A1 |
 | `runtime/sh.d/*`, `runtime/functions.d/*.sh`, `runtime/host.d/*.sh`, `runtime/account.d/*.sh` | A1 |
 | `home/{cshrc,login,logout}`, `runtime/init/{csh.csh.in,login.csh.in,logout.csh}` | A2 |
 | `runtime/csh.d/*`, `runtime/functions.d/*.csh`, `runtime/lib/*.csh`, `runtime/host.d/*.csh`, `runtime/account.d/*.csh` | A2 |
-| `runtime/libexec/{mu2edaq-session,mu2edaq-identity,mu2edaq-secrets,mu2edaq-dotenv}`, `runtime/lib/{emit.sh,krb.sh}` | A3 |
-| `runtime/bin/mu2edaq-dotfiles`, `runtime/lib/{common.sh,install.sh,status.sh,packages.sh}` | A4 |
+| `runtime/libexec/{mu2edaq-session,mu2edaq-identity,mu2edaq-secrets,mu2edaq-dotenv}`, `runtime/lib/krb.sh` | A3 |
+| `runtime/bin/mu2edaq-dotfiles`, `runtime/lib/{install.sh,status.sh,packages.sh}` | A4 |
 | `runtime/libexec/{mu2edaq-tail,mu2edaq-integrity,mu2edaq-update-check,mu2edaq-verify-tag}`, `runtime/lib/trust.sh` | A5 |
 | `home/{gitconfig.in,ssh_config.in}`, `ssh/config.d/*`, `config/ssh-expectations.yaml`, `runtime/libexec/gh-credential` | A6 |
 | `src/mu2edaq_bootstrap/{__init__,settings,inventory,accounts,selectors,versions,sshcmd,classify,payload,executor,access}.py`, `bin/*` | B |
@@ -216,12 +216,12 @@ Helpers re-resolve the same way through `lib/common.sh` (`df_load_config`).
 
 Each library is POSIX sh. All functions are prefixed `df_` and return 0 on success.
 
-- **`lib/core.sh` (A1):** only in-shell helpers, builtins only.
+- **`lib/core.sh` (A0):** only in-shell helpers, builtins only.
   - `df_path_prepend VAR DIR...`, `df_path_append VAR DIR...`, `df_path_dedup VAR`
   - `df_cfg_load {env|all}`: applies the knob resolution from §5 using builtins; `dotfiles.env` is parsed with `read`.
   - `df_frag_pick FILE`: returns 0 if the fragment should be sourced (readable, not in `SKIP`, `.bash` override chosen).
   - `df_trace LABEL`.
-- **`lib/common.sh` (A4; also used by A3 and A5):** only in helper processes.
+- **`lib/common.sh` (A0; used by A3, A4 and A5):** only in helper processes.
   - `df_load_config`: resolves every knob (§5) into shell variables.
   - `df_rt`: prints the release directory of the running helper.
   - `df_now`: epoch.
@@ -236,7 +236,7 @@ Each library is POSIX sh. All functions are prefixed `df_` and return 0 on succe
   - `df_log LEVEL MSG`: writes to stderr only if `DF_VERBOSE` is set or LEVEL is `error`.
   - `df_timeout SECS CMD...`: wraps `timeout -k 2`. Where `timeout` is unavailable it falls back to a background
     kill timer.
-- **`lib/emit.sh` (A3):** builds code for the caller to `eval`.
+- **`lib/emit.sh` (A0; used by A3):** builds code for the caller to `eval`.
   - `df_emit_init {sh|csh}`.
   - `df_emit_export NAME VALUE` (sh: `export NAME='v';`; csh: `setenv NAME 'v';`).
   - `df_emit_unset NAME`.
