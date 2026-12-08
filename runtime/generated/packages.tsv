@@ -1,0 +1,2 @@
+mu2edaq-cluster-tools	https://github.com/Mu2e/mu2edaq-cluster-tools.git	-	./install.sh	mkdir -p "$HOME/.config/mu2edaq/cluster-tools" && cp config/mu2e_daq.yaml "$HOME/.config/mu2edaq/cluster-tools/mu2e_daq.yaml"	ssh-selector --version
+mu2edaq-shifter-tools	https://github.com/Mu2e/mu2edaq-shifter-tools.git	-	./install-commands.sh --yes	-	./install-commands.sh --status

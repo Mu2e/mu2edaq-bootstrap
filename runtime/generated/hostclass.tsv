@@ -1,0 +1,16 @@
+mu2e-mgr-*	mgr	mc2
+mu2e-mc1-worker-*	mc1-worker	mc1
+mu2e-mc1-cr-*	mc1-console	mc1
+g2gateway*	mc1-gateway	mc1
+mu2egateway*	gateway	gateway
+mu2edaq-gateway*	gateway	gateway
+mu2edaq[0-9]*	teststand	teststand
+mu2e-dl-*	mc2	mc2
+mu2e-cfo-*	mc2	mc2
+mu2e-dcs-*	mc2	mc2
+mu2e-trk-*	mc2	mc2
+mu2e-calo-*	mc2	mc2
+mu2e-crv-*	mc2	mc2
+mu2e-stm-*	mc2	mc2
+mu2e-worker-*	mc2	mc2
+*	mc2	mc2

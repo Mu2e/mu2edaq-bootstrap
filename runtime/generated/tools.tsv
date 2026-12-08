@@ -1,0 +1,13 @@
+bao	0	2.0	tarball	-	-	-	-
+curl	1	7.61	none	-	-	-	-
+gh	0	2.40	tarball	-	-	-	-
+git	1	2.31	none	-	-	-	-
+gpg	1	2.2	none	-	-	-	-
+kinit	1	-	none	-	-	-	-
+klist	1	-	none	-	-	-	-
+python3	1	3.9	none	-	-	-	-
+sha256sum	1	-	none	-	-	-	-
+ssh	1	8.0	none	-	-	-	-
+tcsh	0	-	none	-	-	-	-
+tmux	0	-	none	-	-	-	-
+uv	0	0.4	tarball	-	-	-	-

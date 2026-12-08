@@ -1,0 +1,7 @@
+mu2e-controlroom/mu2edaq/mu2e.fnal.gov@FNAL.GOV
+mu2e-teststand/mu2edaq/mu2e.fnal.gov@FNAL.GOV
+mu2edaq/mu2edaq/mu2e.fnal.gov@FNAL.GOV
+mu2edcs/mu2edaq/mu2e.fnal.gov@FNAL.GOV
+mu2edqm/mu2edaq/mu2e.fnal.gov@FNAL.GOV
+mu2eraw/mu2edaq/mu2e.fnal.gov@FNAL.GOV
+mu2eshift/mu2edaq/mu2e.fnal.gov@FNAL.GOV

@@ -1,0 +1,46 @@
+runtime/generated/ -- GENERATED FILES. DO NOT EDIT.
+
+Every file in this directory is written by tools/render-config.py from config/*.yaml
+(docs/INTERFACES.md, decision D24). To change one, edit the YAML and re-render:
+
+    python3 tools/render-config.py            # rewrite runtime/generated/
+    python3 tools/render-config.py --check    # exit 1 if these files are stale (CI)
+
+A hand edit is overwritten by the next render, fails the CI check, and shows up as drift in
+the integrity check of every account that installs the release (the files are in its MANIFEST).
+
+Files
+  env.sh  env.csh         ENV-phase knob defaults (config/defaults.yaml, section env).
+                          Sourced in every shell; builtins only.
+  config.sh  config.csh   Interactive knob defaults (config/defaults.yaml, section interactive).
+                          In all four files each assignment applies only if the variable is
+                          unset or empty; $HOME expands when the file is sourced.
+  hostgroups.sh           Defines _mu2edaq_hostgroups [HOST], which sets _mu2edaq_groups to the
+                          space-separated, sorted host groups of the short host name
+                          (config/hosts.yaml).
+  hostgroups.csh          Sets the word list _mu2edaq_groups from $HOST:ar.
+  hostclass.tsv           pattern, class, sshclass (config/host-classes.yaml). Rules are in
+                          YAML order and the first matching pattern wins; the last row, "*",
+                          carries default_class.
+  accounts.tsv            account, kind, keytab, expected_on (config/accounts.yaml).
+                          keytab "-" means the account name; expected_on is a comma-separated
+                          list of host classes, "-" when empty.
+  people.tsv              user, name, email (config/people.yaml).
+  secrets.tsv             ENV, name, field, accounts (config/secrets.yaml). The Vault path is
+                          <VAULT_KV_MOUNT>/secrets/<account>/<name>; accounts is a
+                          comma-separated list, "-" meaning every account.
+  tools.tsv               name, required (1 or 0), min_version, method, version, url, sha256,
+                          bin_relpath (config/tools.yaml).
+  packages.tsv            name, repo, ref, install_cmd, post_install, status_cmd
+                          (config/packages.yaml). A ref of "-" (TBD) means "not released yet".
+  kerberos-principals.txt One group (service) principal per line
+                          (config/kerberos-principals.yaml).
+
+TSV conventions
+  - One record per line, fields separated by exactly one TAB; no header and no comments.
+  - An empty or TBD value is written as "-", so no field is ever empty. (TAB is IFS white
+    space in sh: "read" would merge two adjacent TABs and shift the columns.)
+  - Fields never contain TAB, CR or newline. Lists are comma-separated without spaces.
+  - Rows are sorted by their first column, except hostclass.tsv (YAML rule order).
+  - Read them in sh with IFS set to a single TAB character and read -r, for example
+        tab=$(printf '\t'); while IFS=$tab read -r name kind keytab expected; do ...; done < accounts.tsv
