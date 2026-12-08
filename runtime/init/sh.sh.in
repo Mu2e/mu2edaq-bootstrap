@@ -6,7 +6,8 @@
 # Sourced by the ~/.profile stub (login sh; it sets _mu2edaq_login=1) and by init/shrc.sh, the
 # $ENV file of interactive non-login sh. It exports ENV and then runs the one driver,
 # init/bash.sh, which is POSIX sh too and picks its flavour from the shell it finds: the sh
-# flavour under dash and bash in posix mode (/bin/sh on EL), the bash flavour under bash.
+# flavour under dash and bash in posix mode, the bash flavour under bash (also bash started as
+# sh, /bin/sh on EL: it reads ~/.profile and $ENV before it enters posix mode).
 # Builtins only.
 #
 # Inside a running driver (a local file sourcing this file again) it does nothing.

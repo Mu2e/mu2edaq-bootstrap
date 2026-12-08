@@ -6,8 +6,10 @@
 # Sourced by the ~/.bashrc stub (plainly in interactive shells, with </dev/null >/dev/null 2>&1
 # otherwise) and by init/sh.sh, the POSIX entry of ~/.profile and $ENV. This file is POSIX sh
 # (INTERFACES section 0); what only bash can do sits in eval strings and runs only under bash
-# outside posix mode, the "bash flavour". Every other shell (dash, bash --posix, /bin/sh on EL)
-# gets the "sh flavour".
+# outside posix mode, the "bash flavour". The "sh flavour" is for dash and for bash that is in
+# posix mode while it reads its start files (bash --posix, POSIXLY_CORRECT). bash started as sh
+# (/bin/sh on EL and macOS) reads ~/.profile and $ENV *before* it enters posix mode, so it gets
+# the bash flavour (measured on bash 3.2, 5.1 and 5.2).
 #
 #   ENV phase, every shell:   sh.d/[01][0-9]-*.sh, then ~/.mu2edaq/local/env.sh
 #   INTERACTIVE phase:        generated/config.sh (df_cfg_load all), INSTALLED.sh,

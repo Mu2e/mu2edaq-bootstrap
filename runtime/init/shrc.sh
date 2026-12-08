@@ -1,8 +1,8 @@
 # shellcheck shell=sh
 # mu2edaq-bootstrap init/shrc.sh: the $ENV file of interactive sh (stream A1). init/sh.sh and
 # sh.d/14-env export ENV=$HOME/.mu2edaq/current/init/shrc.sh. Interactive sh reads it: dash -i,
-# sh -i on EL (bash in posix mode), bash --posix -i of bash 4 and later. An interactive login sh
-# reads it after ~/.profile, in the same process: then it does nothing.
+# sh -i on EL (bash, before it enters posix mode), bash --posix -i of bash 4 and later. An
+# interactive login sh reads it after ~/.profile, in the same process: then it does nothing.
 # Contract: docs/INTERFACES.md sections 3 and 4.
 #
 # The same re-entry guard and kill switches as the ~/.profile stub; then init/sh.sh as a

@@ -1,9 +1,9 @@
 # Managed by mu2edaq-bootstrap (stub API 1). Do not edit: put changes in ~/.mu2edaq/local/
 # shellcheck shell=sh
 #
-# ~/.profile: read by login sh (on EL /bin/sh is bash in posix mode), by dash -l where /etc/profile
-# lets dash get this far, and by Xsession scripts that source it. bash outside posix mode reads it
-# only without ~/.bash_profile, and then hands over to ~/.bashrc. POSIX sh, builtins only, silent
+# ~/.profile: read by login sh (on EL /bin/sh is bash, which enters posix mode only after its start
+# files), by dash -l where /etc/profile lets dash get this far, and by Xsession scripts that source
+# it. bash -l reads it only without ~/.bash_profile, and then it hands over to ~/.bashrc. POSIX sh, builtins only, silent
 # unless interactive (docs/INTERFACES.md section 3). The login environment itself is
 # ~/.mu2edaq/current/init/sh.sh; it exports ENV=~/.mu2edaq/current/init/shrc.sh, the start file
 # of interactive non-login sh.
