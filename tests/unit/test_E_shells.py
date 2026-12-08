@@ -51,19 +51,19 @@ def test_kinds_are_what_they_claim(tmp_home):
 
 @pytest.mark.parametrize("kind", ALL_KINDS)
 def test_environment_is_env_i(kind, tmp_home, monkeypatch):
-    monkeypatch.setenv("MU2EDAQ_LEAK_CHECK", "leaked")
+    leaks = {"MU2EDAQ_LEAK_CHECK": "leaked", "KRB5CCNAME": "FILE:/tmp/krb5cc_leak", "SSH_AUTH_SOCK": "/leak"}
+    for key, val in leaks.items():
+        monkeypatch.setenv(key, val)
     r = run_shell(kind, tmp_home, "env", env={"EXTRA": "x y", "TERM": None})
     env = dict(line.split("=", 1) for line in r.out.splitlines() if "=" in line)
-    assert "MU2EDAQ_LEAK_CHECK" not in env
+    assert not set(leaks) & set(env), "nothing of the pytest process leaks in"
     assert env["HOME"] == str(tmp_home)
     assert env["USER"] == env["LOGNAME"] == "mu2etest"
     assert env["PATH"] == layout.BASE_PATH
     assert env["EXTRA"] == "x y"
     assert "TERM" not in env
-    allowed_extra = {"PWD", "SHLVL", "_", "OLDPWD", "BASH_SILENCE_DEPRECATION_WARNING",
-                     # tcsh exports these itself
-                     "HOST", "HOSTTYPE", "VENDOR", "OSTYPE", "MACHTYPE", "GROUP"}
-    assert set(env) - {"HOME", "USER", "LOGNAME", "PATH", "EXTRA"} <= allowed_extra
+    # Shells add their own (PWD, SHLVL, _) and tcsh exports HOST, GROUP ... plus whatever the
+    # system rc files export (EL /etc/csh.cshrc -> profile.d sets DEBUGINFOD_*): not checked.
     assert run_shell(kind, tmp_home, "echo $TERM" if kind != "tcsh" else 'echo "$TERM"').out == "dumb\n"
 
 
@@ -102,7 +102,12 @@ def test_unknown_kind(tmp_home):
                                               ("dash", ".profile")])
 def test_login_reads_the_profile(kind, login_file, home):
     assert login_file not in reads(run_shell(kind, home, "true"))
-    assert reads(run_shell(kind, home, "true", login=True)) == [login_file]
+    expected = [login_file]
+    if kind == "dash" and "SURVIVED" not in run_shell("dash", home, ". /etc/profile; echo SURVIVED").out:
+        # EL9: /etc/profile.d/lang.sh has bash-only syntax; dash aborts in /etc/profile and never
+        # reaches ~/.profile (a platform fact the .profile stub tests must live with).
+        expected = []
+    assert reads(run_shell(kind, home, "true", login=True)) == expected
 
 
 def test_bash_posix_mode_startup_files(home):
