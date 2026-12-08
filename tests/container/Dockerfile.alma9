@@ -1,0 +1,38 @@
+# Test image for mu2edaq-bootstrap on AlmaLinux 9 (Python 3.9, bash 5.1, tcsh 6.22).
+# Built and run by tests/container/run.sh alma9. Owner: stream E (docs/INTERFACES.md section 15).
+FROM almalinux:9
+
+# An extra root CA (TLS-inspecting proxies, e.g. a Zscaler in front of Docker Desktop) can be
+# given as the build secret extra_ca (run.sh: MU2EDAQ_TEST_CA_FILE); it is trusted only while
+# packages are installed and removed again in the same layer.
+# The tools of INTERFACES section 15. CRB carries python3-pytest; EPEL carries dash, ShellCheck
+# and mandoc, which are installed when this release has them and skipped otherwise (the tests
+# that need them then skip; dash is required by the run whenever it is installed).
+RUN --mount=type=secret,id=extra_ca \
+    if [ -s /run/secrets/extra_ca ]; then \
+        cp /run/secrets/extra_ca /etc/pki/ca-trust/source/anchors/mu2edaq-build-ca.pem && update-ca-trust; \
+    fi \
+ && dnf -y install dnf-plugins-core epel-release \
+ && dnf config-manager --set-enabled crb \
+ && dnf -y install --allowerasing \
+        bash tcsh python3 python3-pyyaml python3-pytest krb5-workstation gnupg2 git \
+        openssh-clients util-linux coreutils procps-ng diffutils findutils which \
+        hostname tar gawk sed grep file \
+ && for pkg in dash ShellCheck mandoc; do \
+        dnf -y install "$pkg" || echo "note: $pkg is not available on AlmaLinux 9"; \
+    done \
+ && dnf clean all \
+ && rm -rf /var/cache/dnf \
+ && rm -f /etc/pki/ca-trust/source/anchors/mu2edaq-build-ca.pem \
+ && update-ca-trust
+
+# Unprivileged test user with a real home; /work receives the copy of the repository.
+RUN useradd --create-home --uid 1000 --shell /bin/bash mu2etest \
+ && install -d -o mu2etest -g mu2etest -m 0755 /work
+
+ENV MU2EDAQ_TEST_CONTAINER=alma9 \
+    LANG=C.UTF-8 \
+    PYTHONDONTWRITEBYTECODE=1
+USER mu2etest
+WORKDIR /work
+CMD ["/bin/bash"]
