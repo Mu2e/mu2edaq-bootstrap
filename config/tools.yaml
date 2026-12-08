@@ -14,6 +14,37 @@ tools:
   sha256sum: {required: true, min_version: "",     method: none}
   tmux:     {required: false, min_version: "",     method: none}
   tcsh:     {required: false, min_version: "",     method: none}
-  gh:       {required: false, min_version: "2.40", method: tarball, version: TBD, url: TBD, sha256: TBD, bin_relpath: TBD}
-  bao:      {required: false, min_version: "2.0",  method: tarball, version: TBD, url: TBD, sha256: TBD, bin_relpath: TBD}
-  uv:       {required: false, min_version: "0.4",  method: tarball, version: TBD, url: TBD, sha256: TBD, bin_relpath: TBD}
+  # Tarball pins (stream A4, 2026-12-08). Every sha256 was copied from the project's OFFICIAL
+  # release checksum file, fetched over HTTPS from GitHub (cited per tool); the tarballs were
+  # then downloaded and hashed locally (they match) and listed to confirm bin_relpath.
+  # gh 2.104.0 = the version in /usr/bin on mu2e-mgr-01 (DESIGN A.2).
+  #   checksums: https://github.com/cli/cli/releases/download/v2.104.0/gh_2.104.0_checksums.txt
+  gh:
+    required: false
+    min_version: "2.40"
+    method: tarball
+    version: "2.104.0"
+    url: https://github.com/cli/cli/releases/download/v2.104.0/gh_2.104.0_linux_amd64.tar.gz
+    sha256: 98cb101ad87dbbd3f6b2f2bfcbd43197ccd07643140121d8a9cfaa91eadbc24e
+    bin_relpath: gh_2.104.0_linux_amd64/bin/gh
+  # bao 2.6.6 = the openbao server on mu2e-mgr-01 (DESIGN A.2).
+  #   checksums: https://github.com/openbao/openbao/releases/download/v2.6.6/checksums.txt
+  bao:
+    required: false
+    min_version: "2.0"
+    method: tarball
+    version: "2.6.6"
+    url: https://github.com/openbao/openbao/releases/download/v2.6.6/openbao_2.6.6_linux_amd64.tar.gz
+    sha256: 9df0ae1f5e15c8b5ad0a61be930c7d0e5d3e507ce9cbd912c161463f5130e644
+    bin_relpath: bao
+  # uv 0.13.13 = the latest release on 2026-12-08 (published 2026-12-04).
+  #   checksums: https://github.com/astral-sh/uv/releases/download/0.13.13/sha256.sum
+  #   (same value in uv-x86_64-unknown-linux-gnu.tar.gz.sha256 of that release)
+  uv:
+    required: false
+    min_version: "0.4"
+    method: tarball
+    version: "0.13.13"
+    url: https://github.com/astral-sh/uv/releases/download/0.13.13/uv-x86_64-unknown-linux-gnu.tar.gz
+    sha256: f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9
+    bin_relpath: uv-x86_64-unknown-linux-gnu/uv
