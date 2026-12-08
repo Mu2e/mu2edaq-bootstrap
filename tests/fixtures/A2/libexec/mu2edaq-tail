@@ -1,0 +1,31 @@
+#!/bin/sh
+# Test stub of runtime/libexec/mu2edaq-tail (stream A5 owns the real helper, which is bash), for
+# the A2 csh tests. It follows docs/INTERFACES.md section 7:
+#   mu2edaq-tail --shell=bash|sh|csh --login=0|1
+# stdin, stdout and stderr are the terminal; the real tail prints the banner, notices and the
+# update prompt there. This stub prints nothing unless A2_STUB_TAIL_ECHO=1, and then one line,
+# "TAIL-STUB shell=<s> login=<l>", on stdout. Exit 0 (2 on usage).
+# Test control: A2_STUB_LOG (appends
+#   "tail shell=<s> login=<l> stdin=<tty|notty> stdout=<tty|notty>").
+shell=
+login=
+for arg do
+  case $arg in
+    --shell=bash | --shell=sh | --shell=csh) shell=${arg#--shell=} ;;
+    --login=0 | --login=1) login=${arg#--login=} ;;
+    *) echo "mu2edaq-tail (stub): unknown argument $arg" >&2; exit 2 ;;
+  esac
+done
+if [ -z "$shell" ] || [ -z "$login" ]; then
+  echo "usage: mu2edaq-tail --shell=S --login=0|1" >&2
+  exit 2
+fi
+if [ -t 0 ]; then in_tty='tty'; else in_tty='notty'; fi
+if [ -t 1 ]; then out_tty='tty'; else out_tty='notty'; fi
+if [ -n "${A2_STUB_LOG:-}" ]; then
+  printf 'tail shell=%s login=%s stdin=%s stdout=%s\n' "$shell" "$login" "$in_tty" "$out_tty" >>"$A2_STUB_LOG"
+fi
+if [ "${A2_STUB_TAIL_ECHO:-0}" = 1 ]; then
+  printf 'TAIL-STUB shell=%s login=%s\n' "$shell" "$login"
+fi
+exit 0

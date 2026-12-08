@@ -1,0 +1,39 @@
+#!/bin/sh
+# Test stub of runtime/libexec/mu2edaq-identity (stream A3 owns the real helper), for the A2 csh
+# tests. It follows docs/INTERFACES.md section 7:
+#   mu2edaq-identity --sh|--csh identity <user>|--clear|"" ; krb <id>|--group|--back|--list ;
+#                    vault-login ; whoami
+# Only eval-able code on stdout (through the release's lib/emit.sh), human-readable text on
+# stderr, exit 0 (2 on usage).
+#   identity <user>  exports MU2EDAQ_PERSON=<user> and MU2EDAQ_PERSON_SRC=mu2e-identity
+#   identity --clear unsets them
+#   whoami           prints "whoami-stub" on stderr
+#   krb, vault-login emit nothing
+# Test control: A2_STUB_LOG (appends "identity mode=<sh|csh> args=<the remaining arguments>").
+exec 3>&1 1>&2
+rt=$(cd "$(dirname "$0")/.." && pwd -P) || exit 1
+# shellcheck source=/dev/null # the release's runtime/lib/emit.sh (stream A0)
+. "$rt/lib/emit.sh" || exit 1
+case ${1:-} in
+  --sh) mode='sh' ;;
+  --csh) mode='csh' ;;
+  *) echo "mu2edaq-identity (stub): --sh or --csh is required"; exit 2 ;;
+esac
+shift
+if [ -n "${A2_STUB_LOG:-}" ]; then
+  printf 'identity mode=%s args=%s\n' "$mode" "$*" >>"$A2_STUB_LOG"
+fi
+df_emit_init "$mode" 3
+case ${1:-} in
+  identity)
+    case ${2:-} in
+      '') echo "whoami-stub" ;;
+      --clear) df_emit_unset MU2EDAQ_PERSON; df_emit_unset MU2EDAQ_PERSON_SRC ;;
+      *) df_emit_export MU2EDAQ_PERSON "$2"; df_emit_export MU2EDAQ_PERSON_SRC mu2e-identity ;;
+    esac
+    ;;
+  whoami) echo "whoami-stub" ;;
+  krb | vault-login) ;;
+  *) echo "mu2edaq-identity (stub): unknown command ${1:-}"; exit 2 ;;
+esac
+exit 0

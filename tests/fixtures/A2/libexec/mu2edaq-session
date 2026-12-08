@@ -1,0 +1,50 @@
+#!/bin/sh
+# Test stub of runtime/libexec/mu2edaq-session (stream A3 owns the real helper), for the A2 csh
+# tests. It follows docs/INTERFACES.md sections 7 and 10:
+#   mu2edaq-session --sh|--csh [--login]
+# Only eval-able code on stdout, written through the release's lib/emit.sh exactly as the real
+# helper does (exec 3>&1 1>&2; df_emit_init MODE 3); messages on stderr; exit 0 (2 on usage).
+# It emits KRB5CCNAME, MU2EDAQ_KRB_CC and MU2EDAQ_KRB_TTY; the cache name lies under $A2_STUB_DIR
+# (never /tmp) and nothing is created. With A2_STUB_PERSON=<user> it also emits the person
+# variables of a captured login principal.
+# Test controls: A2_STUB_LOG (one line per call is appended:
+#   "session mode=<sh|csh> login=<0|1> tty=<tty(1) output or notty>"),
+#   A2_STUB_SESSION_OUT (a file printed verbatim instead of the code: a broken helper).
+exec 3>&1 1>&2
+rt=$(cd "$(dirname "$0")/.." && pwd -P) || exit 1
+# shellcheck source=/dev/null # the release's runtime/lib/emit.sh (stream A0)
+. "$rt/lib/emit.sh" || exit 1
+mode=
+login=0
+for arg do
+  case $arg in
+    --sh) mode='sh' ;;
+    --csh) mode='csh' ;;
+    --login) login=1 ;;
+    *) echo "mu2edaq-session (stub): unknown argument $arg"; exit 2 ;;
+  esac
+done
+[ -n "$mode" ] || { echo "mu2edaq-session (stub): --sh or --csh is required"; exit 2; }
+T=$(tty 2>/dev/null) || T=notty
+if [ -n "${A2_STUB_LOG:-}" ]; then
+  printf 'session mode=%s login=%s tty=%s\n' "$mode" "$login" "$T" >>"$A2_STUB_LOG"
+fi
+if [ -n "${A2_STUB_SESSION_OUT:-}" ]; then
+  cat "$A2_STUB_SESSION_OUT" >&3
+  exit 0
+fi
+df_emit_init "$mode" 3
+cc="FILE:${A2_STUB_DIR:-/nonexistent}/krb5cc_stub_mu2e_0123456789abcdef"
+df_emit_export KRB5CCNAME "$cc"
+df_emit_export MU2EDAQ_KRB_CC "$cc"
+df_emit_export MU2EDAQ_KRB_TTY "$T"
+if [ -n "${A2_STUB_PERSON:-}" ]; then
+  df_emit_export MU2EDAQ_PERSON "$A2_STUB_PERSON"
+  df_emit_export MU2EDAQ_PERSON_SRC krb5-login
+  df_emit_export MU2EDAQ_PERSON_TTY "$T"
+  df_emit_export GIT_AUTHOR_NAME "$A2_STUB_PERSON"
+  df_emit_export GIT_AUTHOR_EMAIL "$A2_STUB_PERSON@fnal.gov"
+  df_emit_export GIT_COMMITTER_NAME "$A2_STUB_PERSON"
+  df_emit_export GIT_COMMITTER_EMAIL "$A2_STUB_PERSON@fnal.gov"
+fi
+exit 0

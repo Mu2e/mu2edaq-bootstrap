@@ -1,0 +1,69 @@
+#!/bin/sh
+# Test stub of runtime/libexec/mu2edaq-dotenv (stream A3 owns the real helper), for the A2 csh
+# tests. It follows docs/INTERFACES.md sections 7 and 9.6 and the dotfiles.env grammar of
+# docs/rollout/handoff/A0.md 1.5 (the same rules as runtime/lib/core.sh _df_cfg_dotenv):
+#   mu2edaq-dotenv --sh|--csh FILE [--prefix P]
+#  1. only lines that start in column 1 with MU2EDAQ_DOTFILES_<KNOB>= count, <KNOB> = [A-Z0-9_]+;
+#  2. "#" starts a comment in the value, then leading and trailing white space (a CR too) goes;
+#  3. the value must match [A-Za-z0-9 _./:@%+=,~-]*, else the line is ignored;
+#  4. a leading "~/" becomes "$HOME/"; nothing else is expanded;
+#  5. MU2EDAQ_DOTFILES_DISABLE is ignored (environment only);
+#  6. the last valid line of a knob wins (statements are emitted in file order);
+#  7. a knob that is already non-empty in the environment is left alone.
+# --prefix P keeps only names that start with P. Each knob becomes a shell variable through the
+# release's lib/emit.sh (df_emit_var: csh "set NAME='v';"). Messages on stderr; exit 0.
+# Test control: A2_STUB_LOG (appends "dotenv mode=<sh|csh> file=<FILE>").
+exec 3>&1 1>&2
+rt=$(cd "$(dirname "$0")/.." && pwd -P) || exit 1
+# shellcheck source=/dev/null # the release's runtime/lib/emit.sh (stream A0)
+. "$rt/lib/emit.sh" || exit 1
+mode=
+file=
+prefix=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --sh) mode='sh' ;;
+    --csh) mode='csh' ;;
+    --prefix) prefix=${2-}; shift ;;
+    -*) echo "mu2edaq-dotenv (stub): unknown option $1"; exit 2 ;;
+    *) file=$1 ;;
+  esac
+  shift
+done
+if [ -z "$mode" ] || [ -z "$file" ]; then
+  echo "usage: mu2edaq-dotenv --sh|--csh FILE [--prefix P]"
+  exit 2
+fi
+if [ -n "${A2_STUB_LOG:-}" ]; then
+  printf 'dotenv mode=%s file=%s\n' "$mode" "$file" >>"$A2_STUB_LOG"
+fi
+df_emit_init "$mode" 3
+if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+  exit 0
+fi
+while IFS= read -r line || [ -n "$line" ]; do
+  case $line in
+    MU2EDAQ_DOTFILES_DISABLE=* | MU2EDAQ_DOTFILES_=*) continue ;;
+    MU2EDAQ_DOTFILES_?*=*) ;;
+    *) continue ;;
+  esac
+  name=${line%%=*}
+  case $name in *[!A-Z0-9_]*) continue ;; esac
+  case $name in "$prefix"*) ;; *) continue ;; esac
+  value=${line#*=}
+  value=${value%%#*}
+  while :; do
+    case $value in [[:space:]]*) value=${value#?} ;; *) break ;; esac
+  done
+  while :; do
+    case $value in *[[:space:]]) value=${value%?} ;; *) break ;; esac
+  done
+  case $value in *[!A-Za-z0-9\ _./:@%+=,~-]*) continue ;; esac
+  # A literal "~/" prefix (no tilde expansion intended here).
+  # shellcheck disable=SC2088
+  case $value in '~/'*) value=$HOME/${value#??} ;; esac
+  eval "current=\${$name:-}"
+  [ -z "$current" ] || continue
+  df_emit_var "$name" "$value"
+done <"$file"
+exit 0
