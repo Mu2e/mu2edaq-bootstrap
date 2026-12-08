@@ -1,0 +1,65 @@
+mu2edaq-dotfiles-report  run golden-run2  (from-dir, access none, checks dotfiles,home,packages,shells,kerberos,ssh,git,vault,secrets,network, fail-on warn)
+repo      https://github.com/Mu2e/mu2edaq-bootstrap.git  latest v0.9.1 (222222222222)
+targets   19 selected: 13 collected, 3 absent, 3 incomplete; hosts 7 (6 reached)
+issues    3 error, 11 warn, 11 info   targets: 3 error, 3 warn, 9 info, 4 ok
+versions  v0.9.1 x11, not-installed x2   (11 at v0.9.1)
+drift     0 target(s)
+exit      3
+
+matrix (group x account)   . ok  u update  d drift  x error  ~ jump down  N denied  - absent
+  columns: account names without the common prefix 'mu2e'
+               d s t
+               a h r
+               q i k
+                 f
+                 t
+  Calorimeter  N N N
+  DAQ Control  . . u
+  DCS          .
+  Farm MC1     . . -
+  Gateways     . . .
+  Tracker      . . u
+
+top issues (10 code(s); most severe first)
+  error  E_AUTH_DENIED                 3 target(s) on 1 host(s)   e.g. mu2edaq@mu2e-calo-08.fnal.gov
+         hint: Get a valid Kerberos ticket (kinit) and make sure your principal is in the account's ~/.k5login; where the host class allows it, use --access root.
+  warn   W_KEYTAB_MISSING              2 target(s) on 2 host(s)   e.g. mu2etrk@mu2e-mgr-01.fnal.gov
+         hint: Install the group keytab as ~/.krb5/ACCOUNT.keytab (mode 0600) or set KRB_FALLBACK_KEYTAB; the group kinit is skipped until then.
+  warn   W_LEGACY_BLOCK                2 target(s) on 2 host(s)   e.g. mu2etrk@mu2e-mgr-01.fnal.gov
+         hint: Move the '# >>> mu2edaq-controlroom >>>' block to ~/.mu2edaq/local/env.sh (install does this itself).
+  warn   W_LEGACY_FILES                2 target(s) on 2 host(s)   e.g. mu2etrk@mu2e-mgr-01.fnal.gov
+         hint: Hand-edited legacy files are listed for review: move wanted content to ~/.mu2edaq/local/; install backs the originals up under ~/.mu2edaq/backups/.
+  warn   W_NOT_INSTALLED               2 target(s) on 2 host(s)   e.g. mu2etrk@mu2e-mgr-01.fnal.gov
+         hint: Install with mu2edaq-dotfiles-deploy install --targets ACCOUNT@HOST --version vX.Y.Z.
+  warn   W_SECRET_IN_DOTFILE           2 target(s) on 2 host(s)   e.g. mu2etrk@mu2e-mgr-01.fnal.gov
+         hint: Move the exports to ~/.mu2edaq/secrets.env (mode 0600) or Vault, remove them from the login file and rotate the exposed secret.
+  warn   W_K5LOGIN_MALFORMED           1 target(s) on 1 host(s)   e.g. mu2edaq@mu2egateway01.fnal.gov
+         hint: Fix the listed lines: one principal@REALM per line, no duplicates.
+  info   I_SHARED_HOME                 7 target(s) on 3 host(s)   e.g. mu2edaq@mu2e-dcs-01.fnal.gov
+         hint: Install once per home domain; the other members see the same files.
+  info   I_ACCOUNT_ABSENT              3 target(s) on 2 host(s)   e.g. mu2eshift@mu2e-mc1-worker-16.fnal.gov
+         hint: No action, unless config/accounts.yaml expected_on lists this host class: then create the account.
+  info   I_ROOT_PATH_USED              1 target(s) on 1 host(s)   e.g. mu2edaq@mu2e-mc1-worker-16.fnal.gov
+         hint: Add the operator principal to ~/.k5login if login access is wanted.
+
+incomplete coverage (3)
+  mu2edaq@mu2e-calo-08.fnal.gov                auth_denied  access denied (login)
+  mu2eshift@mu2e-calo-08.fnal.gov              auth_denied  access denied (login)
+  mu2etrk@mu2e-calo-08.fnal.gov                auth_denied  access denied (login)
+
+changes since run golden-run1: 11 changed, 1 added, 3 removed, 7 unchanged
+  mu2edaq@mu2e-mc1-worker-05.fnal.gov          version None -> v0.9.1; state ~ -> .; resolved E_UNREACHABLE
+  mu2edaq@mu2e-mc1-worker-16.fnal.gov          state x -> .; resolved E_HOME_NOT_OWNED
+  mu2edaq@mu2e-mgr-01.fnal.gov                 state d -> .; resolved W_DRIFT
+  mu2edaq@mu2e-trk-01.fnal.gov                 state d -> .; resolved W_DRIFT
+  mu2edaq@mu2egateway01.fnal.gov               resolved W_SHARED_VAULT_TOKEN
+  mu2eshift@mu2e-mc1-worker-05.fnal.gov        version None -> v0.9.1; state ~ -> .; resolved E_UNREACHABLE
+  mu2eshift@mu2e-mgr-01.fnal.gov               version v0.9.0 -> v0.9.1; state u -> .; resolved W_UPDATE_AVAILABLE
+  mu2eshift@mu2e-trk-01.fnal.gov               version v0.9.0 -> v0.9.1; state u -> .; resolved W_UPDATE_AVAILABLE
+  mu2eshift@mu2egateway01.fnal.gov             state x -> .; resolved E_TAG_MISMATCH
+  mu2etrk@mu2e-mc1-worker-05.fnal.gov          state ~ -> -; new I_ACCOUNT_ABSENT; resolved E_UNREACHABLE
+  mu2etrk@mu2egateway01.fnal.gov               version None -> v0.9.1; state x -> .; resolved E_TOOL_BROKEN
+  + mu2edaq@mu2e-dcs-01.fnal.gov
+  - mu2edaq@mu2edaq04.fnal.gov
+  - mu2eshift@mu2edaq04.fnal.gov
+  - mu2etrk@mu2edaq04.fnal.gov

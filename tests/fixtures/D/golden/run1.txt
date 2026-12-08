@@ -1,0 +1,69 @@
+mu2edaq-dotfiles-report  run golden-run1  (from-dir, access none, checks dotfiles,home,packages,shells,kerberos,ssh,git,vault,secrets,network, fail-on warn)
+repo      https://github.com/Mu2e/mu2edaq-bootstrap.git  latest v0.9.1 (222222222222)
+targets   21 selected: 9 collected, 2 absent, 10 incomplete; hosts 7 (4 reached)
+issues    12 error, 16 warn, 9 info   targets: 12 error, 7 warn, 2 info, 0 ok
+versions  v0.9.0 x2, v0.9.1 x5, not-installed x2   (5 at v0.9.1)
+drift     2 target(s)
+exit      3
+
+matrix (group x account)   . ok  u update  d drift  x error  ~ jump down  N denied  - absent
+  columns: account names without the common prefix 'mu2e'
+               d s t
+               a h r
+               q i k
+                 f
+                 t
+  Calorimeter  N N N
+  DAQ Control  d u u
+  Farm MC1     x ~ ~
+  Gateways     . x x
+  Test Stand   x x x
+  Tracker      d u u
+
+top issues (17 code(s); most severe first)
+  error  E_UNREACHABLE                 6 target(s) on 2 host(s)   e.g. mu2edaq@mu2e-mc1-worker-05.fnal.gov
+         hint: Check that the host is up and reachable from this machine (ssh -v), and for jumped hosts the jump host and --jump-user; then rerun the report for it (--hosts HOST).
+  error  E_AUTH_DENIED                 3 target(s) on 1 host(s)   e.g. mu2edaq@mu2e-calo-08.fnal.gov
+         hint: Get a valid Kerberos ticket (kinit) and make sure your principal is in the account's ~/.k5login; where the host class allows it, use --access root.
+  error  E_HOME_NOT_OWNED              1 target(s) on 1 host(s)   e.g. mu2edaq@mu2e-mc1-worker-16.fnal.gov
+         hint: chown ACCOUNT: HOME (Ansible fix_home_ownership); until then deploy can only use the root path.
+  error  E_TAG_MISMATCH                1 target(s) on 1 host(s)   e.g. mu2eshift@mu2egateway01.fnal.gov
+         hint: Do not trust this install: run mu2edaq-dotfiles verify, then reinstall the release from its verified tag.
+  error  E_TOOL_BROKEN                 1 target(s) on 1 host(s)   e.g. mu2etrk@mu2egateway01.fnal.gov
+         hint: Run mu2edaq-dotfiles doctor on the host; reinstall the tool (mu2edaq-dotfiles install --packages-only) or fix what the detail names.
+  warn   W_DRIFT                       2 target(s) on 2 host(s)   e.g. mu2edaq@mu2e-mgr-01.fnal.gov
+         hint: Review with mu2edaq-dotfiles diff; move local changes to ~/.mu2edaq/local/ and run mu2edaq-dotfiles repair.
+  warn   W_KEYTAB_MISSING              2 target(s) on 2 host(s)   e.g. mu2etrk@mu2e-mgr-01.fnal.gov
+         hint: Install the group keytab as ~/.krb5/ACCOUNT.keytab (mode 0600) or set KRB_FALLBACK_KEYTAB; the group kinit is skipped until then.
+  warn   W_LEGACY_BLOCK                2 target(s) on 2 host(s)   e.g. mu2etrk@mu2e-mgr-01.fnal.gov
+         hint: Move the '# >>> mu2edaq-controlroom >>>' block to ~/.mu2edaq/local/env.sh (install does this itself).
+  warn   W_LEGACY_FILES                2 target(s) on 2 host(s)   e.g. mu2etrk@mu2e-mgr-01.fnal.gov
+         hint: Hand-edited legacy files are listed for review: move wanted content to ~/.mu2edaq/local/; install backs the originals up under ~/.mu2edaq/backups/.
+  warn   W_NOT_INSTALLED               2 target(s) on 2 host(s)   e.g. mu2etrk@mu2e-mgr-01.fnal.gov
+         hint: Install with mu2edaq-dotfiles-deploy install --targets ACCOUNT@HOST --version vX.Y.Z.
+  warn   W_SECRET_IN_DOTFILE           2 target(s) on 2 host(s)   e.g. mu2etrk@mu2e-mgr-01.fnal.gov
+         hint: Move the exports to ~/.mu2edaq/secrets.env (mode 0600) or Vault, remove them from the login file and rotate the exposed secret.
+  warn   W_UPDATE_AVAILABLE            2 target(s) on 2 host(s)   e.g. mu2eshift@mu2e-mgr-01.fnal.gov
+         hint: Update with mu2edaq-dotfiles-deploy update (or accept the update prompt at the next login).
+  warn   W_K5LOGIN_MALFORMED           1 target(s) on 1 host(s)   e.g. mu2edaq@mu2egateway01.fnal.gov
+         hint: Fix the listed lines: one principal@REALM per line, no duplicates.
+  warn   W_SHARED_VAULT_TOKEN          1 target(s) on 1 host(s)   e.g. mu2edaq@mu2egateway01.fnal.gov
+         hint: Remove ~/.vault-token; mu2e-vault-login keeps the token in the shell environment only.
+  info   I_SHARED_HOME                 6 target(s) on 2 host(s)   e.g. mu2edaq@mu2e-mgr-01.fnal.gov
+         hint: Install once per home domain; the other members see the same files.
+  info   I_ACCOUNT_ABSENT              2 target(s) on 1 host(s)   e.g. mu2eshift@mu2e-mc1-worker-16.fnal.gov
+         hint: No action, unless config/accounts.yaml expected_on lists this host class: then create the account.
+  info   I_ROOT_PATH_USED              1 target(s) on 1 host(s)   e.g. mu2edaq@mu2e-mc1-worker-16.fnal.gov
+         hint: Add the operator principal to ~/.k5login if login access is wanted.
+
+incomplete coverage (10)
+  mu2edaq@mu2e-calo-08.fnal.gov                auth_denied  access denied (login)
+  mu2edaq@mu2e-mc1-worker-05.fnal.gov          jump_down    jump host g2gateway01.fnal.gov is down or refused the jump account mu2edaq
+  mu2edaq@mu2edaq04.fnal.gov                   timeout      connection timed out
+  mu2eshift@mu2e-calo-08.fnal.gov              auth_denied  access denied (login)
+  mu2eshift@mu2e-mc1-worker-05.fnal.gov        jump_down    jump host g2gateway01.fnal.gov is down or refused the jump account mu2edaq
+  mu2eshift@mu2edaq04.fnal.gov                 timeout      connection timed out
+  mu2etrk@mu2e-calo-08.fnal.gov                auth_denied  access denied (login)
+  mu2etrk@mu2e-mc1-worker-05.fnal.gov          jump_down    jump host g2gateway01.fnal.gov is down or refused the jump account mu2edaq
+  mu2etrk@mu2edaq04.fnal.gov                   timeout      connection timed out
+  mu2etrk@mu2egateway01.fnal.gov               ok           mu2edaq-dotfiles status printed invalid JSON (exit 2)
