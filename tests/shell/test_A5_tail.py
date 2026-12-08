@@ -335,9 +335,17 @@ def test_never_reads_stdin(th):
 
 
 def run_on_pty_without_ctty(argv, env, timeout=30):
-    """Run argv with stdin and stdout on a pty slave that is NOT its controlling terminal (new
-    session, slave opened with O_NOCTTY). Returns (rc, stderr, secs, has_ctty) where has_ctty
-    tells whether the platform made the pty the controlling terminal anyway (macOS does)."""
+    """Run argv with stdin and stdout on a pty slave that is NOT its controlling terminal.
+
+    The session leader is dash, holding the slave opened with O_NOCTTY; argv runs as its child,
+    as the tail always does (a child of the interactive shell, never a session leader). bash
+    itself must not lead the session: as a session leader with a terminal on stdin it acquires
+    that terminal at start-up (measured on EL9 and macOS). Returns (rc, stderr, secs, has_ctty);
+    has_ctty tells whether /dev/tty could be opened anyway in this setup (the test then skips)."""
+    dash = a5.which("dash")
+    if not dash:
+        pytest.skip("dash is needed as a session leader that does not acquire a terminal")
+    lead = [dash, "-c", '"$@"; exit $?', "dash"]
     master, slave = pty.openpty()
     name = os.ttyname(slave)
     os.close(slave)
@@ -360,12 +368,12 @@ def run_on_pty_without_ctty(argv, env, timeout=30):
                 return
 
     try:
-        probe = subprocess.run(["/bin/sh", "-c", ": </dev/tty"], stdin=subprocess.DEVNULL,
+        probe = subprocess.run(lead + ["/bin/sh", "-c", ": </dev/tty"], stdin=subprocess.DEVNULL,
                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                preexec_fn=pre, timeout=10)
         t0 = time.monotonic()
-        proc = subprocess.Popen([str(a) for a in argv], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.PIPE, env=env, preexec_fn=pre)
+        proc = subprocess.Popen(lead + [str(a) for a in argv], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=env, preexec_fn=pre)
         reader = threading.Thread(target=drain, daemon=True)
         reader.start()
         _, err = proc.communicate(timeout=timeout)
@@ -384,7 +392,7 @@ def test_terminal_without_controlling_tty_never_prompts(th):
         [th.rel / "libexec" / "mu2edaq-tail", "--shell=bash", "--login=0"],
         th.pty_env(MU2EDAQ_DOTFILES_PROMPT_TIMEOUT="15"))
     if has_ctty:
-        pytest.skip("this platform makes the pty the controlling terminal (macOS); Linux only")
+        pytest.skip("/dev/tty stayed reachable without a controlling terminal on this platform")
     assert rc == 0 and secs < 5, secs
     assert err == ("mu2edaq-dotfiles: v1.1.0 is available (signature verified): "
                    "mu2edaq-dotfiles update --to v1.1.0\n")

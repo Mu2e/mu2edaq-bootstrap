@@ -134,7 +134,7 @@ DF_LOCK_VERSION=$(df_installed_value "$_mu/current" VERSION 2>/dev/null) || DF_L
 export DF_LOCK_CMD DF_LOCK_VERSION
 _held_check=
 _held_install=
-# shellcheck disable=SC2329 # invoked by the EXIT trap
+# shellcheck disable=SC2317,SC2329 # invoked by the EXIT trap
 _release_locks() {
   if [ -n "$_held_install" ]; then
     df_lock_release install

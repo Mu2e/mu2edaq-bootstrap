@@ -222,7 +222,7 @@ _tail_snooze() {
 
 # _tail_interrupted: the INT trap while the prompt is open: snooze, then end the tail (the
 # prompt is the last step).
-# shellcheck disable=SC2329 # invoked by the INT trap of _tail_prompt
+# shellcheck disable=SC2317,SC2329 # invoked by the INT trap of _tail_prompt
 _tail_interrupted() {
   trap '' INT QUIT TSTP
   printf '\n' 2>/dev/null >/dev/tty
