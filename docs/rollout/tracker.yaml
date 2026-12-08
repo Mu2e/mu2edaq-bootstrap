@@ -64,10 +64,12 @@ phases:
   - id: P2
     name: Parallel implementation (workflow streams)
     status: in-progress
-    summary: Phase 1 streams running (A0, B, E, T, G1, H, K, L); A1-A6, C, D, F follow once their inputs land.
+    summary: "Phase 1 merged 2026-12-08 (A0, B, E, T into bootstrap main; G1, K, L released; H held). Phase 2 next: A1-A6, C, D, then F and R."
     details:
       - "Each stream works in its own worktree and branch; the merge captain rebases, runs the full tests, merges --ff-only, pushes and bumps the pointer."
       - "R (independent review per changed repo, then a fix pass) closes the phase."
+      - "Phase 1 integration: 34 signed commits rebased onto bootstrap main; df_timeout fallback timer leak fixed (63f9167); contract 1.1 folds in the hand-offs."
+      - "mu2edaq-kerberos v1.3.0 is held on origin/feat/openbao-mgr01: power-recovery mints tickets through the sibling checkout, so v1.3.0 must wait for the openbao setup and keytab migration (U1, U2)."
   - id: P3
     name: G0 gate and signed v0.9.0
     status: pending
@@ -93,7 +95,7 @@ gates:
       CI green (H-01..H-23); shellcheck and mandoc clean; runtime contract tests pass. Then the signed tag v0.9.0.
   - id: G1
     phase: P4
-    status: pending
+    status: done
     criteria: >-
       Baseline report (S-09) reviewed: domain map, root-needed targets, blockers (root-owned homes via Ansible
       fix_home_ownership), automation that commits as a group account, legacy hand edits listed for adoption.
@@ -129,7 +131,7 @@ streams:
     repo: mu2edaq-bootstrap
     worktree: "wt/bootstrap-foundation"
     branch: "feat/foundation"
-    status: in-progress
+    status: done
     depends_on: [P1]
   - id: A1
     name: "Runtime core (bash/sh stubs, drivers, sh.d, functions.d, host.d, account.d)"
@@ -178,7 +180,7 @@ streams:
     repo: mu2edaq-bootstrap
     worktree: "wt/bootstrap-fleet-core"
     branch: "feat/fleet-core"
-    status: in-progress
+    status: done
     depends_on: [P1]
   - id: C
     name: "Deploy (discovery, domains, journal, print/ingest, sandbox, canary, rollback)"
@@ -199,7 +201,7 @@ streams:
     repo: mu2edaq-bootstrap
     worktree: "wt/bootstrap-test-harness"
     branch: "feat/test-harness"
-    status: in-progress
+    status: done
     depends_on: [P1]
   - id: F
     name: "Docs, man pages, CMake, bootstrap.sh, requirements"
@@ -209,7 +211,7 @@ streams:
     status: pending
     depends_on: [A1, A2, A3, A4, A5, A6, C, D]
   - id: G1
-    name: "shifter-tools v1.2.0 (install-commands.sh, daq_env_set/unset)"
+    name: "shifter-tools 1.2.0 (install-commands.sh, daq_env_set/unset; tag t01.02.00)"
     repo: mu2edaq-shifter-tools
     worktree: "wt/shifter-tools-install-commands"
     branch: "feat/install-commands"
@@ -228,7 +230,7 @@ streams:
     repo: mu2edaq-kerberos
     worktree: "wt/kerberos-openbao"
     branch: "feat/openbao-mgr01"
-    status: in-progress
+    status: blocked
     depends_on: []
   - id: I
     name: "trigger-cluster switch (delete deploy_login_files, deploy_shifter_tools, deploy_shifter_root; credentials copy id_* and known_hosts only)"
@@ -251,14 +253,14 @@ streams:
     repo: mu2edaq-controlroom-setup
     worktree: "wt/controlroom-setup-bootstrap-note"
     branch: "docs/bootstrap-deprecation-note"
-    status: in-progress
+    status: done
     depends_on: []
   - id: L
-    name: "cluster-tools 1.0.2 (MC1 Gateways group, proxy_user on Farm MC1)"
+    name: "cluster-tools 1.1.1 (MC1 Gateways group, proxy_user on Farm MC1; tag t01.01.01)"
     repo: mu2edaq-cluster-tools
     worktree: "wt/cluster-tools-mc1-gateways"
     branch: "fix/inventory-mc1-gateways"
-    status: in-progress
+    status: done
     depends_on: []
   - id: M
     name: "superproject integration (README table, testing/common.sh, html app cards, tag-release exclusion, control-room docs)"
@@ -280,7 +282,7 @@ streams:
     repo: mu2edaq-bootstrap
     worktree: "wt/bootstrap-tracker"
     branch: "feat/rollout-tracker"
-    status: in-progress
+    status: done
     depends_on: [P1]
 
 tests:
@@ -467,6 +469,20 @@ ledger:
     commits:
       - {sha: "5721399", date: "2026-12-08", phase: P1, subject: "Scaffold: requirements, design, interface contract, initial config"}
       - {sha: "768d56c", date: "2026-12-08", phase: P1, subject: "INTERFACES: foundation stream A0 owns the shared libs and config renderer"}
+      - {sha: "fb99a37", date: "2026-12-08", phase: P2, subject: "Phase 1 merged: A0 foundation, E harness, B fleet core, T tracker (34 signed commits)"}
+      - {sha: "63f9167", date: "2026-12-08", phase: P2, subject: "lib/common.sh: df_timeout fallback kills its timer with KILL"}
+  - repo: mu2edaq-shifter-tools
+    commits:
+      - {sha: "e83d612", date: "2026-12-08", phase: P2, subject: "1.2.0: install-commands.sh, keyed ~/.mu2edaq/env writes (tag t01.02.00)"}
+  - repo: mu2edaq-cluster-tools
+    commits:
+      - {sha: "1063921", date: "2026-12-08", phase: P2, subject: "1.1.1: MC1 gateways, Farm MC1 proxy_user (tag t01.01.01)"}
+  - repo: mu2edaq-controlroom-setup
+    commits:
+      - {sha: "0deed83", date: "2026-12-08", phase: P2, subject: "Deprecation note; install-controlroom.sh respects mu2edaq-bootstrap stubs"}
+  - repo: mu2edaq-kerberos
+    commits:
+      - {sha: "174913c", date: "2026-12-08", phase: P2, subject: "1.3.0 held on branch feat/openbao-mgr01 (not on main) until U1/U2"}
 
 risks:
   - id: R1
@@ -524,6 +540,7 @@ needs_user:
   - {id: U2, status: pending, item: "Run migrate-keytabs --execute (mu2edaq-kerberos v1.3.0) after reviewing the dry run.", when: after U1}
   - {id: U3, status: pending, item: Canary go/no-go after running the DESIGN C.6 checklist., when: P5 pause (G3)}
   - {id: U4, status: pending, item: "Schedule wave 4 (mu2edaq, mu2eshift, mu2ecr01-06) outside data taking.", when: before F-W4}
+  - {id: U6, status: pending, item: "After U1 and U2: approve merging mu2edaq-kerberos v1.3.0 to main and tagging it (power-recovery's ticket minting then uses mgr-01).", when: after U2}
   - {id: U5, status: pending, item: "Confirm or change D22 (Kerberos purge/kinit defaults) and D23 (tty-bound identity and Vault token).", when: P5 pause (G3)}
 
 deviations:
