@@ -453,11 +453,22 @@ def test_identity_krb_wrong_password_changes_nothing(rt, home, tmp_path, shim_en
 
 @pytest.mark.pty
 def test_identity_krb_ctrl_c_at_the_password_prompt(rt, home, tmp_path, shim_env):
+    """Ctrl-C at the password prompt: no identity, no cache.
+
+    Two orders are possible and both must end the same way. If kinit gets the SIGINT and dies
+    of it, the helper dies with it. If the Ctrl-C lands while bash forks kinit's subshell, bash
+    holds SIGINT blocked across the fork: the parent keeps it pending, the new process never sees
+    it, and the parent carries on when kinit exits normally (wait-and-cooperative-exit); real MIT
+    kinit gives the same order, its prompter catches SIGINT and exits with an error. Then kinit
+    reads the next line, fails, and the helper reports "identity unchanged" (seen once in alma9).
+    The ":" line after the Ctrl-C is that wrong password in the second case and a no-op command
+    in the first."""
     env = _pty_env(tmp_path, home, shim_env, KRB5CCNAME=h.OURS)
     script = [
         READY,
         (r"READY-42", 'eval "$(%s --sh identity %s --krb)"\n' % (rt / h.IDENTITY, h.PERSON)),
         (r"kinit testpersona@FNAL\.GOV into a new private cache", "\x03"),
+        (None, ":\n"),
         (None, "echo AFTER-$((1+1)):${MU2EDAQ_PERSON-none}:${KRB5CCNAME-}\n"),
         (r"AFTER-2:none:%s" % re.escape(h.OURS), "exit\n"),
     ]
