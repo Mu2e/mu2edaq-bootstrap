@@ -1,0 +1,348 @@
+#!/bin/sh
+# shellcheck disable=SC1091,SC2034,SC2154  # globals shared with ../lib/*.sh (CI runs shellcheck -x)
+# mu2edaq-dotfiles: install, update, inspect and repair the managed Mu2e DAQ login environment.
+#
+# mu2edaq-bootstrap stream A4. POSIX sh (dash, bash --posix); no Python. Contract:
+# docs/INTERFACES.md section 8 (commands, flags, exit codes) with sections 2, 3, 9, 11, 12 and
+# 13 (layout, stubs, formats, trust, packages, ssh). Libraries: ../lib/common.sh (A0),
+# ../lib/install.sh, ../lib/status.sh, ../lib/packages.sh (A4).
+#
+# Exit codes: 0 ok, 1 drift or warnings, 2 usage, 3 lock busy, 4 precondition failed,
+# 5 network, 6 trust/verification failed, 7 smoke test failed (nothing was activated).
+#
+# Environment (besides the MU2EDAQ_DOTFILES_* knobs of INTERFACES 5, resolved as at login:
+# environment > ~/.mu2edaq/dotfiles.env > generated/config.sh > built-in):
+#   MU2EDAQ_DOTFILES_NO_NETWORK=1  same as --no-network
+#   MU2EDAQ_PERSON         recorded in INSTALLED_BY, history.log and the lock owner file
+#   DF_RT                  runtime directory to use instead of the one holding this script
+#   DF_VERBOSE             non-empty: more log lines on stderr
+#   DF_PLATFORM            platform of the tool tarballs (default from uname; pins: linux-x86_64)
+#   DF_CCACHE_DIR          directory of the Kerberos FILE caches for doctor (default /tmp)
+#   DF_TEST_KILL_AT        test hook: SIGKILL at the named install checkpoint (lib/install.sh)
+
+# Locate the runtime: <rt>/bin/mu2edaq-dotfiles, symlinks to this file resolved.
+if [ -n "${DF_RT:-}" ]; then
+  _df_rt0=$DF_RT
+else
+  _df_rt0=$0
+  case $_df_rt0 in */*) ;; *) _df_rt0=$(command -v -- "$_df_rt0" 2>/dev/null) || _df_rt0= ;; esac
+  _df_n=0
+  while [ -L "$_df_rt0" ] && [ "$_df_n" -lt 16 ]; do
+    _df_l=$(readlink "$_df_rt0") || break
+    case $_df_l in /*) _df_rt0=$_df_l ;; *) _df_rt0=${_df_rt0%/*}/$_df_l ;; esac
+    _df_n=$((_df_n + 1))
+  done
+  case $_df_rt0 in
+    */*) _df_rt0=$(cd -P -- "${_df_rt0%/*}/.." 2>/dev/null && pwd -P) || _df_rt0= ;;
+    *) _df_rt0= ;;
+  esac
+fi
+if [ -z "$_df_rt0" ] || [ ! -d "$_df_rt0/lib" ]; then
+  printf 'mu2edaq-dotfiles: cannot locate the runtime directory (set DF_RT)\n' >&2
+  exit 4
+fi
+DF_RT=$_df_rt0
+df_rt=$_df_rt0
+df_load_failed() {
+  printf 'mu2edaq-dotfiles: cannot load %s\n' "$df_rt/lib/$1" >&2
+  exit 4
+}
+# shellcheck source=../lib/common.sh
+. "$df_rt/lib/common.sh" || df_load_failed common.sh
+# shellcheck source=../lib/install.sh
+. "$df_rt/lib/install.sh" || df_load_failed install.sh
+# shellcheck source=../lib/status.sh
+. "$df_rt/lib/status.sh" || df_load_failed status.sh
+# shellcheck source=../lib/packages.sh
+. "$df_rt/lib/packages.sh" || df_load_failed packages.sh
+unset _df_rt0 _df_n _df_l
+umask 022
+
+df_usage() {
+  cat <<'EOF'
+usage: mu2edaq-dotfiles COMMAND [OPTIONS]
+
+  install   [--version vX.Y.Z] [--source DIR] [--home DIR] [--host-class C] [--yes] [--dry-run]
+            [--json] [--no-network] [--on-drift abort|backup|keep] [--no-packages|--packages-only]
+            [--trust-fingerprint FPR]... [--allow-downgrade] [--deploy-run ID] [--skip-smoke]
+            [--allow-unsigned-dev]
+  update    [--to vX.Y.Z] [--check] [--from-prompt] [--yes] [--json] [--home DIR] [--no-packages]
+  status    [--json] [--home DIR] [--no-network] [--operator-principal P] [--source DIR]
+  verify    [--home DIR] [--json]
+  diff      [PATH] [--home DIR]
+  repair    [--yes] [--home DIR] [--json] [--no-network]
+  rollback  [--to RELEASE-ID] [--yes] [--home DIR] [--json]
+  uninstall [--restore latest|UTC] [--yes] [--home DIR] [--json]
+  disable   [--host] [--home DIR]
+  enable    [--host] [--home DIR]
+  doctor    [--json] [--clean-caches] [--timing] [--vault] [--home DIR]
+  version
+
+Exit codes: 0 ok, 1 drift or warnings, 2 usage, 3 lock busy, 4 precondition failed,
+5 network, 6 trust/verification failed, 7 smoke test failed (nothing was activated).
+"mu2edaq-dotfiles COMMAND --help" describes one command. Recovery, in order:
+  ssh -t acct@host 'MU2EDAQ_DOTFILES_DISABLE=1 exec bash -l'
+  mu2edaq-dotfiles disable   or   mu2edaq-dotfiles rollback
+  ~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles repair
+EOF
+}
+
+df_usage_cmd() {
+  case $1 in
+    install)
+      cat <<'EOF'
+usage: mu2edaq-dotfiles install [OPTIONS]
+Install a signed release (or a dev tree) for this account: lock, verify the tag, stage
+releases/<id>.tmp, render, MANIFEST, smoke-test on this host, back up and adopt legacy files,
+write the stubs atomically, swap ~/.mu2edaq/current, pin trust, history, GC, packages.
+  --version vX.Y.Z        tag to install (default: the highest vX.Y.Z tag in the clone)
+  --source DIR            take the release from DIR: a git repository with --version, else a
+                          tree (an unsigned dev install: needs --allow-unsigned-dev)
+  --home DIR              install into DIR instead of $HOME; nothing outside DIR is touched
+  --host-class C          host class for the ssh fragments (default: generated/hostclass.tsv)
+  --on-drift P            managed files changed since the last install: abort (exit 1, nothing
+                          changed), backup (default: back up, then replace) or keep
+  --trust-fingerprint F   pin F (40 hex) for this verification (repeatable; first install)
+  --allow-downgrade       allow a version older than the installed one
+  --allow-unsigned-dev    allow a tree without a verified tag (refused for the real HOME
+                          without --yes)
+  --dry-run               verify, stage and smoke-test in a temporary directory; change nothing
+  --no-packages | --packages-only   skip, or run only, the supporting-packages step
+  --no-network            never fetch (tags, packages, tool tarballs)
+  --skip-smoke            skip the smoke tests (not recommended)
+  --deploy-run ID         recorded in INSTALLED.* and history.log
+  --json                  one JSON object on stdout; logs on stderr
+  --yes                   confirm (dev install into the real HOME)
+EOF
+      ;;
+    update)
+      cat <<'EOF'
+usage: mu2edaq-dotfiles update [--to vX.Y.Z] [--check] [--from-prompt] [--yes] [--json]
+Fetch the release tags into ~/.mu2edaq/bootstrap and install the newest (or --to) after
+verifying it against the pinned signers. --check only reports (and verifies) the candidate.
+EOF
+      ;;
+    status)
+      cat <<'EOF'
+usage: mu2edaq-dotfiles status [--json] [--home DIR] [--no-network] [--operator-principal P]
+                               [--source DIR]
+Read-only report (schema mu2edaq-dotfiles/status/1). Works on a home that was never installed.
+Exit 0 without warnings, 1 with warnings or errors, 4 when the home is unusable.
+EOF
+      ;;
+    verify) printf 'usage: mu2edaq-dotfiles verify [--home DIR] [--json]\nIntegrity of the MANIFEST: exit 0 clean, 1 drift, 4 not installed.\n' ;;
+    diff) printf 'usage: mu2edaq-dotfiles diff [PATH] [--home DIR]\nDifferences between the managed files and the installed release.\n' ;;
+    repair) printf 'usage: mu2edaq-dotfiles repair [--yes] [--home DIR] [--json]\nRestore the managed files from current/home (drifted files are backed up first), fix a\ndangling current, rebuild a damaged release from the clone, re-create a missing clone.\n' ;;
+    rollback) printf 'usage: mu2edaq-dotfiles rollback [--to RELEASE-ID] [--yes] [--home DIR] [--json]\nSwitch current back to the previous release (or RELEASE-ID). The pinned signers are not changed.\n' ;;
+    uninstall) printf 'usage: mu2edaq-dotfiles uninstall [--restore latest|UTC] [--yes] [--home DIR] [--json]\nRemove the managed files and releases; --restore copies a backup back (latest: the newest\nbackup of legacy files).\n' ;;
+    disable | enable) printf 'usage: mu2edaq-dotfiles disable|enable [--host] [--home DIR]\nCreate or remove ~/.mu2edaq/disable (--host: disable.<shorthost>): SAFE MODE for new shells.\n' ;;
+    doctor) printf 'usage: mu2edaq-dotfiles doctor [--json] [--clean-caches] [--timing] [--vault] [--home DIR]\nDiagnostics: status plus dotfiles.env lint, legacy helpers, Kerberos caches, per-fragment\ntiming (--timing), Vault reachability (--vault).\n' ;;
+    *) df_usage ;;
+  esac
+}
+
+df_bad_usage() {
+  printf '%s: %s\n' "$df_prog" "$*" >&2
+  printf "Try 'mu2edaq-dotfiles --help'.\n" >&2
+  exit 2
+}
+
+# df_version_string: the version of the running runtime (a release or a tree).
+df_version_string() {
+  if df_installed_read "$df_rt/INSTALLED.sh" && [ -n "$df_iv_VERSION" ]; then
+    printf '%s (release %s)\n' "$df_iv_VERSION" "$df_iv_RELEASE_ID"
+  elif [ -r "$df_rt/../VERSION" ]; then
+    printf 'v%s (tree %s)\n' "$(head -n 1 "$df_rt/../VERSION")" "${df_rt%/runtime}"
+  else
+    printf 'unknown (%s)\n' "$df_rt"
+  fi
+}
+
+# Option values (opt_*), parsed per command.
+opt_reset() {
+  opt_version=
+  opt_source=
+  opt_home=
+  opt_host_class=
+  opt_yes=0
+  opt_dry_run=0
+  opt_no_network=0
+  opt_on_drift=backup
+  opt_no_packages=0
+  opt_packages_only=0
+  opt_fprs=
+  opt_allow_downgrade=0
+  opt_deploy_run=
+  opt_skip_smoke=0
+  opt_allow_dev=0
+  opt_to=
+  opt_check=0
+  opt_from_prompt=0
+  opt_operator=
+  opt_restore=
+  opt_host=0
+  opt_clean_caches=0
+  opt_timing=0
+  opt_vault=0
+  opt_path=
+}
+
+# df_parse CMD ARGS...: parse the options of CMD (unknown options are usage errors).
+df_parse() {
+  _df_pc=$1
+  shift
+  opt_reset
+  while [ $# -gt 0 ]; do
+    _df_pa=$1
+    _df_pv=
+    _df_ph=0
+    case $_df_pa in
+      --*=*)
+        _df_pv=${_df_pa#*=}
+        _df_pa=${_df_pa%%=*}
+        _df_ph=1
+        ;;
+    esac
+    # Options taking a value.
+    case $_df_pc:$_df_pa in
+      install:--version | install:--source | *:--home | install:--host-class | install:--on-drift | \
+        install:--trust-fingerprint | install:--deploy-run | update:--to | update:--on-drift | \
+        status:--operator-principal | status:--source | rollback:--to | uninstall:--restore)
+        if [ "$_df_ph" = 0 ]; then
+          [ $# -ge 2 ] || df_bad_usage "$_df_pa needs a value"
+          _df_pv=$2
+          shift
+        fi
+        [ -n "$_df_pv" ] || df_bad_usage "$_df_pa needs a value"
+        ;;
+      *)
+        [ "$_df_ph" = 0 ] || df_bad_usage "$_df_pa takes no value"
+        ;;
+    esac
+    case $_df_pc:$_df_pa in
+      *:-h | *:--help)
+        df_usage_cmd "$_df_pc"
+        exit 0
+        ;;
+      *:--version)
+        case $_df_pc in
+          install) opt_version=$_df_pv ;;
+          *)
+            df_version_string
+            exit 0
+            ;;
+        esac
+        ;;
+      *:--home) opt_home=$_df_pv ;;
+      *:--json) df_json=1 ;;
+      *:--yes | *:-y) opt_yes=1 ;;
+      *:--verbose | *:-v) DF_VERBOSE=1 ;;
+      install:--source | status:--source) opt_source=$_df_pv ;;
+      install:--host-class) opt_host_class=$_df_pv ;;
+      install:--dry-run) opt_dry_run=1 ;;
+      install:--no-network | status:--no-network | repair:--no-network | doctor:--no-network) opt_no_network=1 ;;
+      install:--on-drift | update:--on-drift) opt_on_drift=$_df_pv ;;
+      install:--no-packages | update:--no-packages) opt_no_packages=1 ;;
+      install:--packages-only) opt_packages_only=1 ;;
+      install:--trust-fingerprint)
+        _df_pf=$(printf '%s' "$_df_pv" | tr -d ' :' | tr 'abcdef' 'ABCDEF')
+        df_is_fpr "$_df_pf" || df_bad_usage "--trust-fingerprint needs 40 hex digits: $_df_pv"
+        opt_fprs=$opt_fprs$_df_pf$df_nl
+        ;;
+      install:--allow-downgrade) opt_allow_downgrade=1 ;;
+      install:--deploy-run) opt_deploy_run=$_df_pv ;;
+      install:--skip-smoke) opt_skip_smoke=1 ;;
+      install:--allow-unsigned-dev) opt_allow_dev=1 ;;
+      update:--to | rollback:--to) opt_to=$_df_pv ;;
+      update:--check) opt_check=1 ;;
+      update:--from-prompt) opt_from_prompt=1 ;;
+      status:--operator-principal) opt_operator=$_df_pv ;;
+      uninstall:--restore) opt_restore=$_df_pv ;;
+      disable:--host | enable:--host) opt_host=1 ;;
+      doctor:--clean-caches) opt_clean_caches=1 ;;
+      doctor:--timing) opt_timing=1 ;;
+      doctor:--vault) opt_vault=1 ;;
+      diff:-*) df_bad_usage "diff: unknown option $_df_pa" ;;
+      diff:*)
+        [ -z "$opt_path" ] || df_bad_usage "diff takes one PATH"
+        opt_path=$_df_pa
+        ;;
+      *) df_bad_usage "$_df_pc: unknown option $_df_pa" ;;
+    esac
+    shift
+  done
+  # Cross-checks.
+  [ "$opt_no_network" = 1 ] && df_no_network=1
+  case $opt_on_drift in abort | backup | keep) ;; *) df_bad_usage "--on-drift must be abort, backup or keep" ;; esac
+  if [ -n "$opt_version" ]; then
+    df_is_strict_vtag "$opt_version" || df_bad_usage "--version must be vX.Y.Z: $opt_version"
+  fi
+  if [ -n "$opt_to" ] && [ "$_df_pc" = update ]; then
+    df_is_strict_vtag "$opt_to" || df_bad_usage "--to must be vX.Y.Z: $opt_to"
+  fi
+  if [ "$opt_no_packages" = 1 ] && [ "$opt_packages_only" = 1 ]; then
+    df_bad_usage "--no-packages and --packages-only exclude each other"
+  fi
+  if [ "$opt_allow_dev" = 1 ]; then
+    [ -n "$opt_source" ] || df_bad_usage "--allow-unsigned-dev needs --source DIR"
+    [ -z "$opt_version" ] || df_bad_usage "--allow-unsigned-dev installs a tree: drop --version"
+    [ -z "$opt_fprs" ] || df_bad_usage "--allow-unsigned-dev and --trust-fingerprint exclude each other"
+  fi
+  if [ -n "$opt_source" ]; then
+    case $opt_source in /*) ;; *) opt_source=$(cd "$opt_source" 2>/dev/null && pwd -P) || df_bad_usage "--source: no such directory" ;; esac
+    [ -d "$opt_source" ] || df_bad_usage "--source: no such directory: $opt_source"
+  fi
+  case $opt_deploy_run in *[!A-Za-z0-9._:-]*) df_bad_usage "--deploy-run must match [A-Za-z0-9._:-]" ;; esac
+  if [ -n "$opt_restore" ] && [ "$opt_restore" != latest ] && ! df_is_utc "$opt_restore"; then
+    df_bad_usage "--restore takes latest or a UTC stamp YYYYMMDDTHHMMSSZ: $opt_restore"
+  fi
+  if [ -n "$opt_to" ] && [ "$_df_pc" = rollback ] && ! df_safe_path "$opt_to"; then
+    df_bad_usage "--to needs a release id: $opt_to"
+  fi
+  case $opt_host_class in *[!a-z0-9-]*) df_bad_usage "--host-class must match [a-z0-9-]" ;; esac
+  case $opt_operator in *[[:space:]]*) df_bad_usage "--operator-principal must be one principal" ;; esac
+  return 0
+}
+
+df_main() {
+  _df_cmd=${1:-}
+  case $_df_cmd in
+    '')
+      df_usage >&2
+      exit 2
+      ;;
+    -h | --help | help)
+      df_usage
+      exit 0
+      ;;
+    --version | version)
+      df_version_string
+      exit 0
+      ;;
+    install | update | status | verify | diff | repair | rollback | uninstall | disable | enable | doctor) ;;
+    *) df_bad_usage "unknown command: $_df_cmd" ;;
+  esac
+  shift
+  df_parse "$_df_cmd" "$@"
+  # fd 3 carries the result (stdout); with --json everything else goes to stderr.
+  if [ "$df_json" = 1 ]; then
+    exec 3>&1 1>&2
+  else
+    exec 3>&1
+  fi
+  df_setup_home "$opt_home"
+  case $_df_cmd in
+    install) df_cmd_install ;;
+    update) df_cmd_update ;;
+    status) df_cmd_status ;;
+    verify) df_cmd_verify ;;
+    diff) df_cmd_diff ;;
+    repair) df_cmd_repair ;;
+    rollback) df_cmd_rollback ;;
+    uninstall) df_cmd_uninstall ;;
+    disable | enable) df_cmd_switch "$_df_cmd" ;;
+    doctor) df_cmd_doctor ;;
+  esac
+}
+
+df_main "$@"
