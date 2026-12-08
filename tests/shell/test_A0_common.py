@@ -327,21 +327,39 @@ def test_timeout_returns_the_command_status(tmp_path, shell, mode):
     assert res.stdout.splitlines() == ["a=0", "b=1", "c=7", "d=127", "e=3", "f=125", "g=125"]
 
 
+# Commands after df_timeout: bash in posix mode prints a deferred "Killed" job report at the
+# next command if the reaping shell's stderr is the caller's. Nothing may appear.
+AFTER = '; true; sleep 0; echo after; : >/dev/null; echo done'
+
+
 @shells
 @timeout_modes
 def test_timeout_kills_and_returns_124(tmp_path, shell, mode):
     _home, env = _env(tmp_path, mode[1])
     t0 = time.time()
-    res = _common(shell, 'df_timeout 1 sleep 20; echo "rc=$?"', env, timeout=60)
+    res = _common(shell, 'df_timeout 1 sleep 20; echo "rc=$?"' + AFTER, env, timeout=60)
     elapsed = time.time() - t0
-    assert (res.stdout, res.stderr) == ("rc=124\n", "")
+    assert (res.stdout, res.stderr) == ("rc=124\nafter\ndone\n", "")
     assert elapsed < 4, elapsed
     t0 = time.time()
-    res = _common(shell, "df_timeout 1 sh -c 'trap \"\" TERM; exec sleep 20'; echo \"rc=$?\"", env,
-                  timeout=60)
+    res = _common(shell, "df_timeout 1 sh -c 'trap \"\" TERM; exec sleep 20'; echo \"rc=$?\""
+                  + AFTER, env, timeout=60)
     elapsed = time.time() - t0
-    assert (res.stdout, res.stderr) == ("rc=124\n", "")
+    assert (res.stdout, res.stderr) == ("rc=124\nafter\ndone\n", "")
     assert 2.5 < elapsed < 7, elapsed  # TERM ignored: KILL 2 s later
+
+
+@shells
+@timeout_modes
+def test_timeout_keeps_stderr_and_works_under_set_e(tmp_path, shell, mode):
+    _home, env = _env(tmp_path, mode[1])
+    body = ("set -e; df_timeout 5 sh -c 'echo to-stderr >&2; echo to-stdout; exit 3' || echo \"rc=$?\"; "
+            "df_timeout 1 sleep 9 || echo \"rc=$?\"; exec 8>/dev/null; df_timeout 5 true; "
+            "echo fd8 >&8 && echo fd8-intact" + AFTER)
+    res = _common(shell, body, env, timeout=60)
+    assert res.returncode == 0
+    assert res.stdout == "to-stdout\nrc=3\nrc=124\nfd8-intact\nafter\ndone\n"
+    assert res.stderr == "to-stderr\n"
 
 
 @shells
@@ -353,6 +371,21 @@ def test_timeout_passes_stdin_and_does_not_hold_output(tmp_path, shell, mode):
                   input="PAYLOAD\n", timeout=60)
     assert (res.returncode, res.stdout, res.stderr) == (0, "PAYLOAD\n[hi]\n", "")
     assert time.time() - t0 < 10, "the watchdog must not keep the pipe or the caller waiting"
+
+
+@shells
+def test_timeout_fallback_leaves_no_orphaned_timer(tmp_path, shell):
+    """Instant commands make the caller TERM the watchdog right after it starts: the timer
+    sleep must still be killed (regression: it was orphaned and held the stderr pipe)."""
+    _home, env = _env(tmp_path, {"DF_TIMEOUT_FALLBACK": "1"})
+    t0 = time.time()
+    res = _common(shell, 'i=0; while [ $i -lt 40 ]; do df_timeout 37 true || echo "rc=$?"; '
+                         'i=$((i + 1)); done; echo ok', env, timeout=120)
+    assert (res.returncode, res.stdout, res.stderr) == (0, "ok\n", "")
+    assert time.time() - t0 < 30
+    time.sleep(0.5)
+    ps = subprocess.run(["ps", "-A", "-o", "args="], capture_output=True, text=True).stdout
+    assert [l for l in ps.splitlines() if l.strip() == "sleep 37"] == []
 
 
 # ---------------------------------------------------------------------------------------------

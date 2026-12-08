@@ -52,6 +52,7 @@
 #                             errors. stdin, stdout and stderr are passed through. In the
 #                             fallback, CMD runs as an asynchronous child: it ignores SIGINT
 #                             and SIGQUIT, and only CMD itself (not its children) is signalled.
+#                             CMD does not inherit the caller's file descriptors 8 and 9.
 
 _df_nl='
 '
@@ -524,10 +525,18 @@ df_timeout() {
     "$@"
     return
   fi
+  # Both paths reap the command inside a throwaway subshell whose stderr is /dev/null: the
+  # shell that waits for a process killed by a signal reports it ("Killed", "Terminated"),
+  # and bash in posix mode prints that report later, at an unrelated point. The command's
+  # own stderr travels on fd 8, which exists only in the subshell and is closed for CMD.
+  _df_to_rc=0
   if [ -z "${DF_TIMEOUT_FALLBACK:-}" ] && command -v timeout >/dev/null 2>&1; then
     _df_to_t0=$(df_now) || _df_to_t0=
-    _df_to_rc=0
-    timeout -k 2 "$_df_to_s" "$@" || _df_to_rc=$?
+    # "exit $?" stops the subshell from exec'ing timeout(1) in its own place.
+    (
+      timeout -k 2 "$_df_to_s" "$@" 2>&8 8>&-
+      exit $?
+    ) 8>&2 2>/dev/null || _df_to_rc=$?
     if [ "$_df_to_rc" -eq 137 ] && [ -n "$_df_to_t0" ]; then
       # timeout(1) exits 128+9 when it had to escalate to KILL. Report that as a timeout
       # if the limit really passed (a command can also die of SIGKILL by itself).
@@ -536,35 +545,39 @@ df_timeout() {
     fi
     return "$_df_to_rc"
   fi
-  # Fallback. An asynchronous list gets /dev/null as stdin before its own redirections are
-  # applied (dash), so the caller's stdin travels on fd 9, which exists only inside the
-  # braces and is closed again for the command.
-  { "$@" <&9 9<&- & } 9<&0
-  _df_to_cpid=$!
-  # The watchdog exits 1 if and only if it fired (sent TERM). Killed before its trap is in
-  # place it exits 143, and through the trap it exits 0 or, during the 2 s grace, 1.
   (
-    _df_to_fired=0
-    _df_to_spid=
-    trap 'kill "${_df_to_spid:-}" 2>/dev/null; exit "$_df_to_fired"' TERM
-    sleep "$_df_to_s" &
-    _df_to_spid=$!
-    wait "$_df_to_spid"
-    _df_to_fired=1
-    kill -TERM "$_df_to_cpid" 2>/dev/null || exit 0
-    sleep 2 &
-    _df_to_spid=$!
-    wait "$_df_to_spid"
-    kill -KILL "$_df_to_cpid" 2>/dev/null
-    exit 1
-  ) </dev/null >/dev/null 2>&1 &
-  _df_to_wpid=$!
-  # "2>/dev/null" on wait: the shells report a job killed by a signal ("Terminated").
-  _df_to_rc=0
-  wait "$_df_to_cpid" 2>/dev/null || _df_to_rc=$?
-  kill -TERM "$_df_to_wpid" 2>/dev/null
-  _df_to_wrc=0
-  wait "$_df_to_wpid" 2>/dev/null || _df_to_wrc=$?
-  [ "$_df_to_wrc" -ne 1 ] || return 124
+    # Fallback. An asynchronous list gets /dev/null as stdin before its own redirections
+    # are applied (dash), so the caller's stdin travels on fd 9, which exists only inside
+    # the braces and is closed again for the command.
+    { "$@" <&9 9<&- 2>&8 8>&- & } 9<&0
+    _df_to_cpid=$!
+    # The watchdog exits 1 if and only if it fired (sent TERM). Killed before its trap is
+    # in place it exits 143, and through the trap it exits 0 or, during the 2 s grace, 1.
+    # The trap kills "$!", the sleep in progress: the shell sets $! inside the statement
+    # that forks, before a pending trap can run, so no TERM can leave the sleep orphaned
+    # (a variable assigned after the fork could). ": &" first makes sure $! never names
+    # the parent's command. fd 8 is closed so that the watchdog holds no caller pipe.
+    (
+      _df_to_fired=0
+      : &
+      trap 'kill "$!" 2>/dev/null; exit "$_df_to_fired"' TERM
+      sleep "$_df_to_s" &
+      wait "$!"
+      _df_to_fired=1
+      kill -TERM "$_df_to_cpid" 2>/dev/null || exit 0
+      sleep 2 &
+      wait "$!"
+      kill -KILL "$_df_to_cpid" 2>/dev/null
+      exit 1
+    ) </dev/null >/dev/null 2>&1 8>&- &
+    _df_to_wpid=$!
+    _df_to_rc=0
+    wait "$_df_to_cpid" || _df_to_rc=$?
+    kill -TERM "$_df_to_wpid" 2>/dev/null || :
+    _df_to_wrc=0
+    wait "$_df_to_wpid" || _df_to_wrc=$?
+    [ "$_df_to_wrc" -ne 1 ] || exit 124
+    exit "$_df_to_rc"
+  ) 8>&2 2>/dev/null || _df_to_rc=$?
   return "$_df_to_rc"
 }
