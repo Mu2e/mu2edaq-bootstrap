@@ -170,7 +170,7 @@ _mdq_base=${MU2EDAQ_PAYLOAD_TMPDIR:-/tmp}
 _mdq_d=
 _mdq_t=
 _mdq_err=
-# shellcheck disable=SC2329  # invoked by the EXIT trap below
+# shellcheck disable=SC2317,SC2329  # invoked by the EXIT trap below (SC2317 on shellcheck < 0.11)
 _mdq_cleanup() {
     case ${_mdq_d:-} in
     "${_mdq_base:?}"/mu2edaq-"${_mdq_nonce:?}".*) rm -rf "$_mdq_d" ;;

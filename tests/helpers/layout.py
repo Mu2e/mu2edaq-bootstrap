@@ -72,7 +72,10 @@ INSTALLED_FILES = ("INSTALLED.sh", "INSTALLED.csh", "INSTALLED.json")
 
 #: Keys of INSTALLED.* in order (INTERFACES section 9.2).
 INSTALLED_KEYS = ("VERSION", "COMMIT", "RELEASE_ID", "INSTALLED_AT", "INSTALLED_BY", "ACCOUNT",
-                  "HOST_CLASS", "STUB_API", "MANIFEST_SHA256", "SIGNER_FPR", "DEPLOY_RUN")
+                  "HOST_CLASS", "STUB_API", "SIGNER_FPR", "DEPLOY_RUN")
+
+#: Never covered by MANIFEST (section 9.1); it carries manifest_sha256 instead (section 9.2).
+MANIFEST_EXCLUDED = ("INSTALLED.json",)
 
 #: Host class the harness pretends to install for (selects ssh fragments, recorded in INSTALLED.*).
 DEFAULT_HOST_CLASS = "mc2"
@@ -221,6 +224,12 @@ def _utc_compact(epoch=None):
     return time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(epoch))
 
 
+def _utc_iso(epoch=None):
+    # type: (Optional[float]) -> str
+    """INSTALLED_AT format (section 9.2): ISO-8601 UTC, e.g. 2026-12-08T15:04:05Z."""
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(epoch))
+
+
 # --------------------------------------------------------------------------------------------
 # make_installed_home
 # --------------------------------------------------------------------------------------------
@@ -248,9 +257,8 @@ def make_installed_home(tmp_path, repo_root, account="mu2etest", release_id="tes
       and ``keys/release-signers.asc`` when present.
     * ``INSTALLED.{sh,csh,json}`` per section 9.2, then ``MANIFEST`` per section 9.1, then the
       relative symlink ``H/.mu2edaq/current -> releases/<release_id>`` (swapped atomically).
-      MANIFEST_SHA256 in INSTALLED.* is the sha256 of the MANIFEST text without the three
-      INSTALLED.* lines (a MANIFEST that covers INSTALLED.* cannot contain its own hash; the
-      contract question is in docs/rollout/handoff/E.md).
+      MANIFEST covers INSTALLED.sh and INSTALLED.csh but not INSTALLED.json; only the JSON carries
+      ``manifest_sha256``, the sha256 of the complete MANIFEST file (contract 1.1, section 9.2).
     * ``state/`` and ``local/`` (0750) exist; ``.mu2edaq`` is 0750.
 
     Building the same ``release_id`` twice replaces that release. Returns H (an absolute path).
@@ -325,24 +333,22 @@ def make_installed_home(tmp_path, repo_root, account="mu2etest", release_id="tes
     os.rename(str(stage), str(final))
 
     # 7. INSTALLED.* and MANIFEST.
-    entries = _manifest_entries(home, final, exclude=INSTALLED_FILES)
-    body_sha = hashlib.sha256(_manifest_text(entries).encode()).hexdigest()
     version = _repo_version(repo_root)
     values = {
         "VERSION": "v" + version if version else "",
         "COMMIT": HARNESS_COMMIT,
         "RELEASE_ID": release_id,
-        "INSTALLED_AT": _utc_compact(),
+        "INSTALLED_AT": _utc_iso(),
         "INSTALLED_BY": "%s@harness" % account,
         "ACCOUNT": account,
         "HOST_CLASS": DEFAULT_HOST_CLASS,
         "STUB_API": "1",
-        "MANIFEST_SHA256": body_sha,
         "SIGNER_FPR": "",
         "DEPLOY_RUN": "",
     }
     write_installed(final, values)
-    write_manifest(home, final)
+    manifest = write_manifest(home, final)
+    write_installed(final, values, manifest_sha256=sha256_file(manifest))
 
     # 8. swap current atomically.
     link = mu / "current"
@@ -401,9 +407,10 @@ def _tsv_lines(path):
     return rows
 
 
-def write_installed(release_dir, values):
-    # type: (Union[str, Path], Dict[str, str]) -> None
-    """Write INSTALLED.sh / .csh / .json for ``values`` (keys from INSTALLED_KEYS; section 9.2)."""
+def write_installed(release_dir, values, manifest_sha256=None):
+    # type: (Union[str, Path], Dict[str, str], Optional[str]) -> None
+    """Write INSTALLED.sh / .csh / .json for ``values`` (keys from INSTALLED_KEYS; section 9.2).
+    ``manifest_sha256`` (sha256 of the complete MANIFEST) goes into the JSON only; null until known."""
     release_dir = Path(release_dir)
     sh_lines, csh_lines = [], []
     for key in INSTALLED_KEYS:
@@ -414,6 +421,7 @@ def write_installed(release_dir, values):
         csh_lines.append("set MU2EDAQ_DF_%s='%s'" % (key, val))
     doc = {"schema": "mu2edaq-dotfiles/installed/1"}
     doc.update({key.lower(): str(values.get(key, "")) for key in INSTALLED_KEYS})
+    doc["manifest_sha256"] = manifest_sha256
     _write_bytes(release_dir / "INSTALLED.sh", ("\n".join(sh_lines) + "\n").encode(), 0o644)
     _write_bytes(release_dir / "INSTALLED.csh", ("\n".join(csh_lines) + "\n").encode(), 0o644)
     _write_bytes(release_dir / "INSTALLED.json",
@@ -462,12 +470,13 @@ def _manifest_text(entries):
 def write_manifest(home, release_dir):
     # type: (Union[str, Path], Union[str, Path]) -> Path
     """(Re)write ``release_dir/MANIFEST`` covering the stubs, .gitconfig, .ssh/config and every
-    regular file of the release except MANIFEST, as ``<sha256>  <path relative to $HOME>`` lines
+    regular file of the release except MANIFEST and INSTALLED.json, as ``<sha256>  <path relative to $HOME>`` lines
     sorted by path in byte order (LC_ALL=C). Returns the MANIFEST path."""
     home = Path(home)
     release_dir = Path(release_dir)
     path = release_dir / "MANIFEST"
-    _write_bytes(path, _manifest_text(_manifest_entries(home, release_dir)).encode(), 0o644)
+    _write_bytes(path, _manifest_text(_manifest_entries(home, release_dir,
+                                                        exclude=MANIFEST_EXCLUDED)).encode(), 0o644)
     return path
 
 

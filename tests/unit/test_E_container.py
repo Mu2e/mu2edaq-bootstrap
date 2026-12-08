@@ -45,8 +45,8 @@ def test_unprivileged_user_with_a_real_home():
     uid = os.getuid()
     assert uid != 0
     entry = pwd.getpwuid(uid)
-    assert entry.pw_name == "mu2etest"
-    assert os.environ["HOME"] == entry.pw_dir == "/home/mu2etest"
+    assert entry.pw_name == "dfbuild"
+    assert os.environ["HOME"] == entry.pw_dir == "/home/dfbuild"
     assert os.access(entry.pw_dir, os.W_OK)
 
 

@@ -101,6 +101,10 @@ jobs:
           else
             echo "::notice::tools/render-config.py does not exist yet; skipped"
           fi
+      - name: tools/render-tracker.py --check (tracker HTML/markdown are current)
+        run: python tools/render-tracker.py --check
+      - name: tools/gen-legacy-fingerprints.py --validate (schema only; --check needs the sibling repos)
+        run: python tools/gen-legacy-fingerprints.py --validate
 
   mandoc:
     name: mandoc lint of man/

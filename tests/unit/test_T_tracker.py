@@ -167,8 +167,11 @@ def test_os_tools_known_facts(data):
 
 def test_ledger_shas(data):
     shas = {(r["repo"], c["sha"]) for r in data["ledger"] for c in r["commits"]}
-    assert shas == {("mu2edaq-main", "d50cfad"), ("mu2edaq-main", "5311a9b"),
-                    ("mu2edaq-bootstrap", "5721399"), ("mu2edaq-bootstrap", "768d56c")}
+    # The ledger only grows: the P0/P1 entries must stay, later phases append (captain at each merge).
+    assert {("mu2edaq-main", "d50cfad"), ("mu2edaq-main", "5311a9b"),
+            ("mu2edaq-bootstrap", "5721399"), ("mu2edaq-bootstrap", "768d56c")} <= shas
+    for repo, sha in shas:
+        assert len(sha) >= 7 and all(c in "0123456789abcdef" for c in sha), (repo, sha)
 
 
 @pytest.mark.parametrize("mutate,expect", [

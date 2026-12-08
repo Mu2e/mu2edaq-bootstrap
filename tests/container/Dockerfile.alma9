@@ -27,12 +27,12 @@ RUN --mount=type=secret,id=extra_ca \
  && update-ca-trust
 
 # Unprivileged test user with a real home; /work receives the copy of the repository.
-RUN useradd --create-home --uid 1000 --shell /bin/bash mu2etest \
- && install -d -o mu2etest -g mu2etest -m 0755 /work
+RUN useradd --create-home --uid 1000 --shell /bin/bash dfbuild \
+ && install -d -o dfbuild -g dfbuild -m 0755 /work
 
 ENV MU2EDAQ_TEST_CONTAINER=alma9 \
     LANG=C.UTF-8 \
     PYTHONDONTWRITEBYTECODE=1
-USER mu2etest
+USER dfbuild
 WORKDIR /work
 CMD ["/bin/bash"]

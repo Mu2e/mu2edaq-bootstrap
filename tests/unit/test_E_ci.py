@@ -151,7 +151,7 @@ def test_dockerfiles(target):
         assert pkg in install, pkg
     assert "for pkg in dash ShellCheck mandoc" in text
     assert "ENV MU2EDAQ_TEST_CONTAINER=%s" % target in text
-    assert "\nUSER mu2etest\n" in text and "useradd --create-home" in text
+    assert "\nUSER dfbuild\n" in text and "useradd --create-home" in text
     assert "--mount=type=secret,id=extra_ca" in text
     assert "rm -f /etc/pki/ca-trust/source/anchors/mu2edaq-build-ca.pem" in text, "the CA does not persist"
 

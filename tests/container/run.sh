@@ -3,7 +3,7 @@
 #   tests/container/run.sh {alma9|alma10} [pytest args...]
 # Builds tests/container/Dockerfile.<target> (docker's layer cache keeps rebuilds cheap), mounts
 # the repository read-only at /src, copies it to /work and runs python3 -m pytest there as the
-# unprivileged user mu2etest, with no network. Exits with pytest's status; 2 on usage errors,
+# unprivileged user dfbuild (not mu2etest: fixtures use that account name), with no network. Exits with pytest's status; 2 on usage errors,
 # 4 when docker is missing, 125 and up for docker's own errors.
 set -eu
 

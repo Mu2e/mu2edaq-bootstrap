@@ -177,7 +177,7 @@ def test_manifest_format_and_coverage(dummy_repo, tmp_path):
     assert paths == sorted(paths, key=lambda p: p.encode()), "sorted by path, LC_ALL=C order"
     expected = {".bashrc", ".bash_profile", ".profile", ".cshrc", ".gitconfig", ".ssh/config"}
     for path in rel.rglob("*"):
-        if path.is_file() and path.name != "MANIFEST":
+        if path.is_file() and path.name not in ("MANIFEST", "INSTALLED.json"):  # contract 1.1, 9.1
             expected.add(str(path.relative_to(home)))
     assert set(paths) == expected
     assert ".mu2edaq/releases/test/INSTALLED.sh" in paths
@@ -203,13 +203,13 @@ def test_installed_files(dummy_repo, tmp_path):
     rel = home / ".mu2edaq" / "current"
     doc = json.loads((rel / "INSTALLED.json").read_text())
     assert doc["schema"] == "mu2edaq-dotfiles/installed/1"
-    assert set(doc) == {"schema"} | {k.lower() for k in layout.INSTALLED_KEYS}
+    assert set(doc) == {"schema", "manifest_sha256"} | {k.lower() for k in layout.INSTALLED_KEYS}
     assert doc["version"] == "v9.9.9" and doc["release_id"] == "v9.9.9-20261208T150405Z"
     assert doc["account"] == "mu2eshift" and doc["stub_api"] == "1" and doc["host_class"] == "mc2"
-    assert re.match(r"^\d{8}T\d{6}Z$", doc["installed_at"])
-    body = "".join(line + "\n" for line in (rel / "MANIFEST").read_text().splitlines()
-                   if not re.search(r"/INSTALLED\.(sh|csh|json)$", line))
-    assert doc["manifest_sha256"] == hashlib.sha256(body.encode()).hexdigest()
+    assert re.match(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$", doc["installed_at"])
+    manifest = (rel / "MANIFEST").read_text()
+    assert "/INSTALLED.json" not in manifest and "/INSTALLED.sh" in manifest  # contract 1.1, 9.1
+    assert doc["manifest_sha256"] == hashlib.sha256(manifest.encode()).hexdigest()
     r = run_shell("sh", home, '. "$HOME/.mu2edaq/current/INSTALLED.sh"; echo "$MU2EDAQ_DF_VERSION $MU2EDAQ_DF_STUB_API"')
     assert (r.rc, r.out) == (0, "v9.9.9 1\n")
     if layout.shell_path("tcsh"):
