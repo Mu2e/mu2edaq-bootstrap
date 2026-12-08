@@ -21,6 +21,8 @@ pytestmark = [pytest.mark.shell, pytest.mark.csh]
 
 KNOBS = sorted(a2.knob_defaults("/h").keys())
 KNOBS_CSH = a2.RUNTIME / "lib" / "knobs.csh"
+KNOBS_INT_CSH = a2.RUNTIME / "lib" / "knobs-interactive.csh"
+BOTH = "source %s\nsource %s" % (KNOBS_CSH, KNOBS_INT_CSH)
 
 
 def print_vars(names):
@@ -43,7 +45,7 @@ def parse(out):
 
 
 def test_builtin_defaults_match_defaults_yaml(tmp_path):
-    body = "set _mu2edaq_kb_all=1\nsource %s\n%s" % (KNOBS_CSH, print_vars(KNOBS + ["_mu2edaq_kb_home"]))
+    body = "%s\n%s" % (BOTH, print_vars(KNOBS + ["_mu2edaq_kb_home"]))
     res = a2.tcsh_script(tmp_path, body, env={"HOME": "/h/u"})
     assert res.stderr == b""
     got = parse(res.stdout.decode())
@@ -58,7 +60,7 @@ def test_builtin_defaults_match_core_sh(tmp_path):
     res = subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True,
                          env={"HOME": "/h/u", "PATH": "/usr/bin:/bin"})
     assert res.stderr == ""
-    body = "set _mu2edaq_kb_all=1\nsource %s\n%s" % (KNOBS_CSH, print_vars(KNOBS))
+    body = "%s\n%s" % (BOTH, print_vars(KNOBS))
     csh = a2.tcsh_script(tmp_path, body, env={"HOME": "/h/u"})
     assert parse(csh.stdout.decode()) == parse(res.stdout)
 
@@ -75,8 +77,8 @@ def test_builtin_defaults_fill_only_unset_or_empty(tmp_path):
     env = {"HOME": "/h/u", "MU2EDAQ_DOTFILES_KRB": "off", "MU2EDAQ_DOTFILES_BANNER": "",
            "MU2EDAQ_DOTFILES_UPDATE_MODE": "multi\nline"}
     body = ("set MU2EDAQ_DOTFILES_PATH_PREPEND=/preset/bin\nset MU2EDAQ_DOTFILES_SNOOZE_H=\"\"\n"
-            "set _mu2edaq_kb_all=1\nsource %s\n%s\nset | grep '^MU2EDAQ_DOTFILES_KRB\t' | wc -l"
-            % (KNOBS_CSH, print_vars(["MU2EDAQ_DOTFILES_KRB", "MU2EDAQ_DOTFILES_BANNER",
+            "%s\n%s\nset | grep '^MU2EDAQ_DOTFILES_KRB\t' | wc -l"
+            % (BOTH, print_vars(["MU2EDAQ_DOTFILES_KRB", "MU2EDAQ_DOTFILES_BANNER",
                                       "MU2EDAQ_DOTFILES_PATH_PREPEND", "MU2EDAQ_DOTFILES_SNOOZE_H",
                                       "MU2EDAQ_DOTFILES_UPDATE_MODE"])))
     res = a2.tcsh_script(tmp_path, body, env=env)

@@ -37,7 +37,7 @@ def test_every_owned_csh_file_is_checked():
     names = {p.relative_to(a2.REPO).as_posix() for p in CSH_FILES}
     for need in ("home/cshrc", "home/login", "home/logout", "runtime/init/csh.csh.in",
                  "runtime/init/login.csh.in", "runtime/init/logout.csh", "runtime/lib/frag.csh",
-                 "runtime/lib/knobs.csh", "runtime/lib/evalcode.csh", "runtime/lib/ejc.csh",
+                 "runtime/lib/knobs.csh", "runtime/lib/knobs-interactive.csh", "runtime/lib/evalcode.csh", "runtime/lib/ejc.csh",
                  "runtime/functions.d/ejc.csh",
                  "runtime/host.d/mu2e-dcs-01.csh"):
         assert need in names

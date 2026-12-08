@@ -1,15 +1,11 @@
-# mu2edaq-bootstrap runtime/lib/knobs.csh: built-in knob defaults for csh (stream A2).
+# mu2edaq-bootstrap runtime/lib/knobs.csh: built-in defaults of the ENV-phase knobs (stream A2).
 #
 # The last level of the knob resolution (docs/INTERFACES.md section 5): environment >
-# ~/.mu2edaq/dotfiles.env > generated/{env,config}.csh > these defaults. Sourced by
-# init/csh.csh after generated/env.csh (and, in interactive shells, after generated/config.csh),
-# so it only fills knobs that are still unset or empty, for example when the generated files are
-# missing (DESIGN B.11). The knobs are shell variables (set), never setenv.
-# The five ENV-phase knobs are always applied; the interactive ones only while _mu2edaq_kb_all
-# is set (the csh twin of core.sh "df_cfg_load env" and "df_cfg_load all").
-# The values mirror runtime/lib/core.sh _df_cfg_builtin and config/defaults.yaml;
-# tests/shell/test_A2_knobs.py checks that all three agree.
-# tcsh, builtins only; $%VAR tests emptiness (a "$VAR" holding a newline aborts tcsh).
+# ~/.mu2edaq/dotfiles.env > generated/{env,config}.csh > built-in. Sourced by init/csh.csh after
+# generated/env.csh in every shell; fills the knobs that are still unset or empty (the generated
+# files may be missing, DESIGN B.11). lib/knobs-interactive.csh holds the other knobs (the csh
+# twins of core.sh "df_cfg_load env" and "all"). Shell variables, never setenv. The values mirror
+# core.sh _df_cfg_builtin and config/defaults.yaml (tests/shell/test_A2_knobs.py).
 if ($?HOME) then
   set _mu2edaq_kb_home=$HOME:q
 else
@@ -24,55 +20,4 @@ if ($%MU2EDAQ_DOTFILES_MANPATH_PREPEND == 0) set MU2EDAQ_DOTFILES_MANPATH_PREPEN
 if (! $?MU2EDAQ_DOTFILES_SKIP) set MU2EDAQ_DOTFILES_SKIP=""
 if (! $?MU2EDAQ_DOTFILES_TRACE) set MU2EDAQ_DOTFILES_TRACE=""
 if ($%MU2EDAQ_DOTFILES_TRACE == 0) set MU2EDAQ_DOTFILES_TRACE="0"
-if ($?_mu2edaq_kb_all) then
-  if (! $?MU2EDAQ_DOTFILES_BANNER) set MU2EDAQ_DOTFILES_BANNER=""
-  if ($%MU2EDAQ_DOTFILES_BANNER == 0) set MU2EDAQ_DOTFILES_BANNER="login"
-  if (! $?MU2EDAQ_DOTFILES_KRB) set MU2EDAQ_DOTFILES_KRB=""
-  if ($%MU2EDAQ_DOTFILES_KRB == 0) set MU2EDAQ_DOTFILES_KRB="on"
-  if (! $?MU2EDAQ_DOTFILES_KRB_GROUP_KINIT) set MU2EDAQ_DOTFILES_KRB_GROUP_KINIT=""
-  if ($%MU2EDAQ_DOTFILES_KRB_GROUP_KINIT == 0) set MU2EDAQ_DOTFILES_KRB_GROUP_KINIT="login"
-  if (! $?MU2EDAQ_DOTFILES_KRB_PURGE_SHARED) set MU2EDAQ_DOTFILES_KRB_PURGE_SHARED=""
-  if ($%MU2EDAQ_DOTFILES_KRB_PURGE_SHARED == 0) set MU2EDAQ_DOTFILES_KRB_PURGE_SHARED="always"
-  if (! $?MU2EDAQ_DOTFILES_KRB_KEYTAB_DIR) set MU2EDAQ_DOTFILES_KRB_KEYTAB_DIR=""
-  if ($%MU2EDAQ_DOTFILES_KRB_KEYTAB_DIR == 0) set MU2EDAQ_DOTFILES_KRB_KEYTAB_DIR="${_mu2edaq_kb_home}/.krb5"
-  if (! $?MU2EDAQ_DOTFILES_KRB_FALLBACK_KEYTAB) set MU2EDAQ_DOTFILES_KRB_FALLBACK_KEYTAB=""
-  if ($%MU2EDAQ_DOTFILES_KRB_FALLBACK_KEYTAB == 0) set MU2EDAQ_DOTFILES_KRB_FALLBACK_KEYTAB="mu2edaq.keytab"
-  if (! $?MU2EDAQ_DOTFILES_KRB_PRINCIPAL) set MU2EDAQ_DOTFILES_KRB_PRINCIPAL=""
-  if (! $?MU2EDAQ_DOTFILES_KRB_REALM) set MU2EDAQ_DOTFILES_KRB_REALM=""
-  if ($%MU2EDAQ_DOTFILES_KRB_REALM == 0) set MU2EDAQ_DOTFILES_KRB_REALM="FNAL.GOV"
-  if (! $?MU2EDAQ_DOTFILES_KRB_TIMEOUT) set MU2EDAQ_DOTFILES_KRB_TIMEOUT=""
-  if ($%MU2EDAQ_DOTFILES_KRB_TIMEOUT == 0) set MU2EDAQ_DOTFILES_KRB_TIMEOUT="5"
-  if (! $?MU2EDAQ_DOTFILES_IDENTITY_AUTO) set MU2EDAQ_DOTFILES_IDENTITY_AUTO=""
-  if ($%MU2EDAQ_DOTFILES_IDENTITY_AUTO == 0) set MU2EDAQ_DOTFILES_IDENTITY_AUTO="on"
-  if (! $?MU2EDAQ_DOTFILES_IDENTITY_BIND) set MU2EDAQ_DOTFILES_IDENTITY_BIND=""
-  if ($%MU2EDAQ_DOTFILES_IDENTITY_BIND == 0) set MU2EDAQ_DOTFILES_IDENTITY_BIND="tty"
-  if (! $?MU2EDAQ_DOTFILES_VAULT_ADDR) set MU2EDAQ_DOTFILES_VAULT_ADDR=""
-  if ($%MU2EDAQ_DOTFILES_VAULT_ADDR == 0) set MU2EDAQ_DOTFILES_VAULT_ADDR="https://mu2e-mgr-01.fnal.gov:8200"
-  if (! $?MU2EDAQ_DOTFILES_VAULT_KV_MOUNT) set MU2EDAQ_DOTFILES_VAULT_KV_MOUNT=""
-  if ($%MU2EDAQ_DOTFILES_VAULT_KV_MOUNT == 0) set MU2EDAQ_DOTFILES_VAULT_KV_MOUNT="mu2edaq"
-  if (! $?MU2EDAQ_DOTFILES_VAULT_AUTH_PATH) set MU2EDAQ_DOTFILES_VAULT_AUTH_PATH=""
-  if ($%MU2EDAQ_DOTFILES_VAULT_AUTH_PATH == 0) set MU2EDAQ_DOTFILES_VAULT_AUTH_PATH="auth/kerberos/login"
-  if (! $?MU2EDAQ_DOTFILES_VAULT_LOGIN) set MU2EDAQ_DOTFILES_VAULT_LOGIN=""
-  if ($%MU2EDAQ_DOTFILES_VAULT_LOGIN == 0) set MU2EDAQ_DOTFILES_VAULT_LOGIN="off"
-  if (! $?MU2EDAQ_DOTFILES_VAULT_SECRETS) set MU2EDAQ_DOTFILES_VAULT_SECRETS=""
-  if ($%MU2EDAQ_DOTFILES_VAULT_SECRETS == 0) set MU2EDAQ_DOTFILES_VAULT_SECRETS="off"
-  if (! $?MU2EDAQ_DOTFILES_VAULT_TIMEOUT) set MU2EDAQ_DOTFILES_VAULT_TIMEOUT=""
-  if ($%MU2EDAQ_DOTFILES_VAULT_TIMEOUT == 0) set MU2EDAQ_DOTFILES_VAULT_TIMEOUT="3"
-  if (! $?MU2EDAQ_DOTFILES_UPDATE_MODE) set MU2EDAQ_DOTFILES_UPDATE_MODE=""
-  if ($%MU2EDAQ_DOTFILES_UPDATE_MODE == 0) set MU2EDAQ_DOTFILES_UPDATE_MODE="prompt"
-  if (! $?MU2EDAQ_DOTFILES_UPDATE_REMOTE) set MU2EDAQ_DOTFILES_UPDATE_REMOTE=""
-  if ($%MU2EDAQ_DOTFILES_UPDATE_REMOTE == 0) set MU2EDAQ_DOTFILES_UPDATE_REMOTE="https://github.com/Mu2e/mu2edaq-bootstrap.git"
-  if (! $?MU2EDAQ_DOTFILES_UPDATE_INTERVAL_H) set MU2EDAQ_DOTFILES_UPDATE_INTERVAL_H=""
-  if ($%MU2EDAQ_DOTFILES_UPDATE_INTERVAL_H == 0) set MU2EDAQ_DOTFILES_UPDATE_INTERVAL_H="24"
-  if (! $?MU2EDAQ_DOTFILES_UPDATE_RETRY_H) set MU2EDAQ_DOTFILES_UPDATE_RETRY_H=""
-  if ($%MU2EDAQ_DOTFILES_UPDATE_RETRY_H == 0) set MU2EDAQ_DOTFILES_UPDATE_RETRY_H="4"
-  if (! $?MU2EDAQ_DOTFILES_PROMPT_TIMEOUT) set MU2EDAQ_DOTFILES_PROMPT_TIMEOUT=""
-  if ($%MU2EDAQ_DOTFILES_PROMPT_TIMEOUT == 0) set MU2EDAQ_DOTFILES_PROMPT_TIMEOUT="15"
-  if (! $?MU2EDAQ_DOTFILES_SNOOZE_H) set MU2EDAQ_DOTFILES_SNOOZE_H=""
-  if ($%MU2EDAQ_DOTFILES_SNOOZE_H == 0) set MU2EDAQ_DOTFILES_SNOOZE_H="24"
-  if (! $?MU2EDAQ_DOTFILES_INTEGRITY) set MU2EDAQ_DOTFILES_INTEGRITY=""
-  if ($%MU2EDAQ_DOTFILES_INTEGRITY == 0) set MU2EDAQ_DOTFILES_INTEGRITY="on"
-  if (! $?MU2EDAQ_DOTFILES_SECRETS_FILE) set MU2EDAQ_DOTFILES_SECRETS_FILE=""
-  if ($%MU2EDAQ_DOTFILES_SECRETS_FILE == 0) set MU2EDAQ_DOTFILES_SECRETS_FILE="${_mu2edaq_kb_home}/.mu2edaq/secrets.env"
-endif
 unset _mu2edaq_kb_home

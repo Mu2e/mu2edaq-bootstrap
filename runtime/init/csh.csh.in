@@ -10,17 +10,28 @@
 # shell is not interactive, so the test below agrees with the stub's.
 #
 #  1. Knobs (INTERFACES 5): environment > ~/.mu2edaq/dotfiles.env > generated/env.csh >
-#     lib/knobs.csh. dotfiles.env is applied in interactive shells only, before everything
-#     else, because csh can parse it only through the mu2edaq-dotenv helper (a fork). Helper
-#     output is evaluated through lib/evalcode.csh, which refuses anything but csh statements.
+#     lib/knobs.csh (built-in). dotfiles.env is applied in interactive shells only, before
+#     everything else, because csh can parse it only through the mu2edaq-dotenv helper (a fork).
+#     Helper output is evaluated through lib/evalcode.csh, which refuses anything but csh
+#     statements.
 #  2. ENV phase: csh.d/[01][0-9]-*.csh, then ~/.mu2edaq/local/env.csh.
-#  3. Interactive shells only: generated/config.csh and the remaining built-in knob defaults,
-#     INSTALLED.csh, csh.d/[2-8][0-9]-*.csh, then ~/.mu2edaq/local/interactive.csh.
+#  3. Interactive shells only: generated/config.csh and lib/knobs-interactive.csh (the other
+#     built-in knob defaults), INSTALLED.csh, csh.d/[2-8][0-9]-*.csh, then
+#     ~/.mu2edaq/local/interactive.csh.
 #  4. TAIL: mu2edaq-tail --shell=csh --login=0 once per process, in interactive non-login shells
 #     only. Login shells run it from init/login.csh, which ~/.login sources after this file.
-# Each fragment goes through lib/frag.csh (readable regular file, SKIP, TRACE). The fragment
-# globs are expanded with nonomatch set and noglob unset, and both are restored before any
-# fragment runs. They spell their digit sets out: tcsh 6.21 matches [2-8] against "1".
+# lib/frag.csh, the csh twin of core.sh df_frag_pick, sources one file, $_mu2edaq_drv_f:
+#  - only if it is a readable regular file (an unmatched glob comes through literally, because
+#    the globs are expanded with nonomatch set) and its name is not listed in
+#    MU2EDAQ_DOTFILES_SKIP; the name is the base name without .csh (50-aliases; env and
+#    interactive for the local files), as in sh;
+#  - with _mu2edaq_frag naming the file, unset only when the driver finishes;
+#  - followed, with MU2EDAQ_DOTFILES_TRACE=1 in an interactive shell, by
+#    "mu2edaq-dotfiles: trace <name>" on stderr (no time: csh has no sub-second clock, as for
+#    the shells other than bash 5 in core.sh df_trace).
+# The fragment globs are expanded with nonomatch set and noglob unset, and both are restored
+# before any fragment runs. They spell their digit sets out: tcsh 6.21 matches [2-8] against "1".
+# Files on this path keep their comments short: tcsh parses every comment line on every source.
 # tcsh has no error containment: an error in any sourced file unwinds every enclosing "source"
 # up to the startup reader, so the rest of ~/.cshrc and all of ~/.login are skipped (silently in a
 # non-interactive shell, whose command still runs). The managed fragments are written and tested
@@ -68,9 +79,7 @@ endif
 # 3. Interactive phase.
 if ($_mu2edaq_drv_i == 1) then
   if (-r "$_mu2edaq_rt/generated/config.csh") source "$_mu2edaq_rt/generated/config.csh"
-  set _mu2edaq_kb_all=1
-  if (-r "$_mu2edaq_rt/lib/knobs.csh") source "$_mu2edaq_rt/lib/knobs.csh"
-  unset _mu2edaq_kb_all
+  if (-r "$_mu2edaq_rt/lib/knobs-interactive.csh") source "$_mu2edaq_rt/lib/knobs-interactive.csh"
   if (-r "$_mu2edaq_rt/INSTALLED.csh") source "$_mu2edaq_rt/INSTALLED.csh"
   set _mu2edaq_drv_nm=$?nonomatch
   set _mu2edaq_drv_ng=$?noglob

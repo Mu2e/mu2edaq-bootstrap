@@ -63,6 +63,13 @@ PATH_CASES = [
     ("/usr/bin:/opt/b", "/opt/a:/opt/b", "/usr/bin"),
     ("/a b/bin:/usr/bin", "H/.local/bin", "H/bin"),
     ("/usr/bin:/x*y:/b[1]", "/opt/*:/q?", "/r[2]"),
+    # The =~ fast path (entries without * ? [ :) and the word-by-word path for the others:
+    ("/usr/bin:/x*y", "/x*y", "/x*y"),
+    ("/opt/a:/usr/bin", "/opt/*", "/opt/?"),
+    ("/opt/ab:/usr/bin", "/opt/a", "/opt/abc"),
+    ("/qa:/usr/bin:/r1", "/q?", "/r[1]"),
+    ("/usr/bin:/usr/bin/x", "/usr/bin", "/usr/bin/x"),
+    ("/u/b:/usr/bin:/u/b:/v:/bin:/u/b:/v", "/v", "/u/b"),
 ]
 
 
