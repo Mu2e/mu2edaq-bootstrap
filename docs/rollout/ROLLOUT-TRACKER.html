@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>mu2edaq-bootstrap rollout tracker</title>
+<style>:root{color-scheme:light dark;--bg:#ffffff;--fg:#1b1f24;--muted:#57606a;--line:#d0d7de;--head:#f3f5f7;
+--zebra:#f8f9fa;--link:#0550ae;
+--ok-bg:#dafbe1;--ok-fg:#116329;--active-bg:#ddf4ff;--active-fg:#0550ae;--idle-bg:#eaeef2;--idle-fg:#424a53;
+--warn-bg:#fff1c2;--warn-fg:#7a4a00;--bad-bg:#ffebe9;--bad-fg:#a40e26;--muted-bg:#f6f8fa;--muted-fg:#57606a}
+@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--muted:#9da7b3;--line:#30363d;--head:#161b22;
+--zebra:#11161d;--link:#79c0ff;
+--ok-bg:#12361f;--ok-fg:#7ee2a0;--active-bg:#0c2d4a;--active-fg:#9fd2ff;--idle-bg:#21262d;--idle-fg:#c9d1d9;
+--warn-bg:#3a2a05;--warn-fg:#f2cc60;--bad-bg:#4a1219;--bad-fg:#ffa198;--muted-bg:#161b22;--muted-fg:#9da7b3}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+a{color:var(--link)}
+.skip{position:absolute;left:-999px;top:0;background:var(--bg);padding:.5rem}
+.skip:focus{left:.5rem}
+header,main,footer,nav{max-width:1280px;margin:0 auto;padding:0 1rem}
+header{padding-top:1.5rem}
+h1{font-size:1.6rem;margin:.2rem 0}
+h2{font-size:1.25rem;margin:2rem 0 .5rem;border-bottom:1px solid var(--line);padding-bottom:.25rem}
+h3{font-size:1.05rem;margin:1.2rem 0 .4rem}
+.sub{color:var(--muted);margin:.2rem 0}
+nav ul{list-style:none;padding:0;display:flex;flex-wrap:wrap;gap:.3rem 1rem;margin:.8rem 0}
+.scroll{overflow-x:auto;margin:.5rem 0}
+.scroll:focus{outline:2px solid var(--link)}
+table{border-collapse:collapse;width:100%;font-size:.9rem}
+caption{text-align:left;color:var(--muted);padding:.25rem 0;caption-side:top}
+th,td{border:1px solid var(--line);padding:.3rem .5rem;text-align:left;vertical-align:top}
+thead th{background:var(--head);position:sticky;top:0}
+tbody tr:nth-child(even){background:var(--zebra)}
+th[scope=row]{font-weight:600;white-space:nowrap}
+.matrix td{text-align:center;white-space:nowrap}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.85em}
+.chip{display:inline-block;border-radius:999px;padding:0 .55rem;font-size:.8rem;font-weight:600;
+border:1px solid currentColor;white-space:nowrap;line-height:1.5}
+.tone-ok{background:var(--ok-bg);color:var(--ok-fg)}
+.tone-active{background:var(--active-bg);color:var(--active-fg)}
+.tone-idle{background:var(--idle-bg);color:var(--idle-fg)}
+.tone-warn{background:var(--warn-bg);color:var(--warn-fg)}
+.tone-bad{background:var(--bad-bg);color:var(--bad-fg)}
+.tone-muted{background:var(--muted-bg);color:var(--muted-fg);border-style:dashed}
+.glance{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:.6rem;margin:1rem 0}
+.card{border:1px solid var(--line);border-radius:8px;padding:.6rem .8rem}
+.card h3{margin:0 0 .3rem;font-size:.95rem}
+.card p{margin:.15rem 0}
+sup{color:var(--muted)}
+footer{color:var(--muted);font-size:.85rem;padding:2rem 1rem}
+@media print{nav,.skip{display:none}thead th{position:static}}</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header>
+<h1>mu2edaq-bootstrap rollout tracker</h1>
+<p class="sub">github.com/Mu2e/mu2edaq-bootstrap (public; submodule of Mu2e/mu2edaq-main)</p>
+<p class="sub">Updated 2026-12-08. Version 0.0.0 (pre-release; first signed tag will be v0.9.0 at G0).</p>
+</header>
+<nav aria-label="Sections"><ul><li><a href="#overview">Overview</a></li><li><a href="#phases">Phases</a></li><li><a href="#gates">Gates</a></li><li><a href="#streams">Streams</a></li><li><a href="#tests">Test matrix</a></li><li><a href="#compat">Compatibility matrix</a></li><li><a href="#os-tools">OS x tools</a></li><li><a href="#decisions">Decisions</a></li><li><a href="#ledger">Commit ledger</a></li><li><a href="#risks">Risks</a></li><li><a href="#needs-user">Needs user</a></li><li><a href="#deviations">Deviations</a></li></ul></nav>
+<main id="main">
+<section id="overview" aria-labelledby="overview-h">
+<h2 id="overview-h">Overview</h2>
+<p>Managed, signed, hash-manifested login environment (bash primary; sh and csh/tcsh at parity) for the Mu2e DAQ group accounts on every DAQ host class (MC-2 / mgr-01 NFS domain, MC-1 workers and consoles, gateways, IERC test stands), plus Python 3.9 operator tools that deploy it to one account or the whole fleet (mu2edaq-dotfiles-deploy) and report its state (mu2edaq-dotfiles-report). It replaces four conflicting writers of login files (shifter-tools install-login.sh, the trigger-cluster deploy scripts, the batch-queues accounts role, and hand edits) and removes their defects: a hard-coded uid in the Kerberos workaround, Kerberos code in non-interactive shells, git identity races on NFS homes, a plaintext API key in a group .profile, no integrity check and no update path.</p>
+<div class="glance">
+<div class="card"><h3>Phases (7)</h3><p><span class="chip tone-ok">done</span>&#160;2 <span class="chip tone-active">in-progress</span>&#160;1 <span class="chip tone-idle">pending</span>&#160;4</p></div>
+<div class="card"><h3>Gates (6)</h3><p><span class="chip tone-idle">pending</span>&#160;6</p></div>
+<div class="card"><h3>Streams (22)</h3><p><span class="chip tone-active">in-progress</span>&#160;8 <span class="chip tone-idle">pending</span>&#160;14</p></div>
+<div class="card"><h3>Tests (48)</h3><p><span class="chip tone-idle">pending</span>&#160;48</p></div>
+<div class="card"><h3>Decisions (24)</h3><p><span class="chip tone-ok">confirmed</span>&#160;22 <span class="chip tone-warn">default</span>&#160;2</p></div>
+<div class="card"><h3>Risks (9)</h3><p><span class="chip tone-idle">open</span>&#160;9</p></div>
+<div class="card"><h3>Needs user (5)</h3><p><span class="chip tone-idle">pending</span>&#160;5</p></div>
+</div>
+<h3>Methodology</h3>
+<ul><li>Contract first: docs/INTERFACES.md is binding and wins over docs/DESIGN.md.</li><li>Parallel streams in git worktrees under mu2edaq-main/wt/, one branch per stream, merged fast-forward by the merge captain (D16).</li><li>Each stream owns a fixed set of paths; cross-ownership changes go through docs/rollout/handoff/&lt;stream&gt;.md.</li><li>Hermetic tests first (real shells in temporary HOMEs, recording shims), then a read-only baseline report, a sandbox on every host class, canaries, a pause for the user, then waves (D14).</li><li>Correctness before features: non-interactive shells run builtins only and print nothing; frozen stubs carry an out-of-band kill switch.</li></ul>
+<h3>References</h3>
+<ul><li>docs/INTERFACES.md (binding contract)</li><li>docs/DESIGN.md (Part A decisions and facts; Part C test matrix, gates, canary checklist, waves)</li><li>docs/REQUIREMENTS.md (the user&#x27;s requirements, verbatim)</li><li>docs/rollout/compat-matrix.md (generated from this file)</li></ul>
+<h3>Status values</h3><p><span class="chip tone-ok">done</span> <span class="chip tone-ok">pass</span> <span class="chip tone-ok">confirmed</span> <span class="chip tone-ok">closed</span> <span class="chip tone-ok">mitigated</span> <span class="chip tone-active">in-progress</span> <span class="chip tone-active">partial</span> <span class="chip tone-idle">pending</span> <span class="chip tone-idle">open</span> <span class="chip tone-warn">default</span> <span class="chip tone-warn">skipped</span> <span class="chip tone-muted">excluded</span> <span class="chip tone-muted">n/a</span> <span class="chip tone-bad">blocked</span> <span class="chip tone-bad">fail</span></p>
+</section>
+<section id="phases" aria-labelledby="phases-h">
+<h2 id="phases-h">Phases</h2>
+<div class="scroll" role="region" aria-labelledby="t-phases-cap" tabindex="0">
+<table id="t-phases">
+<caption id="t-phases-cap">Phases P0-P6</caption>
+<thead><tr><th scope="col">Phase</th><th scope="col">Name</th><th scope="col">Status</th><th scope="col">Date</th><th scope="col">Summary</th></tr></thead>
+<tbody>
+<tr><th scope="row">P0</th><td>Sync the superproject</td><td><span class="chip tone-ok">done</span></td><td>2026-12-08</td><td>Submodule pointers advanced to upstream and pushed before any new work.<ul><li>mu2edaq-main d50cfad pushed: 18 submodule pointers bumped to their upstream heads.</li><li>otsdaq-mu2e-config skipped: local main diverged from origin/main (upstream history appears rewritten).</li><li>mu2edaq-phone-notification-system excluded: live pager tree, never pulled.</li></ul></td></tr>
+<tr><th scope="row">P1</th><td>Create the repository</td><td><span class="chip tone-ok">done</span></td><td>2026-12-08</td><td>Public repo created, scaffolded and registered as a submodule.<ul><li>Repo Mu2e/mu2edaq-bootstrap created (public).</li><li>Scaffold 5721399: requirements, design, interface contract, initial config.</li><li>Contract update 768d56c: foundation stream A0 owns the shared libs and config renderer.</li><li>Submodule registered in mu2edaq-main 5311a9b.</li></ul></td></tr>
+<tr><th scope="row">P2</th><td>Parallel implementation (workflow streams)</td><td><span class="chip tone-active">in-progress</span></td><td></td><td>Phase 1 streams running (A0, B, E, T, G1, H, K, L); A1-A6, C, D, F follow once their inputs land.<ul><li>Each stream works in its own worktree and branch; the merge captain rebases, runs the full tests, merges --ff-only, pushes and bumps the pointer.</li><li>R (independent review per changed repo, then a fix pass) closes the phase.</li></ul></td></tr>
+<tr><th scope="row">P3</th><td>G0 gate and signed v0.9.0</td><td><span class="chip tone-idle">pending</span></td><td></td><td>Hermetic suite green on almalinux:9, almalinux:10 and macOS; shellcheck, tcsh -n and mandoc clean; signed tag v0.9.0.</td></tr>
+<tr><th scope="row">P4</th><td>Live checks (G1 baseline, G2 sandbox)</td><td><span class="chip tone-idle">pending</span></td><td></td><td>Read-only fleet baseline report (S-09, S-10), then sandbox installs (--home tmp) on every host class (S-01..S-08).</td></tr>
+<tr><th scope="row">P5</th><td>Canaries and pause for the user (G3)</td><td><span class="chip tone-idle">pending</span></td><td></td><td>Canaries C-01..C-06 incl. rollback and update drills; the user runs the canary checklist and gives go/no-go. D22/D23 re-confirmed here.</td></tr>
+<tr><th scope="row">P6</th><td>Waves and close-out (G4.n, G5)</td><td><span class="chip tone-idle">pending</span></td><td></td><td>Seven waves (DESIGN C.7), then shifter-tools v2.0.0, trigger-cluster and batch-queues switches, superproject docs, signed v1.0.0, final pointer bump, tracker closed.</td></tr>
+</tbody></table></div>
+</section>
+<section id="gates" aria-labelledby="gates-h">
+<h2 id="gates-h">Gates</h2>
+<div class="scroll" role="region" aria-labelledby="t-gates-cap" tabindex="0">
+<table id="t-gates">
+<caption id="t-gates-cap">Gates and pass criteria (DESIGN C.5)</caption>
+<thead><tr><th scope="col">Gate</th><th scope="col">Phase</th><th scope="col">Status</th><th scope="col">Criteria</th></tr></thead>
+<tbody>
+<tr><th scope="row">G0</th><td>P3</td><td><span class="chip tone-idle">pending</span></td><td>CI green (H-01..H-23); shellcheck and mandoc clean; runtime contract tests pass. Then the signed tag v0.9.0.</td></tr>
+<tr><th scope="row">G1</th><td>P4</td><td><span class="chip tone-idle">pending</span></td><td>Baseline report (S-09) reviewed: domain map, root-needed targets, blockers (root-owned homes via Ansible fix_home_ownership), automation that commits as a group account, legacy hand edits listed for adoption.</td></tr>
+<tr><th scope="row">G2</th><td>P4</td><td><span class="chip tone-idle">pending</span></td><td>S-01..S-08 pass. Zero writes to real homes. p95 added interactive login time under 250 ms. Zero bytes of output from non-interactive shells. tcsh works.</td></tr>
+<tr><th scope="row">G3</th><td>P5</td><td><span class="chip tone-idle">pending</span></td><td>C-01..C-06 pass. The user approves after the pause. 24 h with no problems. Then shifter-tools v2.0.0 plus the trigger-cluster and batch-queues switches.</td></tr>
+<tr><th scope="row">G4.n</th><td>P6</td><td><span class="chip tone-idle">pending</span></td><td>After each wave: every reachable target is at V; no errors; any drift already documented; no login complaints after 1 h.</td></tr>
+<tr><th scope="row">G5</th><td>P6</td><td><span class="chip tone-idle">pending</span></td><td>Batch-queues switch merged; Ansible --check reports no changes; docs pushed; signed v1.0.0; tracker closed.</td></tr>
+</tbody></table></div>
+</section>
+<section id="streams" aria-labelledby="streams-h">
+<h2 id="streams-h">Streams</h2>
+<div class="scroll" role="region" aria-labelledby="t-streams-cap" tabindex="0">
+<table id="t-streams">
+<caption id="t-streams-cap">Work streams</caption>
+<thead><tr><th scope="col">Stream</th><th scope="col">Scope</th><th scope="col">Repo</th><th scope="col">Worktree</th><th scope="col">Branch</th><th scope="col">Status</th><th scope="col">Depends on</th></tr></thead>
+<tbody>
+<tr><th scope="row">A0</th><td>Foundation (shared libs, config renderer, generated)</td><td>mu2edaq-bootstrap</td><td><code>wt/bootstrap-foundation</code></td><td><code>feat/foundation</code></td><td><span class="chip tone-active">in-progress</span></td><td>P1</td></tr>
+<tr><th scope="row">A1</th><td>Runtime core (bash/sh stubs, drivers, sh.d, functions.d, host.d, account.d)</td><td>mu2edaq-bootstrap</td><td>not created</td><td>not created</td><td><span class="chip tone-idle">pending</span></td><td>A0</td></tr>
+<tr><th scope="row">A2</th><td>csh/tcsh parity (stubs, drivers, csh.d, parity tests)</td><td>mu2edaq-bootstrap</td><td>not created</td><td>not created</td><td><span class="chip tone-idle">pending</span></td><td>A0, A1</td></tr>
+<tr><th scope="row">A3</th><td>Session helpers (session, identity, secrets, dotenv, krb.sh)</td><td>mu2edaq-bootstrap</td><td>not created</td><td>not created</td><td><span class="chip tone-idle">pending</span></td><td>A0</td></tr>
+<tr><th scope="row">A4</th><td>Lifecycle (mu2edaq-dotfiles CLI, manifest, locks, releases, adoption, rollback, packages)</td><td>mu2edaq-bootstrap</td><td>not created</td><td>not created</td><td><span class="chip tone-idle">pending</span></td><td>A0</td></tr>
+<tr><th scope="row">A5</th><td>Trust and updates (tail, integrity, update-check, verify-tag, gnupg)</td><td>mu2edaq-bootstrap</td><td>not created</td><td>not created</td><td><span class="chip tone-idle">pending</span></td><td>A0</td></tr>
+<tr><th scope="row">A6</th><td>ssh and git (ssh/config.d, ssh-expectations, gitconfig.in, gh-credential)</td><td>mu2edaq-bootstrap</td><td>not created</td><td>not created</td><td><span class="chip tone-idle">pending</span></td><td>A0</td></tr>
+<tr><th scope="row">B</th><td>Fleet core (settings, inventory, versions, sshcmd, classify, payload, executor, access)</td><td>mu2edaq-bootstrap</td><td><code>wt/bootstrap-fleet-core</code></td><td><code>feat/fleet-core</code></td><td><span class="chip tone-active">in-progress</span></td><td>P1</td></tr>
+<tr><th scope="row">C</th><td>Deploy (discovery, domains, journal, print/ingest, sandbox, canary, rollback)</td><td>mu2edaq-bootstrap</td><td>not created</td><td>not created</td><td><span class="chip tone-idle">pending</span></td><td>B, E</td></tr>
+<tr><th scope="row">D</th><td>Report (collect, rules, renderers, schema)</td><td>mu2edaq-bootstrap</td><td>not created</td><td>not created</td><td><span class="chip tone-idle">pending</span></td><td>B, E</td></tr>
+<tr><th scope="row">E</th><td>Test harness (fakes, pty helpers, almalinux 9/10 container runner, CI)</td><td>mu2edaq-bootstrap</td><td><code>wt/bootstrap-test-harness</code></td><td><code>feat/test-harness</code></td><td><span class="chip tone-active">in-progress</span></td><td>P1</td></tr>
+<tr><th scope="row">F</th><td>Docs, man pages, CMake, bootstrap.sh, requirements</td><td>mu2edaq-bootstrap</td><td>not created</td><td>not created</td><td><span class="chip tone-idle">pending</span></td><td>A1, A2, A3, A4, A5, A6, C, D</td></tr>
+<tr><th scope="row">G1</th><td>shifter-tools v1.2.0 (install-commands.sh, daq_env_set/unset)</td><td>mu2edaq-shifter-tools</td><td><code>wt/shifter-tools-install-commands</code></td><td><code>feat/install-commands</code></td><td><span class="chip tone-active">in-progress</span></td><td>none</td></tr>
+<tr><th scope="row">G2</th><td>shifter-tools v2.0.0 (remove login/, install-login.sh, get_krb_*, set_git_env)<br><small>Scope from DESIGN C.3 (v2.0.0 after G3).</small></td><td>mu2edaq-shifter-tools</td><td>not created</td><td>not created</td><td><span class="chip tone-idle">pending</span></td><td>G1, G3</td></tr>
+<tr><th scope="row">H</th><td>kerberos v1.3.0 (openbao, bao, SPNEGO, migrate-keytabs, OPENBAO.md)</td><td>mu2edaq-kerberos</td><td><code>wt/kerberos-openbao</code></td><td><code>feat/openbao-mgr01</code></td><td><span class="chip tone-active">in-progress</span></td><td>none</td></tr>
+<tr><th scope="row">I</th><td>trigger-cluster switch (delete deploy_login_files, deploy_shifter_tools, deploy_shifter_root; credentials copy id_* and known_hosts only)<br><small>Scope inferred from DESIGN C.3; to be confirmed by the merge captain.</small></td><td>mu2edaq-trigger-cluster</td><td>not created</td><td>not created</td><td><span class="chip tone-idle">pending</span></td><td>G3</td></tr>
+<tr><th scope="row">J</th><td>batch-queues switch (accounts role runs mu2edaq-dotfiles install)<br><small>Scope inferred from DESIGN C.3; to be confirmed by the merge captain.</small></td><td>mu2edaq-batch-queues</td><td>not created</td><td>not created</td><td><span class="chip tone-idle">pending</span></td><td>G3</td></tr>
+<tr><th scope="row">K</th><td>controlroom-setup deprecation note</td><td>mu2edaq-controlroom-setup</td><td><code>wt/controlroom-setup-bootstrap-note</code></td><td><code>docs/bootstrap-deprecation-note</code></td><td><span class="chip tone-active">in-progress</span></td><td>none</td></tr>
+<tr><th scope="row">L</th><td>cluster-tools 1.0.2 (MC1 Gateways group, proxy_user on Farm MC1)</td><td>mu2edaq-cluster-tools</td><td><code>wt/cluster-tools-mc1-gateways</code></td><td><code>fix/inventory-mc1-gateways</code></td><td><span class="chip tone-active">in-progress</span></td><td>none</td></tr>
+<tr><th scope="row">M</th><td>superproject integration (README table, testing/common.sh, html app cards, tag-release exclusion, control-room docs)<br><small>Scope inferred from DESIGN C.3; to be confirmed by the merge captain.</small></td><td>mu2edaq-main</td><td>not created</td><td>not created</td><td><span class="chip tone-idle">pending</span></td><td>F</td></tr>
+<tr><th scope="row">R</th><td>Independent review per changed repo, then a fix pass</td><td>all changed repos</td><td>not created</td><td>not created</td><td><span class="chip tone-idle">pending</span></td><td>A1, A2, A3, A4, A5, A6, B, C, D, E, F, G1, H, K, L</td></tr>
+<tr><th scope="row">T</th><td>Rollout tracker and legacy fingerprints</td><td>mu2edaq-bootstrap</td><td><code>wt/bootstrap-tracker</code></td><td><code>feat/rollout-tracker</code></td><td><span class="chip tone-active">in-progress</span></td><td>P1</td></tr>
+</tbody></table></div>
+</section>
+<section id="tests" aria-labelledby="tests-h">
+<h2 id="tests-h">Test matrix</h2>
+<h3 id="tests-H">H: Hermetic (CI; macOS bash 3.2 subset plus almalinux:9 and almalinux:10 containers)</h3>
+<p><span class="chip tone-idle">pending</span>&#160;23</p>
+<div class="scroll" role="region" aria-labelledby="t-tests-H-cap" tabindex="0">
+<table id="t-tests-H">
+<caption id="t-tests-H-cap">Tests H</caption>
+<thead><tr><th scope="col">ID</th><th scope="col">Covers</th><th scope="col">Status</th></tr></thead>
+<tbody>
+<tr><th scope="row">H-01</th><td>settings precedence</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">H-02</th><td>inventory: 75 entries -&gt; 69 hosts</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">H-03</th><td>host classes</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">H-04</th><td>strict v-tags</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">H-05</th><td>ssh argv and config</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">H-06</th><td>failure classifier</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">H-07</th><td>payload under dash, bash --posix and tcsh-exec, with noisy rc files</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">H-08</th><td>domains</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">H-09</th><td>concurrency caps</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">H-10</th><td>deploy converges, and is a no-op on a second run</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">H-11</th><td>root fallback</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">H-12</th><td>drift policies</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">H-13</th><td>rollback</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">H-14</th><td>print/ingest equivalence</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">H-15</th><td>report rules, golden outputs, HTML without external URLs, schema</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">H-16</th><td>report is read-only</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">H-17</th><td>no principals or secrets in output</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">H-18</th><td>man pages and docs</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">H-19</th><td>CMake/ctest</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">H-20</th><td>Python 3.9, stdlib + yaml only</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">H-21</th><td>shellcheck</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">H-22</th><td>runtime contract (DESIGN B.14)</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">H-23</th><td>H-07 and H-22 inside the almalinux:9 and almalinux:10 containers</td><td><span class="chip tone-idle">pending</span></td></tr>
+</tbody></table></div>
+<h3 id="tests-S">S: Live sandbox (each run checks zero writes to the real home)</h3>
+<p><span class="chip tone-idle">pending</span>&#160;11</p>
+<div class="scroll" role="region" aria-labelledby="t-tests-S-cap" tabindex="0">
+<table id="t-tests-S">
+<caption id="t-tests-S-cap">Tests S</caption>
+<thead><tr><th scope="col">ID</th><th scope="col">Covers</th><th scope="col">Status</th></tr></thead>
+<tbody>
+<tr><th scope="row">S-01</th><td>mgr-01 as mu2eshift</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">S-02</th><td>mu2e-trk-01 (NFS client)</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">S-03</th><td>mc1-worker-05, login mode</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">S-03r</th><td>mc1-worker-05 as mu2etem, root mode</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">S-04</th><td>mc1-cr-01 (AlmaLinux 10)</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">S-05</th><td>mu2egateway01</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">S-06</th><td>mu2edaq04 (test stand)</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">S-07</th><td>g2gateway01</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">S-08</th><td>bundle transport</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">S-09</th><td>baseline report across the whole fleet</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">S-10</th><td>deploy --dry-run across the whole fleet</td><td><span class="chip tone-idle">pending</span></td></tr>
+</tbody></table></div>
+<h3 id="tests-C">C: Canaries</h3>
+<p><span class="chip tone-idle">pending</span>&#160;6</p>
+<div class="scroll" role="region" aria-labelledby="t-tests-C-cap" tabindex="0">
+<table id="t-tests-C">
+<caption id="t-tests-C-cap">Tests C</caption>
+<thead><tr><th scope="col">ID</th><th scope="col">Covers</th><th scope="col">Status</th></tr></thead>
+<tbody>
+<tr><th scope="row">C-01</th><td>mu2eextmon on the mgr-01 NFS domain, with every MC-2 member verified</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">C-02</th><td>mu2etem on mc1-worker-16, root path</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">C-03</th><td>mu2eshift on mc1-cr-04</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">C-04</th><td>the user&#x27;s canary checklist (DESIGN C.6)</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">C-05</th><td>rollback drill</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">C-06</th><td>update drill: v0.9.1 offered at login</td><td><span class="chip tone-idle">pending</span></td></tr>
+</tbody></table></div>
+<h3 id="tests-F">F: Fleet waves (each wave runs --dry-run, install --wave Wn, the report, then its G4.n gate)</h3>
+<p><span class="chip tone-idle">pending</span>&#160;8</p>
+<div class="scroll" role="region" aria-labelledby="t-tests-F-cap" tabindex="0">
+<table id="t-tests-F">
+<caption id="t-tests-F-cap">Tests F</caption>
+<thead><tr><th scope="col">ID</th><th scope="col">Covers</th><th scope="col">Status</th></tr></thead>
+<tbody>
+<tr><th scope="row">F-W1</th><td>MC-1 workers 02-16</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">F-W2</th><td>workers 01, 17 and 18, plus g2gateway01</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">F-W3</th><td>MC-2 subsystem accounts</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">F-W4</th><td>mu2edaq, mu2eshift and mu2ecr01-06, outside data taking</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">F-VNC</th><td>restart a spare VNC display after wave 4</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">F-W5</th><td>consoles</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">F-W6</th><td>mu2egateway01-03</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">F-W7</th><td>test stands</td><td><span class="chip tone-idle">pending</span></td></tr>
+</tbody></table></div>
+</section>
+<section id="compat" aria-labelledby="compat-h">
+<h2 id="compat-h">Compatibility matrix</h2>
+<p>Host class and account kind (rows) by invocation mode (columns), DESIGN C.4. Cells default to <span class="chip tone-idle">pending</span>; superscripts refer to the notes below.</p>
+<div class="scroll" role="region" aria-labelledby="t-compat-cap" tabindex="0">
+<table id="t-compat" class="matrix">
+<caption id="t-compat-cap">Host class x account kind x invocation mode</caption>
+<thead><tr><th scope="col">Host class / account kind</th><th scope="col">OS</th><th scope="col">bash login</th><th scope="col">bash interactive non-login (tmux, VNC)</th><th scope="col">non-interactive ssh cmd</th><th scope="col">scp/sftp/rsync</th><th scope="col">sh -l</th><th scope="col">tcsh -l</th><th scope="col">runuser -l / su -</th><th scope="col">VNC session start</th><th scope="col">cron</th></tr></thead>
+<tbody>
+<tr><th scope="row">mgr (mu2e-mgr-01)<br><small>expert</small></th><td>AlmaLinux 9.9</td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-muted">n/a</span><sup>1</sup></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">mgr (mu2e-mgr-01)<br><small>shifter</small></th><td>AlmaLinux 9.9</td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-muted">n/a</span><sup>1</sup></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">mgr (mu2e-mgr-01)<br><small>subsystem</small></th><td>AlmaLinux 9.9</td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-muted">n/a</span><sup>1</sup></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">mgr (mu2e-mgr-01)<br><small>console (VNC)</small></th><td>AlmaLinux 9.9</td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-muted">n/a</span><sup>1</sup></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">mc2 (MC-2 hosts)<br><small>expert</small></th><td>EL9</td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">mc2 (MC-2 hosts)<br><small>shifter</small></th><td>EL9</td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">mc2 (MC-2 hosts)<br><small>subsystem</small></th><td>EL9</td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">mc2 (MC-2 hosts)<br><small>console (VNC)</small></th><td>EL9</td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">mc1-worker (01-18)<br><small>expert</small></th><td>AlmaLinux 9.8 / 10</td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">mc1-worker (01-18)<br><small>shifter</small></th><td>AlmaLinux 9.8 / 10</td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">mc1-worker (01-18)<br><small>batch</small></th><td>AlmaLinux 9.8 / 10</td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">mc1-worker (01-18)<br><small>hw/test</small></th><td>AlmaLinux 9.8 / 10</td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">mc1-console (cr-01..04)<br><small>shifter</small></th><td>AlmaLinux 10.2</td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">mc1-console (cr-01..04)<br><small>console (VNC)</small></th><td>AlmaLinux 10.2</td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">gateway (mu2egateway01-03)<br><small>expert</small></th><td>unknown</td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">gateway (mu2egateway01-03)<br><small>shifter</small></th><td>unknown</td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">mc1-gateway (g2gateway01-02)<br><small>expert</small></th><td>unknown</td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">mc1-gateway (g2gateway01-02)<br><small>shifter</small></th><td>unknown</td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">teststand (IERC)<br><small>expert</small></th><td>unknown</td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">teststand (IERC)<br><small>hw/test</small></th><td>unknown</td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td><td><span class="chip tone-idle">pending</span></td></tr>
+</tbody></table></div>
+<h3>Notes</h3><ol><li><span class="chip tone-muted">n/a</span> mgr / * / tcsh-l: tcsh/csh not installed on mgr-01 (DESIGN A.2)</li></ol>
+<div class="scroll" role="region" aria-labelledby="t-hostclasses-cap" tabindex="0">
+<table id="t-hostclasses">
+<caption id="t-hostclasses-cap">Host classes</caption>
+<thead><tr><th scope="col">Class</th><th scope="col">Hosts</th><th scope="col">OS</th><th scope="col">Home</th><th scope="col">Account kinds</th></tr></thead>
+<tbody>
+<tr><th scope="row">mgr</th><td>mgr (mu2e-mgr-01)</td><td>AlmaLinux 9.9</td><td>local XFS, NFS server for MC-2</td><td>expert, shifter, subsystem, console (VNC)</td></tr>
+<tr><th scope="row">mc2</th><td>mc2 (MC-2 hosts)</td><td>EL9</td><td>NFS client of mgr-01</td><td>expert, shifter, subsystem, console (VNC)</td></tr>
+<tr><th scope="row">mc1-worker</th><td>mc1-worker (01-18)</td><td>AlmaLinux 9.8 / 10</td><td>local LVM</td><td>expert, shifter, batch, hw/test</td></tr>
+<tr><th scope="row">mc1-console</th><td>mc1-console (cr-01..04)</td><td>AlmaLinux 10.2</td><td>local</td><td>shifter, console (VNC)</td></tr>
+<tr><th scope="row">gateway</th><td>gateway (mu2egateway01-03)</td><td>unknown</td><td>unknown</td><td>expert, shifter</td></tr>
+<tr><th scope="row">mc1-gateway</th><td>mc1-gateway (g2gateway01-02)</td><td>unknown</td><td>unknown</td><td>expert, shifter</td></tr>
+<tr><th scope="row">teststand</th><td>teststand (IERC)</td><td>unknown</td><td>unknown</td><td>expert, hw/test</td></tr>
+</tbody></table></div>
+<div class="scroll" role="region" aria-labelledby="t-kinds-cap" tabindex="0">
+<table id="t-kinds">
+<caption id="t-kinds-cap">Account kinds</caption>
+<thead><tr><th scope="col">Kind</th><th scope="col">Accounts</th></tr></thead>
+<tbody>
+<tr><th scope="row">expert</th><td>mu2edaq</td></tr>
+<tr><th scope="row">shifter</th><td>mu2eshift</td></tr>
+<tr><th scope="row">subsystem</th><td>mu2edcs, mu2ecrv, mu2edb, mu2eextmon, mu2epro, mu2eraw, mu2estm, mu2etrig, mu2etrk, mu2ecalo</td></tr>
+<tr><th scope="row">console (VNC)</th><td>mu2ecr01, mu2ecr02, mu2ecr03, mu2ecr04, mu2ecr05, mu2ecr06</td></tr>
+<tr><th scope="row">batch</th><td>mu2ebatch</td></tr>
+<tr><th scope="row">hw/test</th><td>mu2ehwdev, mu2etem</td></tr>
+</tbody></table></div>
+</section>
+<section id="os-tools" aria-labelledby="os-tools-h">
+<h2 id="os-tools-h">OS x tools</h2>
+<div class="scroll" role="region" aria-labelledby="t-ostools-cap" tabindex="0">
+<table id="t-ostools">
+<caption id="t-ostools-cap">Operating system and tool versions by host group</caption>
+<thead><tr><th scope="col">Hosts</th><th scope="col">OS</th><th scope="col">bash</th><th scope="col">tcsh</th><th scope="col">git</th><th scope="col">gh</th><th scope="col">bao</th><th scope="col">python3</th><th scope="col">ssh-selector</th><th scope="col">uv</th><th scope="col">Notes / source</th></tr></thead>
+<tbody>
+<tr><th scope="row">mu2e-mgr-01</th><td>AlmaLinux 9.9</td><td><code>5.1</code></td><td><span class="chip tone-bad">absent</span></td><td><code>2.52.1</code></td><td><code>2.104.0</code></td><td><span class="chip tone-ok">present</span></td><td><code>3.9.25</code></td><td><span class="chip tone-ok">present</span> (~/.local/bin)</td><td><span class="chip tone-ok">present</span> (~/.local/bin)</td><td>openbao server 2.6.6 (cluster mu2e-vault, raft, HA active); csh and zsh also absent; github.com reachable.<br><small>live survey 2026-12-08</small></td></tr>
+<tr><th scope="row">MC-2 NFS clients</th><td>EL9 (not surveyed)</td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td>Share mgr-01&#x27;s /home over NFS, so ~/.local/bin tools follow mgr-01.<br><small>not surveyed</small></td></tr>
+<tr><th scope="row">MC-1 workers 01-18</th><td>AlmaLinux 9.8 / 10</td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td>Local LVM homes, some root-owned; ingress only through g2gateway01.<br><small>live survey 2026-12-08 (OS only)</small></td></tr>
+<tr><th scope="row">MC-1 consoles cr-01..04</th><td>AlmaLinux 10.2</td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td>EL10 reference bash is 5.2 (INTERFACES section 0); not yet confirmed on the hosts.<br><small>DESIGN C.4 host class list</small></td></tr>
+<tr><th scope="row">gateways (mu2egateway01-03, g2gateway01-02)</th><td>unknown</td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td>Filled in by the G1 baseline report (S-09).<br><small>not surveyed</small></td></tr>
+<tr><th scope="row">IERC test stands</th><td>unknown</td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td><span class="chip tone-muted">unknown</span></td><td>Filled in by the G1 baseline report (S-09).<br><small>not surveyed</small></td></tr>
+</tbody></table></div>
+</section>
+<section id="decisions" aria-labelledby="decisions-h">
+<h2 id="decisions-h">Decisions</h2>
+<div class="scroll" role="region" aria-labelledby="t-decisions-cap" tabindex="0">
+<table id="t-decisions">
+<caption id="t-decisions-cap">Decision log (DESIGN A.1)</caption>
+<thead><tr><th scope="col">ID</th><th scope="col">Status</th><th scope="col">Decision</th></tr></thead>
+<tbody>
+<tr><th scope="row">D1</th><td><span class="chip tone-ok">confirmed</span></td><td>New public repo Mu2e/mu2edaq-bootstrap, a submodule of mu2edaq-main. The collaboration Bootstrap repo is not touched.</td></tr>
+<tr><th scope="row">D2</th><td><span class="chip tone-ok">confirmed</span></td><td>Per-account clone in ~/.mu2edaq/bootstrap. Immutable release directories plus an atomic current symlink. Frozen stubs in $HOME. sha256 MANIFEST.</td></tr>
+<tr><th scope="row">D3</th><td><span class="chip tone-ok">confirmed</span></td><td>Background update check (24 h; 4 h after an error). An interactive TTY login prompts [y/N] (15 s) with a 24 h snooze per version. The prompt comes last.</td></tr>
+<tr><th scope="row">D4</th><td><span class="chip tone-ok">confirmed</span></td><td>bash is primary. sh and csh/tcsh have full parity.</td></tr>
+<tr><th scope="row">D5</th><td><span class="chip tone-ok">confirmed</span></td><td>Per-shell git identity from the login principal. The managed .gitconfig has no [user] block and sets user.useConfigOnly=true. mu2e-identity and mu2e-whoami.</td></tr>
+<tr><th scope="row">D6</th><td><span class="chip tone-ok">confirmed</span></td><td>Everything goes to the openbao on mgr-01, including the mu2edaq-kerberos keytabs (the user runs the migration).</td></tr>
+<tr><th scope="row">D7</th><td><span class="chip tone-ok">confirmed</span></td><td>Interim secrets live in ~/.mu2edaq/secrets.env (0600, dotenv). Legacy *KEY*/*TOKEN* exports are moved there.</td></tr>
+<tr><th scope="row">D8</th><td><span class="chip tone-ok">confirmed</span></td><td>Supporting tools are detected. Missing ones are installed in user space (pinned + sha256). Never at login.</td></tr>
+<tr><th scope="row">D9</th><td><span class="chip tone-ok">confirmed</span></td><td>Every host class: MC-2/mgr-01 NFS, MC-1 workers, MC-1 consoles, gateways, test stands.</td></tr>
+<tr><th scope="row">D10</th><td><span class="chip tone-ok">confirmed</span></td><td>Accounts: the 18 from the design plus mu2ebatch, mu2ehwdev and mu2etem, acted on only where they exist.</td></tr>
+<tr><th scope="row">D11</th><td><span class="chip tone-ok">confirmed</span></td><td>Fleet tools are Python 3.9 (stdlib + PyYAML) and read the mu2edaq-cluster-tools inventory.</td></tr>
+<tr><th scope="row">D12</th><td><span class="chip tone-ok">confirmed</span></td><td>shifter-tools: login/, install-login.sh and the get_krb_*/set_git_env helpers are removed (v2.0.0). install-commands.sh is added (v1.2.0).</td></tr>
+<tr><th scope="row">D13</th><td><span class="chip tone-ok">confirmed</span></td><td>Vault login uses Kerberos SPNEGO with the login ticket, before the kdestroy. The token lives only in the environment. The keytab files stay. Placeholders are off.</td></tr>
+<tr><th scope="row">D14</th><td><span class="chip tone-ok">confirmed</span></td><td>Hermetic -&gt; baseline report -&gt; sandbox -&gt; canaries -&gt; pause for the user -&gt; waves.</td></tr>
+<tr><th scope="row">D15</th><td><span class="chip tone-ok">confirmed</span></td><td>.k5login, keytabs and private keys are diagnosed, never written.</td></tr>
+<tr><th scope="row">D16</th><td><span class="chip tone-ok">confirmed</span></td><td>Push directly to main and bump the submodule pointers. Branches live in worktrees under mu2edaq-main/wt/ and are fast-forwarded.</td></tr>
+<tr><th scope="row">D17</th><td><span class="chip tone-ok">confirmed</span></td><td>functions.d only defines functions. A person runs theirs by name (ejc).</td></tr>
+<tr><th scope="row">D18</th><td><span class="chip tone-ok">confirmed</span></td><td>No kdestroy at logout. doctor --clean-caches.</td></tr>
+<tr><th scope="row">D19</th><td><span class="chip tone-ok">confirmed</span></td><td>openbao kv-v2 mount mu2edaq: kerberos/&lt;identity&gt; and secrets/&lt;account&gt;/&lt;name&gt;.</td></tr>
+<tr><th scope="row">D20</th><td><span class="chip tone-ok">confirmed</span></td><td>Strict annotated vX.Y.Z tags; VERSION must equal the tag. Excluded from mu2edaq-tag-release.sh.</td></tr>
+<tr><th scope="row">D21</th><td><span class="chip tone-ok">confirmed</span></td><td>Tags are GPG-signed (B94450DBD9531A10F22952440C158B13A02A4BF4). Verification uses a private GNUPGHOME and pinned fingerprints.</td></tr>
+<tr><th scope="row">D22</th><td><span class="chip tone-warn">default</span><br><small>default — re-confirm at canary pause</small></td><td>Legacy-equivalent Kerberos (KRB_PURGE_SHARED=always, KRB_GROUP_KINIT=login). The defects are fixed.</td></tr>
+<tr><th scope="row">D23</th><td><span class="chip tone-warn">default</span><br><small>default — re-confirm at canary pause</small></td><td>Identity and Vault token are bound to the tty (IDENTITY_BIND=tty).</td></tr>
+<tr><th scope="row">D24</th><td><span class="chip tone-ok">confirmed</span></td><td>YAML is rendered into runtime/generated/ at release time (tools/render-config.py, checked in CI). Install is pure POSIX sh.</td></tr>
+</tbody></table></div>
+</section>
+<section id="ledger" aria-labelledby="ledger-h">
+<h2 id="ledger-h">Commit ledger</h2>
+<div class="scroll" role="region" aria-labelledby="t-ledger-cap" tabindex="0">
+<table id="t-ledger">
+<caption id="t-ledger-cap">Commits per repository</caption>
+<thead><tr><th scope="col">Repo</th><th scope="col">Commit</th><th scope="col">Date</th><th scope="col">Phase</th><th scope="col">Subject</th></tr></thead>
+<tbody>
+<tr><th scope="row">mu2edaq-main</th><td><code>d50cfad</code></td><td>2026-12-08</td><td>P0</td><td>Bump 18 submodule pointers to their upstream heads</td></tr>
+<tr><th scope="row">mu2edaq-main</th><td><code>5311a9b</code></td><td>2026-12-08</td><td>P1</td><td>Register mu2edaq-bootstrap as a submodule</td></tr>
+<tr><th scope="row">mu2edaq-bootstrap</th><td><code>5721399</code></td><td>2026-12-08</td><td>P1</td><td>Scaffold: requirements, design, interface contract, initial config</td></tr>
+<tr><th scope="row">mu2edaq-bootstrap</th><td><code>768d56c</code></td><td>2026-12-08</td><td>P1</td><td>INTERFACES: foundation stream A0 owns the shared libs and config renderer</td></tr>
+</tbody></table></div>
+</section>
+<section id="risks" aria-labelledby="risks-h">
+<h2 id="risks-h">Risks</h2>
+<div class="scroll" role="region" aria-labelledby="t-risks-cap" tabindex="0">
+<table id="t-risks">
+<caption id="t-risks-cap">Risks and mitigations</caption>
+<thead><tr><th scope="col">ID</th><th scope="col">Risk</th><th scope="col">Mitigation</th><th scope="col">Owner</th><th scope="col">Status</th></tr></thead>
+<tbody>
+<tr><th scope="row">R1</th><td>A broken non-interactive path takes down scp, otsdaq and every ssh cmd (lockout).</td><td>Builtins-only ENV path; zero-output tests; install-time smoke test on the target host; canaries; frozen stubs; out-of-band disable; root disable on mgr-01 and MC-1.</td><td>A1/A2 (runtime), A4 (smoke test), captain (canaries)</td><td><span class="chip tone-idle">open</span></td></tr>
+<tr><th scope="row">R2</th><td>One install on mgr-01 reaches every MC-2 host (shared NFS home).</td><td>Per-account canary; shift accounts last, outside data taking.</td><td>captain (wave plan), user (scheduling)</td><td><span class="chip tone-idle">open</span></td></tr>
+<tr><th scope="row">R3</th><td>Supply chain: a public repo, direct pushes, a login prompt.</td><td>Signed tags, pinned fingerprints, VERSION and tag-name checks, human confirmation.</td><td>A5</td><td><span class="chip tone-idle">open</span></td></tr>
+<tr><th scope="row">R4</th><td>openbao Kerberos auth needs an HTTP/mu2e-mgr-01 SPN.</td><td>Vault placeholders off until doctor --vault passes; server setup and keytab migration are runbook steps the user runs.</td><td>H (runbook), user (server)</td><td><span class="chip tone-idle">open</span></td></tr>
+<tr><th scope="row">R5</th><td>The command classifier blocks fan-out, root actions or pushes.</td><td>--print-commands, ingest, and user-run commands.</td><td>C</td><td><span class="chip tone-idle">open</span></td></tr>
+<tr><th scope="row">R6</th><td>Automation committing as a group account breaks under user.useConfigOnly.</td><td>Audit at G1; per-account exception.</td><td>D (report rule), captain (G1 review)</td><td><span class="chip tone-idle">open</span></td></tr>
+<tr><th scope="row">R7</th><td>MC-1 hosts cannot reach GitHub.</td><td>Bundle transport; UPDATE_MODE=off per host class.</td><td>C</td><td><span class="chip tone-idle">open</span></td></tr>
+<tr><th scope="row">R8</th><td>Root-owned homes on some MC-1 workers block a login-mode install.</td><td>Root fallback path (H-11, S-03r); Ansible fix_home_ownership listed as a G1 blocker.</td><td>C, captain (G1)</td><td><span class="chip tone-idle">open</span></td></tr>
+<tr><th scope="row">R9</th><td>Legacy hand edits (plaintext LITELLM_API_KEY in ~mu2eshift/.profile, crv-cmd alias on mu2e-dcs-01) are lost or leaked on replacement.</td><td>Adoption at install step 7 moves *KEY*/*TOKEN* exports to secrets.env (reported by name only); other content is backed up and listed for review; share/legacy-fingerprints.json separates pristine legacy templates from hand edits.</td><td>A4, T (fingerprints)</td><td><span class="chip tone-idle">open</span></td></tr>
+</tbody></table></div>
+</section>
+<section id="needs-user" aria-labelledby="needs-user-h">
+<h2 id="needs-user-h">Needs user</h2>
+<div class="scroll" role="region" aria-labelledby="t-needs-cap" tabindex="0">
+<table id="t-needs">
+<caption id="t-needs-cap">Actions only the user can take</caption>
+<thead><tr><th scope="col">ID</th><th scope="col">Action</th><th scope="col">When</th><th scope="col">Status</th></tr></thead>
+<tbody>
+<tr><th scope="row">U1</th><td>Set up the openbao server on mgr-01 per docs/OPENBAO.md: kv-v2 mount mu2edaq, Kerberos auth with an HTTP/mu2e-mgr-01.fnal.gov keytab, policies, entity aliases.</td><td>before VAULT_LOGIN/VAULT_SECRETS are turned on</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">U2</th><td>Run migrate-keytabs --execute (mu2edaq-kerberos v1.3.0) after reviewing the dry run.</td><td>after U1</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">U3</th><td>Canary go/no-go after running the DESIGN C.6 checklist.</td><td>P5 pause (G3)</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">U4</th><td>Schedule wave 4 (mu2edaq, mu2eshift, mu2ecr01-06) outside data taking.</td><td>before F-W4</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">U5</th><td>Confirm or change D22 (Kerberos purge/kinit defaults) and D23 (tty-bound identity and Vault token).</td><td>P5 pause (G3)</td><td><span class="chip tone-idle">pending</span></td></tr>
+</tbody></table></div>
+</section>
+<section id="deviations" aria-labelledby="deviations-h">
+<h2 id="deviations-h">Deviations</h2>
+<p>Deliberate deviations from the user's global project defaults.</p>
+<div class="scroll" role="region" aria-labelledby="t-deviations-cap" tabindex="0">
+<table id="t-deviations">
+<caption id="t-deviations-cap">Deviations from global defaults</caption>
+<thead><tr><th scope="col">Deviation</th><th scope="col">Reason</th></tr></thead>
+<tbody>
+<tr><th scope="row">No C/C++ library or Python bindings</th><td>Nothing in the domain needs them; the product is shell rc files plus Python operator tools.</td></tr>
+<tr><th scope="row">Thin CMake</th><td>CMake is only an install and test (ctest) wrapper; there is nothing to compile.</td></tr>
+<tr><th scope="row">No Windows targets</th><td>Scope is the DAQ cluster only (Linux); the operator tools run on macOS and Linux.</td></tr>
+<tr><th scope="row">No database and no web About/API/sitemap pages</th><td>State lives in files on each account; the report and this tracker are static self-contained HTML.</td></tr>
+<tr><th scope="row">Fan-out via ssh rather than Ansible</th><td>The user chose this; batch-queues keeps Ansible for its own role (stream J).</td></tr>
+</tbody></table></div>
+</section>
+</main>
+<footer><p>Generated by <code>tools/render-tracker.py</code> from <code>docs/rollout/tracker.yaml</code>. Do not edit by hand.</p></footer>
+</body>
+</html>
