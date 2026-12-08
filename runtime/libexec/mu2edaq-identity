@@ -1,0 +1,779 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+# mu2edaq-identity: person identity, Kerberos identity switching and Vault login for one shell
+# (mu2edaq-bootstrap, stream A3). Contract: docs/INTERFACES.md sections 7 and 10; DESIGN B.7.
+#
+# Fragment 30-identity wires the user commands to it (functions in sh/bash, aliases in csh):
+#   mu2e-identity [<user> [--krb] | --clear]   eval "$(mu2edaq-identity --sh identity "$@")"
+#   mu2e-krb <id>|--group|--back|--list        eval "$(mu2edaq-identity --sh krb "$@")"
+#   mu2e-vault-login                            eval "$(mu2edaq-identity --sh vault-login)"
+#   mu2e-whoami                                 eval "$(mu2edaq-identity --sh whoami)"
+# (csh: eval "`mu2edaq-identity --csh ...`"). With --sh/--csh, stdout carries only eval-able
+# code, printed at the very end (all or nothing), and every message goes to stderr; without a
+# mode only "whoami" is accepted and prints its report on stdout.
+#
+# Subcommands
+#   identity <user>        The person's git identity and ssh key for this shell only, bound to
+#                          this tty: MU2EDAQ_PERSON, MU2EDAQ_PERSON_SRC=mu2e-identity,
+#                          MU2EDAQ_PERSON_TTY, GIT_AUTHOR_*, GIT_COMMITTER_* (generated/people.tsv,
+#                          default <user> and <user>@fnal.gov) and GIT_SSH_COMMAND
+#                          (~/.ssh/id_<user>_ed25519, _rsa or id_<user>). <user> must not be a
+#                          group account. A cache made by an earlier "--krb" on this tty is
+#                          destroyed first and the cache before it restored.
+#   identity <user> --krb  The same, after "kinit <user>@KRB_REALM" into a new private cache,
+#                          with the password read from /dev/tty (not under df_timeout: GNU
+#                          timeout would stop a terminal read with SIGTTIN). Source
+#                          mu2e-identity-krb; KRB5CCNAME switches to the new cache,
+#                          MU2EDAQ_IDENTITY_CC names it and MU2EDAQ_KRB_PREV keeps the previous
+#                          cache. A failed kinit changes nothing (exit 1).
+#   identity --clear       Unset the person variables. A cache made by --krb on this tty is
+#                          destroyed and KRB5CCNAME goes back to MU2EDAQ_KRB_PREV (else
+#                          MU2EDAQ_KRB_CC, else unset).
+#   identity [""]          Same as whoami.
+#   krb <id>               A service identity through mu2edaq-kerberos (>= 1.3.0):
+#                          get-kerberos-ticket <id> --addr <VAULT_ADDR> --kv-mount <VAULT_KV_MOUNT>
+#                          --base-path kerberos --no-auto-login --cache <new private cache>, with
+#                          the token from VAULT_TOKEN or BAO_TOKEN (never on a command line); then
+#                          KRB5CCNAME switches to that cache and MU2EDAQ_KRB_PREV keeps the old one.
+#                          A missing or too old get-kerberos-ticket is reported and changes nothing.
+#   krb --group            kinit the group keytab (as mu2edaq-session does) into this tty's
+#                          MU2EDAQ_KRB_CC (or a new private cache) and switch to it.
+#   krb --back             Switch back to MU2EDAQ_KRB_PREV (the two are swapped).
+#   krb --list             The caches this shell knows, with class, principal and expiry.
+#   vault-login            Recover a missing or expired Vault token: kinit the person
+#                          (MU2EDAQ_PERSON, bound to this tty) into a temporary private cache
+#                          with the password from /dev/tty (not under df_timeout), SPNEGO login,
+#                          then kdestroy the temporary cache (also on Ctrl-C; signals are ignored
+#                          between the kinit and the kdestroy). Emits VAULT_TOKEN, BAO_TOKEN and
+#                          MU2EDAQ_VAULT_TTY. Never writes ~/.vault-token.
+#   whoami                 Report account@host and mode, person (source, tty), git author and
+#                          committer, ssh key, Kerberos cache (class, principal, expiry), Vault
+#                          address and token presence (never the token), ~/.vault-token, gh,
+#                          dotfiles version, integrity and update state.
+#
+# Exit status: 0 ok; 1 the request failed (nothing changed); 2 usage.
+
+_i_prog=mu2edaq-identity
+_i_nl='
+'
+
+_i_usage() {
+  printf '%s\n' \
+    "usage: $_i_prog --sh|--csh identity [<user> [--krb] | --clear]" \
+    "       $_i_prog --sh|--csh krb <id>|--group|--back|--list" \
+    "       $_i_prog --sh|--csh vault-login" \
+    "       $_i_prog [--sh|--csh] whoami" \
+    "       $_i_prog -h|--help|--version" \
+    "" \
+    "Person identity, Kerberos identity and Vault token of this shell (mu2edaq-bootstrap)." \
+    "With --sh/--csh only eval-able code is printed on stdout; use it through the shell" \
+    "commands mu2e-identity, mu2e-krb, mu2e-vault-login and mu2e-whoami." \
+    "See docs/INTERFACES.md section 10 and DESIGN B.7."
+}
+
+_i_find_rt() {
+  if [ -n "${DF_RT:-}" ]; then
+    _i_rt=$DF_RT
+    return 0
+  fi
+  case $0 in
+    */*) _i_self=$0 ;;
+    *) _i_self=$(command -v "$0" 2>/dev/null) || return 1 ;;
+  esac
+  case $_i_self in */*) ;; *) return 1 ;; esac
+  _i_rt=$(cd -P "${_i_self%/*}/.." 2>/dev/null && pwd -P) || return 1
+  [ -n "$_i_rt" ]
+}
+
+# _i_installed KEY: set _i_iv to MU2EDAQ_DF_<KEY> from the release's INSTALLED.sh (or empty).
+_i_installed() {
+  _i_iv=
+  [ -n "${_i_rt:-}" ] && [ -r "$_i_rt/INSTALLED.sh" ] || return 1
+  while IFS= read -r _i_l || [ -n "$_i_l" ]; do
+    case $_i_l in
+      "MU2EDAQ_DF_$1='"*"'")
+        _i_iv=${_i_l#*\'}
+        _i_iv=${_i_iv%\'}
+        return 0
+        ;;
+    esac
+  done <"$_i_rt/INSTALLED.sh"
+  return 1
+}
+
+_i_version() {
+  _i_v=
+  if _i_find_rt; then
+    _i_installed VERSION && _i_v=$_i_iv
+    if [ -z "$_i_v" ] && [ -r "$_i_rt/../VERSION" ]; then
+      IFS= read -r _i_v <"$_i_rt/../VERSION" || :
+      [ -z "$_i_v" ] || _i_v="v$_i_v (working tree)"
+    fi
+  fi
+  printf '%s (mu2edaq-bootstrap) %s\n' "$_i_prog" "${_i_v:-unknown}"
+}
+
+_i_err() {
+  df_emit_note "$*"
+}
+
+# --------------------------------------------------------------------------------------------
+# Shared pieces
+# --------------------------------------------------------------------------------------------
+
+_i_uid() {
+  [ -n "${_i_uidv:-}" ] && return 0
+  _i_uidv=$(df_timeout "$df_krb_to" id -u </dev/null 2>/dev/null 3>&-) || _i_uidv=
+  case $_i_uidv in
+    '' | *[!0-9]*)
+      _i_uidv=
+      _i_err "cannot determine the uid"
+      return 1
+      ;;
+  esac
+  return 0
+}
+
+_i_acct() {
+  _i_acctv=$(df_timeout "$df_krb_to" id -un </dev/null 2>/dev/null 3>&-) || _i_acctv=
+  df_valid_name "$_i_acctv" || _i_acctv=${USER:-${LOGNAME:-}}
+}
+
+_i_have_tty() {
+  [ "$_i_tty" != notty ] && (: </dev/tty) 2>/dev/null
+}
+
+# _i_bound: status 0 if the person variables belong to this tty (or binding is off).
+_i_bound() {
+  [ "${MU2EDAQ_DOTFILES_IDENTITY_BIND:-tty}" = off ] && return 0
+  [ -n "${MU2EDAQ_PERSON_TTY:-}" ] && [ "$MU2EDAQ_PERSON_TTY" = "$_i_tty" ]
+}
+
+_i_destroy() {
+  df_with_cc "$1" df_timeout "$df_krb_to" kdestroy -q </dev/null >/dev/null 2>&1 3>&-
+}
+
+# _i_set_cc NAME: emit KRB5CCNAME=NAME (unset when NAME is empty) and track it.
+_i_set_cc() {
+  if [ -n "${1:-}" ]; then
+    df_emit_export KRB5CCNAME "$1"
+    KRB5CCNAME=$1
+  else
+    df_emit_unset KRB5CCNAME
+    unset KRB5CCNAME
+  fi
+}
+
+# _i_drop_identity_cc: destroy the cache an earlier "identity --krb" made on this tty and, if
+# the shell uses it, go back to the cache before it. A marker from another tty only goes away.
+_i_drop_identity_cc() {
+  _i_icc=${MU2EDAQ_IDENTITY_CC:-}
+  [ -n "$_i_icc" ] || return 0
+  if _i_bound && _i_uid && [ "$(df_cc_class "$_i_icc" "$_i_uidv")" = ours ]; then
+    _i_destroy "$_i_icc"
+    if [ "${KRB5CCNAME:-}" = "$_i_icc" ]; then
+      if [ -n "${MU2EDAQ_KRB_PREV:-}" ]; then
+        _i_set_cc "$MU2EDAQ_KRB_PREV"
+      else
+        _i_set_cc "${MU2EDAQ_KRB_CC:-}"
+      fi
+      df_emit_unset MU2EDAQ_KRB_PREV
+      unset MU2EDAQ_KRB_PREV
+    fi
+  fi
+  df_emit_unset MU2EDAQ_IDENTITY_CC
+  unset MU2EDAQ_IDENTITY_CC
+}
+
+# _i_klist CC: set _i_kp (default principal) and _i_ke (krbtgt expiry), bounded.
+_i_klist() {
+  _i_kp=
+  _i_ke=
+  _i_ko=$(df_with_cc "${1-}" df_timeout "$df_krb_to" klist </dev/null 2>/dev/null 3>&-) || :
+  _i_rest=$_i_ko$_i_nl
+  while [ -n "$_i_rest" ]; do
+    _i_line=${_i_rest%%"$_i_nl"*}
+    _i_rest=${_i_rest#*"$_i_nl"}
+    case $_i_line in
+      'Default principal: '*) _i_kp=${_i_line#Default principal: } ;;
+      *krbtgt/*)
+        if [ -z "$_i_ke" ]; then
+          # MIT: "start-date start-time end-date end-time krbtgt/REALM@REALM"
+          set -f
+          # shellcheck disable=SC2086 # split the listing line into its fields
+          set -- $_i_line
+          set +f
+          [ $# -ge 5 ] && _i_ke="$3 $4"
+        fi
+        ;;
+    esac
+  done
+  return 0
+}
+
+_i_cc_desc() {
+  if [ -z "${1:-}" ]; then
+    _i_desc='(default cache)'
+  else
+    _i_desc=$1
+  fi
+  _i_uid 2>/dev/null || :
+  _i_cls=$(df_cc_class "${1-}" "${_i_uidv:-}")
+  _i_klist "${1-}"
+  if [ -n "$_i_kp" ]; then
+    _i_desc="$_i_desc ($_i_cls): $_i_kp${_i_ke:+, expires $_i_ke}"
+  else
+    _i_desc="$_i_desc ($_i_cls): no ticket"
+  fi
+}
+
+# --------------------------------------------------------------------------------------------
+# identity
+# --------------------------------------------------------------------------------------------
+
+_i_identity() {
+  _i_user=
+  _i_krbflag=0
+  _i_clear=0
+  for _i_a in "$@"; do
+    case $_i_a in
+      --krb) _i_krbflag=1 ;;
+      --clear) _i_clear=1 ;;
+      '') ;;
+      -*)
+        _i_err "identity: unknown option $_i_a"
+        return 2
+        ;;
+      *)
+        if [ -n "$_i_user" ]; then
+          _i_err "identity: one user only"
+          return 2
+        fi
+        _i_user=$_i_a
+        ;;
+    esac
+  done
+  if [ "$_i_clear" = 1 ]; then
+    if [ -n "$_i_user" ] || [ "$_i_krbflag" = 1 ]; then
+      _i_err "identity: --clear takes no other argument"
+      return 2
+    fi
+    _i_identity_clear
+    return $?
+  fi
+  if [ -z "$_i_user" ]; then
+    if [ "$_i_krbflag" = 1 ]; then
+      _i_err "identity: --krb needs a user"
+      return 2
+    fi
+    _i_whoami
+    return $?
+  fi
+  if ! df_valid_name "$_i_user"; then
+    _i_err "identity: '$_i_user' is not a valid user name"
+    return 1
+  fi
+  _df_is_group_account "$_i_user"
+  case $? in
+    0)
+      _i_err "identity: $_i_user is a group account, not a person"
+      return 1
+      ;;
+    2)
+      _i_err "identity: generated/accounts.tsv is unreadable"
+      return 1
+      ;;
+  esac
+  if [ "$_i_krbflag" = 1 ]; then
+    _i_identity_krb "$_i_user"
+  else
+    _i_drop_identity_cc
+    df_identity_emit "$_i_user" mu2e-identity "$_i_tty" || return 1
+    _i_identity_note "$_i_user"
+  fi
+}
+
+_i_identity_note() {
+  df_person_lookup "$1"
+  if _i_key=$(df_ssh_key_for "$1"); then :; else _i_key='none'; fi
+  _i_err "identity $1 <$df_person_email> for this shell (tty $_i_tty); ssh key $_i_key"
+}
+
+_i_identity_krb() {
+  _i_realm=${MU2EDAQ_DOTFILES_KRB_REALM:-FNAL.GOV}
+  if ! _i_have_tty; then
+    _i_err "identity --krb needs a terminal for the password"
+    return 1
+  fi
+  if ! command -v kinit >/dev/null 2>&1; then
+    _i_err "identity --krb: kinit is not installed"
+    return 1
+  fi
+  _i_uid || return 1
+  if ! _i_new=$(df_new_private_cc "$_i_uidv"); then
+    _i_err "identity --krb: no name for a private cache"
+    return 1
+  fi
+  _i_err "identity --krb: kinit $1@$_i_realm into a new private cache"
+  # The password prompt goes to the terminal; kinit is deliberately not under df_timeout.
+  if ! df_with_cc "$_i_new" kinit "$1@$_i_realm" </dev/tty >/dev/tty 2>&1; then
+    _i_err "kinit $1@$_i_realm failed: identity unchanged"
+    return 1
+  fi
+  _i_drop_identity_cc
+  _i_prev=${KRB5CCNAME-}
+  df_identity_emit "$1" mu2e-identity-krb "$_i_tty" || return 1
+  _i_set_cc "$_i_new"
+  df_emit_export MU2EDAQ_IDENTITY_CC "$_i_new"
+  df_emit_export MU2EDAQ_KRB_PREV "$_i_prev"
+  _i_identity_note "$1"
+  _i_err "Kerberos: $1@$_i_realm in $_i_new (mu2e-identity --clear destroys it)"
+  return 0
+}
+
+_i_identity_clear() {
+  _i_had=${MU2EDAQ_PERSON:-}
+  _i_drop_identity_cc
+  for _i_var in $df_person_vars; do
+    df_emit_unset "$_i_var"
+  done
+  if [ -n "$_i_had" ]; then
+    _i_err "identity $_i_had cleared"
+  else
+    _i_err "no identity was set; person variables cleared"
+  fi
+  return 0
+}
+
+# --------------------------------------------------------------------------------------------
+# krb
+# --------------------------------------------------------------------------------------------
+
+_i_krb() {
+  if [ $# -ne 1 ]; then
+    _i_err "krb: give one of <identity>, --group, --back, --list"
+    return 2
+  fi
+  case $1 in
+    --group) _i_krb_group ;;
+    --back) _i_krb_back ;;
+    --list) _i_krb_list ;;
+    -*)
+      _i_err "krb: unknown option $1"
+      return 2
+      ;;
+    *) _i_krb_service "$1" ;;
+  esac
+}
+
+# _i_gkt_version: status 0 if get-kerberos-ticket is installed and >= 1.3.0 (--no-auto-login
+# that also stops the Kerberos login, BAO_TOKEN); otherwise a message saying why.
+_i_gkt_version() {
+  if ! command -v get-kerberos-ticket >/dev/null 2>&1; then
+    _i_err "krb: get-kerberos-ticket is not installed; mu2e-krb needs mu2edaq-kerberos >= 1.3.0"
+    return 1
+  fi
+  _i_gv=$(df_timeout 20 get-kerberos-ticket --version </dev/null 2>/dev/null 3>&-) || _i_gv=
+  _i_gv=${_i_gv%%"$_i_nl"*}
+  # "get-kerberos-ticket 1.3.0" or "get-kerberos-ticket 1.3.0 (shell backend)"
+  set -f
+  # shellcheck disable=SC2086 # split the version line into words
+  set -- $_i_gv
+  set +f
+  _i_ver=${2:-}
+  _i_ver=${_i_ver%%[!0-9.]*}
+  if [ "${1:-}" != get-kerberos-ticket ] || ! df_is_strict_vtag "v$_i_ver"; then
+    _i_err "krb: cannot tell the version of get-kerberos-ticket; mu2e-krb needs mu2edaq-kerberos >= 1.3.0"
+    return 1
+  fi
+  if [ "$(df_vercmp "v$_i_ver" v1.3.0)" = -1 ]; then
+    _i_err "krb: get-kerberos-ticket $_i_ver is too old; mu2e-krb needs mu2edaq-kerberos >= 1.3.0"
+    return 1
+  fi
+  return 0
+}
+
+_i_krb_service() {
+  if ! df_valid_name "$1"; then
+    _i_err "krb: '$1' is not a valid identity name"
+    return 1
+  fi
+  if [ -z "${VAULT_TOKEN:-}${BAO_TOKEN:-}" ]; then
+    _i_err "krb: no Vault token in this shell; run mu2e-vault-login first"
+    return 1
+  fi
+  _i_gkt_version || return 1
+  _i_uid || return 1
+  if ! _i_new=$(df_new_private_cc "$_i_uidv"); then
+    _i_err "krb: no name for a private cache"
+    return 1
+  fi
+  _i_addr=${VAULT_ADDR:-${MU2EDAQ_DOTFILES_VAULT_ADDR:-}}
+  _i_mount=${MU2EDAQ_DOTFILES_VAULT_KV_MOUNT:-mu2edaq}
+  _i_to=$((df_krb_to + df_vault_to + 20))
+  df_timeout "$_i_to" get-kerberos-ticket "$1" --addr "$_i_addr" --kv-mount "$_i_mount" \
+    --base-path kerberos --no-auto-login --cache "$_i_new" </dev/null >&2 3>&-
+  _i_rc=$?
+  if [ "$_i_rc" -ne 0 ]; then
+    if [ "$_i_rc" -eq 124 ]; then
+      _i_err "krb: get-kerberos-ticket $1 got no answer within $_i_to s; nothing changed"
+    else
+      _i_err "krb: get-kerberos-ticket $1 failed (exit $_i_rc); nothing changed"
+    fi
+    return 1
+  fi
+  if ! _i_p=$(df_cc_principal "$_i_new"); then
+    _i_err "krb: get-kerberos-ticket left no ticket in $_i_new; nothing changed"
+    return 1
+  fi
+  _i_prev=${KRB5CCNAME-}
+  _i_set_cc "$_i_new"
+  df_emit_export MU2EDAQ_KRB_PREV "$_i_prev"
+  _i_err "Kerberos identity $_i_p in $_i_new (mu2e-krb --back returns)"
+  return 0
+}
+
+_i_krb_group() {
+  _i_uid || return 1
+  _i_acct
+  if [ -n "${MU2EDAQ_KRB_CC:-}" ] && [ "${MU2EDAQ_KRB_TTY:-}" = "$_i_tty" ] &&
+    [ "$(df_cc_class "$MU2EDAQ_KRB_CC" "$_i_uidv")" = ours ]; then
+    _i_target=$MU2EDAQ_KRB_CC
+  elif ! _i_target=$(df_new_private_cc "$_i_uidv"); then
+    _i_err "krb --group: no name for a private cache"
+    return 1
+  fi
+  _i_ok=0
+  if ! command -v kinit >/dev/null 2>&1; then
+    _i_why='kinit is not installed'
+  elif ! _df_keytab_resolve "$_i_acctv"; then
+    _i_why=$_df_kt_why
+  else
+    _i_kerr=$({ df_with_cc "$_i_target" df_timeout "$df_krb_to" kinit -k -t "$_df_kt_path" \
+      "$_df_kt_princ" </dev/null >/dev/null 3>&-; } 2>&1)
+    _i_rc=$?
+    if [ "$_i_rc" -eq 0 ]; then
+      _i_ok=1
+    elif [ "$_i_rc" -eq 124 ]; then
+      _i_why="kinit of $_df_kt_princ got no answer within $df_krb_to s"
+    else
+      _i_why=${_i_kerr%%"$_i_nl"*}
+      [ -n "$_i_why" ] || _i_why="kinit of $_df_kt_princ failed (exit $_i_rc)"
+    fi
+  fi
+  if [ "$_i_ok" = 0 ]; then
+    if _i_p=$(df_cc_principal "$_i_target"); then
+      _i_err "krb --group: $_i_why; keeping the ticket already in $_i_target"
+    else
+      _i_err "krb --group: $_i_why; nothing changed"
+      return 1
+    fi
+  fi
+  if [ "${KRB5CCNAME:-}" != "$_i_target" ]; then
+    df_emit_export MU2EDAQ_KRB_PREV "${KRB5CCNAME-}"
+    _i_set_cc "$_i_target"
+  fi
+  df_emit_export MU2EDAQ_KRB_CC "$_i_target"
+  df_emit_export MU2EDAQ_KRB_TTY "$_i_tty"
+  _i_cc_desc "$_i_target"
+  _i_err "group identity: $_i_desc"
+  return 0
+}
+
+_i_krb_back() {
+  if [ -z "${MU2EDAQ_KRB_PREV+x}" ]; then
+    _i_err "krb --back: nothing to go back to (MU2EDAQ_KRB_PREV is not set)"
+    return 1
+  fi
+  _i_cur=${KRB5CCNAME-}
+  _i_set_cc "$MU2EDAQ_KRB_PREV"
+  df_emit_export MU2EDAQ_KRB_PREV "$_i_cur"
+  _i_cc_desc "${KRB5CCNAME-}"
+  _i_err "back to $_i_desc"
+  return 0
+}
+
+_i_krb_list() {
+  _i_cc_desc "${KRB5CCNAME-}"
+  _i_err "current   $_i_desc"
+  if [ -n "${MU2EDAQ_KRB_CC:-}" ]; then
+    _i_cc_desc "$MU2EDAQ_KRB_CC"
+    _i_err "group     $_i_desc (tty ${MU2EDAQ_KRB_TTY:-?})"
+  fi
+  if [ -n "${MU2EDAQ_KRB_PREV+x}" ]; then
+    _i_cc_desc "$MU2EDAQ_KRB_PREV"
+    _i_err "previous  $_i_desc"
+  fi
+  if [ -n "${MU2EDAQ_IDENTITY_CC:-}" ]; then
+    _i_cc_desc "$MU2EDAQ_IDENTITY_CC"
+    _i_err "identity  $_i_desc"
+  fi
+  return 0
+}
+
+# --------------------------------------------------------------------------------------------
+# vault-login
+# --------------------------------------------------------------------------------------------
+
+_i_vl_cleanup() {
+  if [ -n "${_i_vl_tmp:-}" ]; then
+    _i_destroy "$_i_vl_tmp"
+    _i_vl_tmp=
+  fi
+}
+
+_i_vault_login() {
+  if [ $# -ne 0 ]; then
+    _i_err "vault-login takes no argument (the person comes from mu2e-identity)"
+    return 2
+  fi
+  _i_person=${MU2EDAQ_PERSON:-}
+  if [ -z "$_i_person" ] || ! _i_bound; then
+    _i_err "vault-login: no person in this shell; run mu2e-identity <user> first"
+    return 1
+  fi
+  if ! df_valid_name "$_i_person"; then
+    _i_err "vault-login: MU2EDAQ_PERSON is not a valid user name"
+    return 1
+  fi
+  if ! _i_have_tty; then
+    _i_err "vault-login needs a terminal for the password"
+    return 1
+  fi
+  if ! command -v kinit >/dev/null 2>&1; then
+    _i_err "vault-login: kinit is not installed"
+    return 1
+  fi
+  _i_uid || return 1
+  if ! _i_vl_new=$(df_new_private_cc "$_i_uidv"); then
+    _i_err "vault-login: no name for a temporary cache"
+    return 1
+  fi
+  _i_realm=${MU2EDAQ_DOTFILES_KRB_REALM:-FNAL.GOV}
+  _i_vl_tmp=$_i_vl_new
+  trap '_i_vl_cleanup; exit 129' HUP
+  trap '_i_vl_cleanup; exit 130' INT
+  trap '_i_vl_cleanup; exit 131' QUIT
+  trap '_i_vl_cleanup; exit 143' TERM
+  _i_err "vault-login: kinit $_i_person@$_i_realm into a temporary cache"
+  # The password prompt goes to the terminal; kinit is deliberately not under df_timeout.
+  if ! df_with_cc "$_i_vl_tmp" kinit "$_i_person@$_i_realm" </dev/tty >/dev/tty 2>&1; then
+    _i_vl_cleanup
+    trap - HUP INT QUIT TERM
+    _i_err "vault-login: kinit $_i_person@$_i_realm failed; no token"
+    return 1
+  fi
+  # The person's ticket now sits in a file: nothing may interrupt the way to the kdestroy,
+  # and that way is bounded (VAULT_TIMEOUT, then KRB_TIMEOUT).
+  trap '' HUP INT QUIT TSTP
+  _i_addr=${VAULT_ADDR:-${MU2EDAQ_DOTFILES_VAULT_ADDR:-}}
+  _i_path=${MU2EDAQ_DOTFILES_VAULT_AUTH_PATH:-auth/kerberos/login}
+  _i_ok=0
+  df_vault_spnego "$_i_vl_tmp" "${_i_addr%/}/v1/${_i_path#/}" "$df_vault_to" && _i_ok=1
+  _i_vl_cleanup
+  trap - HUP INT QUIT TERM
+  if [ "$_i_ok" = 0 ]; then
+    _i_err "vault-login: $df_vault_why"
+    return 1
+  fi
+  df_emit_export VAULT_TOKEN "$df_vault_token"
+  df_emit_export BAO_TOKEN "$df_vault_token"
+  df_emit_export MU2EDAQ_VAULT_TTY "$_i_tty"
+  df_vault_token=
+  _i_err "Vault token for $_i_person from ${_i_addr%/} in this shell (tty $_i_tty); not stored on disk"
+  return 0
+}
+
+# --------------------------------------------------------------------------------------------
+# whoami
+# --------------------------------------------------------------------------------------------
+
+_i_report() {
+  printf '  %-9s %s\n' "$1" "$2" >&"$_i_report_fd"
+}
+
+_i_whoami() {
+  _i_host=$(df_short_host 2>/dev/null) || _i_host=unknown
+  _i_acct
+  printf 'mu2e-whoami\n' >&"$_i_report_fd"
+  _i_report account "${_i_acctv:-unknown}@$_i_host (${_i_mode:-report}, tty $_i_tty)"
+  if [ -n "${MU2EDAQ_PERSON:-}" ]; then
+    if [ "${MU2EDAQ_PERSON_TTY:-}" = "$_i_tty" ]; then
+      _i_bt='this tty'
+    else
+      _i_bt="${MU2EDAQ_PERSON_TTY:-no tty}, not this tty"
+    fi
+    _i_report person "$MU2EDAQ_PERSON (${MU2EDAQ_PERSON_SRC:-unknown source}; bound to $_i_bt)"
+  else
+    _i_report person 'none (git refuses to commit: user.useConfigOnly; run mu2e-identity <user>)'
+  fi
+  _i_report author "${GIT_AUTHOR_NAME:-unset} <${GIT_AUTHOR_EMAIL:-unset}>"
+  _i_report committer "${GIT_COMMITTER_NAME:-unset} <${GIT_COMMITTER_EMAIL:-unset}>"
+  if [ -n "${GIT_SSH_COMMAND:-}" ]; then
+    _i_k=${GIT_SSH_COMMAND#*-i }
+    case $GIT_SSH_COMMAND in *'-i '*) _i_k=${_i_k%% *} ;; *) _i_k= ;; esac
+    if [ -n "$_i_k" ] && [ -f "$_i_k" ]; then
+      _i_report 'ssh key' "$_i_k (present)"
+    elif [ -n "$_i_k" ]; then
+      _i_report 'ssh key' "$_i_k (MISSING)"
+    else
+      _i_report 'ssh key' "GIT_SSH_COMMAND set, no -i key"
+    fi
+  else
+    _i_report 'ssh key' 'default (GIT_SSH_COMMAND unset)'
+  fi
+  _i_cc_desc "${KRB5CCNAME-}"
+  _i_report krb5 "$_i_desc"
+  _i_addr=${VAULT_ADDR:-${MU2EDAQ_DOTFILES_VAULT_ADDR:-unset}}
+  if [ -n "${VAULT_TOKEN:-}${BAO_TOKEN:-}" ]; then
+    _i_vt="token present (tty ${MU2EDAQ_VAULT_TTY:-unbound})"
+  else
+    _i_vt='no token (mu2e-vault-login)'
+  fi
+  if [ -n "${HOME:-}" ] && [ -e "$HOME/.vault-token" ]; then
+    _i_vt="$_i_vt; ~/.vault-token EXISTS (shared by everyone using this account)"
+  fi
+  _i_report vault "$_i_addr: $_i_vt"
+  if [ -n "${GH_TOKEN:-}" ]; then
+    _i_gh='GH_TOKEN set'
+  else
+    _i_gh='GH_TOKEN unset'
+  fi
+  if [ -n "${HOME:-}" ] && [ -f "$HOME/.config/gh/hosts.yml" ]; then
+    _i_gh="$_i_gh; ~/.config/gh/hosts.yml present (shared gh login)"
+  fi
+  _i_report gh "$_i_gh"
+  _i_installed VERSION || :
+  _i_dv=${_i_iv:-unknown}
+  _i_installed RELEASE_ID || :
+  [ -z "$_i_iv" ] || _i_dv="$_i_dv ($_i_iv)"
+  if [ -x "$_i_rt/libexec/mu2edaq-integrity" ]; then
+    df_timeout 30 "$_i_rt/libexec/mu2edaq-integrity" </dev/null >/dev/null 2>&1 3>&-
+    case $? in
+      0) _i_dv="$_i_dv; integrity clean" ;;
+      1) _i_dv="$_i_dv; integrity DRIFT (mu2edaq-dotfiles verify)" ;;
+      *) _i_dv="$_i_dv; integrity unknown" ;;
+    esac
+  else
+    _i_dv="$_i_dv; integrity not checked"
+  fi
+  _i_latest=
+  if [ -n "${HOME:-}" ] && [ -r "$HOME/.mu2edaq/state/latest" ]; then
+    IFS= read -r _i_latest <"$HOME/.mu2edaq/state/latest" || :
+  fi
+  if [ -n "$_i_latest" ]; then
+    set -f
+    # shellcheck disable=SC2086 # <status> <tag> <tagobj> <commit> <epoch> <host>
+    set -- $_i_latest
+    set +f
+    case ${1:-} in
+      ok-verified | ok-unverified)
+        _i_installed VERSION || :
+        if [ "$(df_vercmp "${2:-}" "${_i_iv:-v0.0.0}" 2>/dev/null)" = 1 ]; then
+          _i_dv="$_i_dv; update ${2} available (${1})"
+        else
+          _i_dv="$_i_dv; up to date"
+        fi
+        ;;
+      none) _i_dv="$_i_dv; up to date" ;;
+      *) _i_dv="$_i_dv; update check: ${1:-unknown}" ;;
+    esac
+  else
+    _i_dv="$_i_dv; update check: never ran"
+  fi
+  _i_report dotfiles "$_i_dv"
+  return 0
+}
+
+# --------------------------------------------------------------------------------------------
+# Command line, environment, output
+# --------------------------------------------------------------------------------------------
+
+_i_mode=
+case ${1:-} in
+  --sh | --csh)
+    _i_mode=${1#--}
+    shift
+    ;;
+  -h | --help)
+    _i_usage
+    exit 0
+    ;;
+  --version)
+    _i_version
+    exit 0
+    ;;
+esac
+_i_cmd=${1:-}
+[ $# -gt 0 ] && shift
+case $_i_cmd in
+  identity | krb | vault-login | whoami) ;;
+  '')
+    _i_usage >&2
+    exit 2
+    ;;
+  *)
+    printf '%s: unknown subcommand: %s\n' "$_i_prog" "$_i_cmd" >&2
+    _i_usage >&2
+    exit 2
+    ;;
+esac
+if [ -z "$_i_mode" ] && [ "$_i_cmd" != whoami ]; then
+  printf '%s: %s needs --sh or --csh\n' "$_i_prog" "$_i_cmd" >&2
+  exit 2
+fi
+
+exec 3>&1 1>&2
+trap '' TSTP
+umask 077
+_i_tty=$(tty 2>/dev/null) || _i_tty=
+case $_i_tty in /?*) ;; *) _i_tty=notty ;; esac
+
+if ! _i_find_rt; then
+  printf '%s: cannot find the release directory\n' "$_i_prog" >&2
+  exit 1
+fi
+for _i_lib in common emit krb; do
+  if [ ! -r "$_i_rt/lib/$_i_lib.sh" ]; then
+    printf '%s: %s is missing\n' "$_i_prog" "$_i_rt/lib/$_i_lib.sh" >&2
+    exit 1
+  fi
+done
+# shellcheck source=../lib/common.sh
+. "$_i_rt/lib/common.sh"
+# shellcheck source=../lib/emit.sh
+. "$_i_rt/lib/emit.sh"
+# shellcheck source=../lib/krb.sh
+. "$_i_rt/lib/krb.sh"
+DF_RT=$_i_rt
+if ! df_load_config; then
+  printf '%s: cannot load the configuration\n' "$_i_prog" >&2
+  exit 1
+fi
+df_krb_timeout
+
+if [ -z "$_i_mode" ]; then
+  # whoami without a mode: the report is the output.
+  _i_report_fd=3
+  _i_whoami
+  exit 0
+fi
+_i_report_fd=2
+_i_dispatch() {
+  case $_i_cmd in
+    identity) _i_identity "$@" ;;
+    krb) _i_krb "$@" ;;
+    vault-login) _i_vault_login "$@" ;;
+    *) _i_whoami ;;
+  esac
+}
+df_emit_init "$_i_mode" 3 || exit 2
+# The subcommand runs in a subshell whose fd 3 is a buffer; the code is printed once, at the
+# end. It is printed whatever the status: a failing subcommand emits nothing, or only code that
+# matches what it already did (a destroyed cache must not stay in KRB5CCNAME).
+_i_code=$(_i_dispatch "$@" 3>&1 1>&2)
+_i_status=$?
+if [ -n "$_i_code" ]; then
+  printf '%s\n' "$_i_code" >&3
+fi
+exit "$_i_status"
