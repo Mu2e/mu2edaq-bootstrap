@@ -1,0 +1,13 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+# Test trap for ssh-add (stream A3 fixtures; not a product file): records the call in $SHIM_LOG
+# through the stream E shim library, then fails. The runtime must never run ssh-add (DESIGN I4).
+SHIM_NAME=ssh-add
+SHIM_UNAME=SSH_ADD
+case $0 in */*) _a3_here=${0%/*} ;; *) _a3_here=. ;; esac
+_shim_here=$_a3_here/../../../fakes/bin
+# shellcheck source=../../../fakes/lib/shim.sh
+. "$_shim_here/../lib/shim.sh"
+shim_record "$@"
+echo "ssh-add: test trap: the runtime must not run ssh-add" >&2
+exit 2

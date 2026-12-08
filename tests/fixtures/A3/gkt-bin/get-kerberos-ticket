@@ -1,0 +1,78 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+# Stub of mu2edaq-kerberos get-kerberos-ticket (stream A3 fixtures; not a product file).
+# Follows the 1.3.0 command line (man/man1/get-kerberos-ticket.1 on feat/openbao-mgr01):
+#   get-kerberos-ticket --version          -> "get-kerberos-ticket $A3_GKT_VERSION" (default 1.3.0)
+#   get-kerberos-ticket <identity> [--cache C] [--addr URL] [--kv-mount M] [--base-path P]
+#                       [--no-auto-login] [--switch] [--org O] [--login-method M] [--token T]
+# The call is recorded in $SHIM_LOG (stream E shim library; SHIM_RECORD_ENV adds variables).
+# The token must come from VAULT_TOKEN or BAO_TOKEN (or --token); without one, and with
+# --no-auto-login, it fails as the real tool does. The ticket is a fake cache (tests/fakes
+# format, /tmp/krb5cc* relocated below $SHIM_KRB5_ROOT) holding $A3_GKT_PRINCIPAL, default
+# <identity>/mu2edaq/mu2e.fnal.gov@FNAL.GOV.
+# Controls: A3_GKT_VERSION, A3_GKT_RC (exit with it, no ticket), A3_GKT_SLEEP (seconds first),
+# A3_GKT_KNOWN (space-separated identities the "server" has; default: any), A3_GKT_PRINCIPAL.
+SHIM_NAME=get-kerberos-ticket
+SHIM_UNAME=GET_KERBEROS_TICKET
+case $0 in */*) _a3_here=${0%/*} ;; *) _a3_here=. ;; esac
+_shim_here=$_a3_here/../../../fakes/bin
+# shellcheck source=../../../fakes/lib/shim.sh
+. "$_shim_here/../lib/shim.sh"
+# shellcheck source=../../../fakes/lib/krb5.sh
+. "$SHIM_LIBDIR/krb5.sh"
+shim_record "$@"
+
+if [ "${1:-}" = --version ]; then
+  printf 'get-kerberos-ticket %s\n' "${A3_GKT_VERSION:-1.3.0}"
+  exit 0
+fi
+if [ -n "${A3_GKT_SLEEP:-}" ]; then
+  sleep "$A3_GKT_SLEEP"
+fi
+
+identity='' cache='' token='' no_auto=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --cache | --addr | --kv-mount | --base-path | --org | --login-method | --kerberos-mount | \
+      --cli | --ca-cert | --config | --cache-dir)
+      [ $# -ge 2 ] || { echo "get-kerberos-ticket: $1 needs a value" >&2; exit 2; }
+      [ "$1" = --cache ] && cache=$2
+      shift
+      ;;
+    --token)
+      token=${2:-}
+      shift
+      ;;
+    --no-auto-login) no_auto=1 ;;
+    --switch | --all) ;;
+    -*) echo "get-kerberos-ticket: unknown option $1" >&2; exit 2 ;;
+    *) identity=$1 ;;
+  esac
+  shift
+done
+[ -n "$identity" ] || { echo "get-kerberos-ticket: no identity given" >&2; exit 2; }
+if [ -z "$token${VAULT_TOKEN:-}${BAO_TOKEN:-}" ]; then
+  if [ "$no_auto" = 1 ]; then
+    echo "get-kerberos-ticket: no Vault token (VAULT_TOKEN, BAO_TOKEN) and --no-auto-login" >&2
+    exit 1
+  fi
+  echo "get-kerberos-ticket: would log in to Vault (test stub refuses)" >&2
+  exit 1
+fi
+if [ -n "${A3_GKT_RC:-}" ]; then
+  echo "get-kerberos-ticket: failing on request (A3_GKT_RC=$A3_GKT_RC)" >&2
+  exit "$A3_GKT_RC"
+fi
+if [ -n "${A3_GKT_KNOWN:-}" ]; then
+  case " $A3_GKT_KNOWN " in
+    *" $identity "*) ;;
+    *) echo "get-kerberos-ticket: identity '$identity' not found in Vault" >&2; exit 1 ;;
+  esac
+fi
+krb_resolve_cc "$cache"
+if [ "$krb_cc_type" = FILE ]; then
+  krb_write_cc "${A3_GKT_PRINCIPAL:-$identity/mu2edaq/mu2e.fnal.gov@FNAL.GOV}" 86400 ||
+    { echo "get-kerberos-ticket: cannot write $krb_cc_name" >&2; exit 1; }
+fi
+printf 'get-kerberos-ticket: ticket for %s in %s\n' "$identity" "$krb_cc_name"
+exit 0

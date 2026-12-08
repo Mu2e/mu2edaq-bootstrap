@@ -1,0 +1,16 @@
+#!/bin/sh
+# Test stub for tty(1) (stream A3 fixtures; not a product file).
+# A3_TTY=/dev/pts/N  -> print it, exit 0 (the session sees a terminal of that name)
+# A3_TTY=notty       -> "not a tty", exit 1
+# A3_TTY unset/empty -> the real tty(1), so run_pty tests see the real pseudo-terminal.
+case ${A3_TTY:-} in
+  '') exec /usr/bin/tty "$@" ;;
+  notty)
+    echo "not a tty"
+    exit 1
+    ;;
+  *)
+    printf '%s\n' "$A3_TTY"
+    exit 0
+    ;;
+esac
