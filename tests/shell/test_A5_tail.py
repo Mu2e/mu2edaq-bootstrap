@@ -295,13 +295,20 @@ def test_rejected_notice_only_in_login_shells(th):
 
 
 def test_clone_missing(th):
+    """Without the clone the notice (or the prompt) becomes "clone missing" in every shell
+    (DESIGN B.11), for a verified candidate and for the check's own error:no-clone."""
     os.rename(str(th.mu / "bootstrap"), str(th.tmp / "bootstrap-moved"))
     msg = ("mu2edaq-dotfiles: v1.1.0 is available, but the clone ~/.mu2edaq/bootstrap is missing: "
            "run mu2edaq-dotfiles repair\n")
     for status in ("ok-verified", "error:no-clone"):
         th.latest(status)
-        assert th.tail(login=0).stderr == ""
+        assert th.tail(login=0).stderr == msg
         assert th.tail(login=1, MU2EDAQ_DOTFILES_BANNER="never").stderr == msg
+    th.latest("error:no-clone", tag="v1.0.0")              # not newer: nothing to say
+    assert th.tail(login=1, MU2EDAQ_DOTFILES_BANNER="never").stderr == ""
+    os.rename(str(th.tmp / "bootstrap-moved"), str(th.mu / "bootstrap"))
+    th.latest("error:no-clone")                            # the clone is back: quiet until the next check
+    assert th.tail(login=1, MU2EDAQ_DOTFILES_BANNER="never").stderr == ""
 
 
 def test_spawns_the_check_detached_when_due(th):

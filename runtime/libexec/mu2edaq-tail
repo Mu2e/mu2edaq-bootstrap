@@ -15,7 +15,9 @@
 #      first time drift is shown in this terminal session (state/tty/<host>.<tty> remembers the
 #      session id; Linux /proc), one line otherwise;
 #   4. update notice from state/latest: ok-verified and newer than the installed version -> a
-#      notice, or the prompt of step 6; rejected:<reason> -> a security notice (login shells);
+#      notice, or the prompt of step 6, unless snoozed; without the clone ~/.mu2edaq/bootstrap
+#      (also error:no-clone) a "clone missing" line instead (B.11); rejected:<reason> -> a
+#      security notice (login shells);
 #   5. start mu2edaq-update-check detached (setsid when available) when a check is due;
 #   6. the prompt, LAST, only if stdin and stdout are terminals, TERM is set and not dumb, no
 #      INSIDE_EMACS, no MU2EDAQ_DOTFILES_NO_PROMPT, UPDATE_MODE=prompt, the install lock is free,
@@ -390,13 +392,14 @@ _tail_main() {
       newer=1
     fi
     case $_df_latest_status in
-      ok-verified)
-        if [ -n "$newer" ]; then
+      ok-verified | error:no-clone)
+        # Without the clone nothing can be installed: the notice or the prompt becomes
+        # "clone missing" (DESIGN B.11), in every shell that would have shown them.
+        if [ -n "$newer" ] && ! df_snoozed "$STATE/update-snooze" "$tag" "$NOW"; then
           if [ ! -e "$HOME/.mu2edaq/bootstrap/.git" ] && [ ! -f "$HOME/.mu2edaq/bootstrap/HEAD" ]; then
-            [ "$LOGIN" = 1 ] &&
-              _tail_say "$tag is available, but the clone ~/.mu2edaq/bootstrap is missing: run mu2edaq-dotfiles repair"
-          elif df_snoozed "$STATE/update-snooze" "$tag" "$NOW"; then
-            :
+            _tail_say "$tag is available, but the clone ~/.mu2edaq/bootstrap is missing: run mu2edaq-dotfiles repair"
+          elif [ "$_df_latest_status" != ok-verified ]; then
+            : # the clone is back: the next check verifies the candidate
           elif _tail_can_prompt; then
             want_prompt=$tag
           else
@@ -407,11 +410,6 @@ _tail_main() {
       rejected:*)
         if [ -n "$newer" ] && [ "$LOGIN" = 1 ]; then
           _tail_say "SECURITY: release tag $tag was rejected (${_df_latest_status#rejected:}) and is not offered; tell the DAQ experts"
-        fi
-        ;;
-      error:no-clone)
-        if [ -n "$newer" ] && [ "$LOGIN" = 1 ]; then
-          _tail_say "$tag is available, but the clone ~/.mu2edaq/bootstrap is missing: run mu2edaq-dotfiles repair"
         fi
         ;;
     esac
