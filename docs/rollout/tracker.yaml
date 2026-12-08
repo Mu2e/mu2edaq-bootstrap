@@ -1,0 +1,534 @@
+# mu2edaq-bootstrap rollout tracker: the single source for project status.
+#
+# Rendered by tools/render-tracker.py into docs/rollout/ROLLOUT-TRACKER.html and
+# docs/rollout/compat-matrix.md. Never edit those two files by hand:
+#   python3 tools/render-tracker.py            # regenerate
+#   python3 tools/render-tracker.py --check    # exit 1 if they are stale or this file is invalid
+#
+# Conventions
+# - Every "status" value comes from the fixed vocabulary in tools/render-tracker.py (STATUS_TONES).
+# - Quote anything YAML 1.1 could turn into a number, boolean or date: commit shas, versions
+#   ("5.1", "2.52.1"), on/off/yes/no. The schema check rejects non-string values there.
+# - No URLs ("://") anywhere: the rendered page must not reference anything external.
+# - Public repo: no person principals, personal emails, secrets or .k5login contents.
+
+schema: mu2edaq-bootstrap/tracker/1
+
+project:
+  name: mu2edaq-bootstrap
+  repo: github.com/Mu2e/mu2edaq-bootstrap (public; submodule of Mu2e/mu2edaq-main)
+  updated: "2026-12-08"
+  version: "0.0.0 (pre-release; first signed tag will be v0.9.0 at G0)"
+  summary: >-
+    Managed, signed, hash-manifested login environment (bash primary; sh and csh/tcsh at parity)
+    for the Mu2e DAQ group accounts on every DAQ host class (MC-2 / mgr-01 NFS domain, MC-1
+    workers and consoles, gateways, IERC test stands), plus Python 3.9 operator tools that deploy
+    it to one account or the whole fleet (mu2edaq-dotfiles-deploy) and report its state
+    (mu2edaq-dotfiles-report). It replaces four conflicting writers of login files
+    (shifter-tools install-login.sh, the trigger-cluster deploy scripts, the batch-queues
+    accounts role, and hand edits) and removes their defects: a hard-coded uid in the Kerberos
+    workaround, Kerberos code in non-interactive shells, git identity races on NFS homes, a
+    plaintext API key in a group .profile, no integrity check and no update path.
+  methodology:
+    - "Contract first: docs/INTERFACES.md is binding and wins over docs/DESIGN.md."
+    - "Parallel streams in git worktrees under mu2edaq-main/wt/, one branch per stream, merged fast-forward by the merge captain (D16)."
+    - "Each stream owns a fixed set of paths; cross-ownership changes go through docs/rollout/handoff/<stream>.md."
+    - "Hermetic tests first (real shells in temporary HOMEs, recording shims), then a read-only baseline report, a sandbox on every host class, canaries, a pause for the user, then waves (D14)."
+    - "Correctness before features: non-interactive shells run builtins only and print nothing; frozen stubs carry an out-of-band kill switch."
+  references:
+    - docs/INTERFACES.md (binding contract)
+    - docs/DESIGN.md (Part A decisions and facts; Part C test matrix, gates, canary checklist, waves)
+    - docs/REQUIREMENTS.md (the user's requirements, verbatim)
+    - docs/rollout/compat-matrix.md (generated from this file)
+
+phases:
+  - id: P0
+    name: Sync the superproject
+    status: done
+    date: "2026-12-08"
+    summary: Submodule pointers advanced to upstream and pushed before any new work.
+    details:
+      - "mu2edaq-main d50cfad pushed: 18 submodule pointers bumped to their upstream heads."
+      - "otsdaq-mu2e-config skipped: local main diverged from origin/main (upstream history appears rewritten)."
+      - "mu2edaq-phone-notification-system excluded: live pager tree, never pulled."
+  - id: P1
+    name: Create the repository
+    status: done
+    date: "2026-12-08"
+    summary: Public repo created, scaffolded and registered as a submodule.
+    details:
+      - "Repo Mu2e/mu2edaq-bootstrap created (public)."
+      - "Scaffold 5721399: requirements, design, interface contract, initial config."
+      - "Contract update 768d56c: foundation stream A0 owns the shared libs and config renderer."
+      - "Submodule registered in mu2edaq-main 5311a9b."
+  - id: P2
+    name: Parallel implementation (workflow streams)
+    status: in-progress
+    summary: Phase 1 streams running (A0, B, E, T, G1, H, K, L); A1-A6, C, D, F follow once their inputs land.
+    details:
+      - "Each stream works in its own worktree and branch; the merge captain rebases, runs the full tests, merges --ff-only, pushes and bumps the pointer."
+      - "R (independent review per changed repo, then a fix pass) closes the phase."
+  - id: P3
+    name: G0 gate and signed v0.9.0
+    status: pending
+    summary: Hermetic suite green on almalinux:9, almalinux:10 and macOS; shellcheck, tcsh -n and mandoc clean; signed tag v0.9.0.
+  - id: P4
+    name: Live checks (G1 baseline, G2 sandbox)
+    status: pending
+    summary: Read-only fleet baseline report (S-09, S-10), then sandbox installs (--home tmp) on every host class (S-01..S-08).
+  - id: P5
+    name: Canaries and pause for the user (G3)
+    status: pending
+    summary: Canaries C-01..C-06 incl. rollback and update drills; the user runs the canary checklist and gives go/no-go. D22/D23 re-confirmed here.
+  - id: P6
+    name: Waves and close-out (G4.n, G5)
+    status: pending
+    summary: Seven waves (DESIGN C.7), then shifter-tools v2.0.0, trigger-cluster and batch-queues switches, superproject docs, signed v1.0.0, final pointer bump, tracker closed.
+
+gates:
+  - id: G0
+    phase: P3
+    status: pending
+    criteria: >-
+      CI green (H-01..H-23); shellcheck and mandoc clean; runtime contract tests pass. Then the signed tag v0.9.0.
+  - id: G1
+    phase: P4
+    status: pending
+    criteria: >-
+      Baseline report (S-09) reviewed: domain map, root-needed targets, blockers (root-owned homes via Ansible
+      fix_home_ownership), automation that commits as a group account, legacy hand edits listed for adoption.
+  - id: G2
+    phase: P4
+    status: pending
+    criteria: >-
+      S-01..S-08 pass. Zero writes to real homes. p95 added interactive login time under 250 ms. Zero bytes of
+      output from non-interactive shells. tcsh works.
+  - id: G3
+    phase: P5
+    status: pending
+    criteria: >-
+      C-01..C-06 pass. The user approves after the pause. 24 h with no problems. Then shifter-tools v2.0.0 plus the
+      trigger-cluster and batch-queues switches.
+  - id: G4.n
+    phase: P6
+    status: pending
+    criteria: >-
+      After each wave: every reachable target is at V; no errors; any drift already documented; no login complaints
+      after 1 h.
+  - id: G5
+    phase: P6
+    status: pending
+    criteria: >-
+      Batch-queues switch merged; Ansible --check reports no changes; docs pushed; signed v1.0.0; tracker closed.
+
+# Stream ids follow the approved plan (P2 table) and INTERFACES section 1. The scopes of G2, I, J and M are
+# taken from DESIGN C.3 (changes in other repos); see "note".
+streams:
+  - id: A0
+    name: "Foundation (shared libs, config renderer, generated)"
+    repo: mu2edaq-bootstrap
+    worktree: "wt/bootstrap-foundation"
+    branch: "feat/foundation"
+    status: in-progress
+    depends_on: [P1]
+  - id: A1
+    name: "Runtime core (bash/sh stubs, drivers, sh.d, functions.d, host.d, account.d)"
+    repo: mu2edaq-bootstrap
+    worktree: null
+    branch: null
+    status: pending
+    depends_on: [A0]
+  - id: A2
+    name: "csh/tcsh parity (stubs, drivers, csh.d, parity tests)"
+    repo: mu2edaq-bootstrap
+    worktree: null
+    branch: null
+    status: pending
+    depends_on: [A0, A1]
+  - id: A3
+    name: "Session helpers (session, identity, secrets, dotenv, krb.sh)"
+    repo: mu2edaq-bootstrap
+    worktree: null
+    branch: null
+    status: pending
+    depends_on: [A0]
+  - id: A4
+    name: "Lifecycle (mu2edaq-dotfiles CLI, manifest, locks, releases, adoption, rollback, packages)"
+    repo: mu2edaq-bootstrap
+    worktree: null
+    branch: null
+    status: pending
+    depends_on: [A0]
+  - id: A5
+    name: "Trust and updates (tail, integrity, update-check, verify-tag, gnupg)"
+    repo: mu2edaq-bootstrap
+    worktree: null
+    branch: null
+    status: pending
+    depends_on: [A0]
+  - id: A6
+    name: "ssh and git (ssh/config.d, ssh-expectations, gitconfig.in, gh-credential)"
+    repo: mu2edaq-bootstrap
+    worktree: null
+    branch: null
+    status: pending
+    depends_on: [A0]
+  - id: B
+    name: "Fleet core (settings, inventory, versions, sshcmd, classify, payload, executor, access)"
+    repo: mu2edaq-bootstrap
+    worktree: "wt/bootstrap-fleet-core"
+    branch: "feat/fleet-core"
+    status: in-progress
+    depends_on: [P1]
+  - id: C
+    name: "Deploy (discovery, domains, journal, print/ingest, sandbox, canary, rollback)"
+    repo: mu2edaq-bootstrap
+    worktree: null
+    branch: null
+    status: pending
+    depends_on: [B, E]
+  - id: D
+    name: "Report (collect, rules, renderers, schema)"
+    repo: mu2edaq-bootstrap
+    worktree: null
+    branch: null
+    status: pending
+    depends_on: [B, E]
+  - id: E
+    name: "Test harness (fakes, pty helpers, almalinux 9/10 container runner, CI)"
+    repo: mu2edaq-bootstrap
+    worktree: "wt/bootstrap-test-harness"
+    branch: "feat/test-harness"
+    status: in-progress
+    depends_on: [P1]
+  - id: F
+    name: "Docs, man pages, CMake, bootstrap.sh, requirements"
+    repo: mu2edaq-bootstrap
+    worktree: null
+    branch: null
+    status: pending
+    depends_on: [A1, A2, A3, A4, A5, A6, C, D]
+  - id: G1
+    name: "shifter-tools v1.2.0 (install-commands.sh, daq_env_set/unset)"
+    repo: mu2edaq-shifter-tools
+    worktree: "wt/shifter-tools-install-commands"
+    branch: "feat/install-commands"
+    status: in-progress
+    depends_on: []
+  - id: G2
+    name: "shifter-tools v2.0.0 (remove login/, install-login.sh, get_krb_*, set_git_env)"
+    repo: mu2edaq-shifter-tools
+    worktree: null
+    branch: null
+    status: pending
+    depends_on: [G1, G3]
+    note: "Scope from DESIGN C.3 (v2.0.0 after G3)."
+  - id: H
+    name: "kerberos v1.3.0 (openbao, bao, SPNEGO, migrate-keytabs, OPENBAO.md)"
+    repo: mu2edaq-kerberos
+    worktree: "wt/kerberos-openbao"
+    branch: "feat/openbao-mgr01"
+    status: in-progress
+    depends_on: []
+  - id: I
+    name: "trigger-cluster switch (delete deploy_login_files, deploy_shifter_tools, deploy_shifter_root; credentials copy id_* and known_hosts only)"
+    repo: mu2edaq-trigger-cluster
+    worktree: null
+    branch: null
+    status: pending
+    depends_on: [G3]
+    note: "Scope inferred from DESIGN C.3; to be confirmed by the merge captain."
+  - id: J
+    name: "batch-queues switch (accounts role runs mu2edaq-dotfiles install)"
+    repo: mu2edaq-batch-queues
+    worktree: null
+    branch: null
+    status: pending
+    depends_on: [G3]
+    note: "Scope inferred from DESIGN C.3; to be confirmed by the merge captain."
+  - id: K
+    name: "controlroom-setup deprecation note"
+    repo: mu2edaq-controlroom-setup
+    worktree: "wt/controlroom-setup-bootstrap-note"
+    branch: "docs/bootstrap-deprecation-note"
+    status: in-progress
+    depends_on: []
+  - id: L
+    name: "cluster-tools 1.0.2 (MC1 Gateways group, proxy_user on Farm MC1)"
+    repo: mu2edaq-cluster-tools
+    worktree: "wt/cluster-tools-mc1-gateways"
+    branch: "fix/inventory-mc1-gateways"
+    status: in-progress
+    depends_on: []
+  - id: M
+    name: "superproject integration (README table, testing/common.sh, html app cards, tag-release exclusion, control-room docs)"
+    repo: mu2edaq-main
+    worktree: null
+    branch: null
+    status: pending
+    depends_on: [F]
+    note: "Scope inferred from DESIGN C.3; to be confirmed by the merge captain."
+  - id: R
+    name: "Independent review per changed repo, then a fix pass"
+    repo: all changed repos
+    worktree: null
+    branch: null
+    status: pending
+    depends_on: [A1, A2, A3, A4, A5, A6, B, C, D, E, F, G1, H, K, L]
+  - id: T
+    name: "Rollout tracker and legacy fingerprints"
+    repo: mu2edaq-bootstrap
+    worktree: "wt/bootstrap-tracker"
+    branch: "feat/rollout-tracker"
+    status: in-progress
+    depends_on: [P1]
+
+tests:
+  - group: H
+    name: Hermetic (CI; macOS bash 3.2 subset plus almalinux:9 and almalinux:10 containers)
+    items:
+      - {id: H-01, covers: settings precedence, status: pending}
+      - {id: H-02, covers: "inventory: 75 entries -> 69 hosts", status: pending}
+      - {id: H-03, covers: host classes, status: pending}
+      - {id: H-04, covers: strict v-tags, status: pending}
+      - {id: H-05, covers: ssh argv and config, status: pending}
+      - {id: H-06, covers: failure classifier, status: pending}
+      - {id: H-07, covers: "payload under dash, bash --posix and tcsh-exec, with noisy rc files", status: pending}
+      - {id: H-08, covers: domains, status: pending}
+      - {id: H-09, covers: concurrency caps, status: pending}
+      - {id: H-10, covers: "deploy converges, and is a no-op on a second run", status: pending}
+      - {id: H-11, covers: root fallback, status: pending}
+      - {id: H-12, covers: drift policies, status: pending}
+      - {id: H-13, covers: rollback, status: pending}
+      - {id: H-14, covers: print/ingest equivalence, status: pending}
+      - {id: H-15, covers: "report rules, golden outputs, HTML without external URLs, schema", status: pending}
+      - {id: H-16, covers: report is read-only, status: pending}
+      - {id: H-17, covers: no principals or secrets in output, status: pending}
+      - {id: H-18, covers: man pages and docs, status: pending}
+      - {id: H-19, covers: CMake/ctest, status: pending}
+      - {id: H-20, covers: "Python 3.9, stdlib + yaml only", status: pending}
+      - {id: H-21, covers: shellcheck, status: pending}
+      - {id: H-22, covers: runtime contract (DESIGN B.14), status: pending}
+      - {id: H-23, covers: H-07 and H-22 inside the almalinux:9 and almalinux:10 containers, status: pending}
+  - group: S
+    name: Live sandbox (each run checks zero writes to the real home)
+    items:
+      - {id: S-01, covers: mgr-01 as mu2eshift, status: pending}
+      - {id: S-02, covers: mu2e-trk-01 (NFS client), status: pending}
+      - {id: S-03, covers: "mc1-worker-05, login mode", status: pending}
+      - {id: S-03r, covers: "mc1-worker-05 as mu2etem, root mode", status: pending}
+      - {id: S-04, covers: mc1-cr-01 (AlmaLinux 10), status: pending}
+      - {id: S-05, covers: mu2egateway01, status: pending}
+      - {id: S-06, covers: mu2edaq04 (test stand), status: pending}
+      - {id: S-07, covers: g2gateway01, status: pending}
+      - {id: S-08, covers: bundle transport, status: pending}
+      - {id: S-09, covers: baseline report across the whole fleet, status: pending}
+      - {id: S-10, covers: deploy --dry-run across the whole fleet, status: pending}
+  - group: C
+    name: Canaries
+    items:
+      - {id: C-01, covers: "mu2eextmon on the mgr-01 NFS domain, with every MC-2 member verified", status: pending}
+      - {id: C-02, covers: "mu2etem on mc1-worker-16, root path", status: pending}
+      - {id: C-03, covers: mu2eshift on mc1-cr-04, status: pending}
+      - {id: C-04, covers: the user's canary checklist (DESIGN C.6), status: pending}
+      - {id: C-05, covers: rollback drill, status: pending}
+      - {id: C-06, covers: "update drill: v0.9.1 offered at login", status: pending}
+  - group: F
+    name: Fleet waves (each wave runs --dry-run, install --wave Wn, the report, then its G4.n gate)
+    items:
+      - {id: F-W1, covers: MC-1 workers 02-16, status: pending}
+      - {id: F-W2, covers: "workers 01, 17 and 18, plus g2gateway01", status: pending}
+      - {id: F-W3, covers: MC-2 subsystem accounts, status: pending}
+      - {id: F-W4, covers: "mu2edaq, mu2eshift and mu2ecr01-06, outside data taking", status: pending}
+      - {id: F-VNC, covers: restart a spare VNC display after wave 4, status: pending}
+      - {id: F-W5, covers: consoles, status: pending}
+      - {id: F-W6, covers: mu2egateway01-03, status: pending}
+      - {id: F-W7, covers: test stands, status: pending}
+
+# DESIGN C.4 compatibility matrix: host classes (with OS) x account kinds x invocation modes.
+# Every cell starts at default_status; "overrides" are applied in order and the last match wins.
+# "*" matches every host class or kind. Only documented facts become overrides; everything else
+# stays pending until a sandbox, canary or wave run records a result.
+compat:
+  default_status: pending
+  # "kinds" (the rows per host class) follow config/accounts.yaml expected_on plus the test plan; the
+  # mc1-console and teststand rows are provisional until the G1 baseline report lists the accounts present.
+  host_classes:
+    - {id: mgr, label: mgr (mu2e-mgr-01), os: "AlmaLinux 9.9", home: "local XFS, NFS server for MC-2",
+       kinds: [expert, shifter, subsystem, console]}
+    - {id: mc2, label: mc2 (MC-2 hosts), os: "EL9", home: NFS client of mgr-01,
+       kinds: [expert, shifter, subsystem, console]}
+    - {id: mc1-worker, label: mc1-worker (01-18), os: "AlmaLinux 9.8 / 10", home: local LVM,
+       kinds: [expert, shifter, batch, hwtest]}
+    - {id: mc1-console, label: mc1-console (cr-01..04), os: "AlmaLinux 10.2", home: local,
+       kinds: [shifter, console]}
+    - {id: gateway, label: gateway (mu2egateway01-03), os: unknown, home: unknown,
+       kinds: [expert, shifter]}
+    - {id: mc1-gateway, label: mc1-gateway (g2gateway01-02), os: unknown, home: unknown,
+       kinds: [expert, shifter]}
+    - {id: teststand, label: teststand (IERC), os: unknown, home: unknown,
+       kinds: [expert, hwtest]}
+  account_kinds:
+    - {id: expert, label: expert, accounts: [mu2edaq]}
+    - {id: shifter, label: shifter, accounts: [mu2eshift]}
+    - {id: subsystem, label: subsystem, accounts: [mu2edcs, mu2ecrv, mu2edb, mu2eextmon, mu2epro, mu2eraw, mu2estm, mu2etrig, mu2etrk, mu2ecalo]}
+    - {id: console, label: console (VNC), accounts: [mu2ecr01, mu2ecr02, mu2ecr03, mu2ecr04, mu2ecr05, mu2ecr06]}
+    - {id: batch, label: batch, accounts: [mu2ebatch]}
+    - {id: hwtest, label: hw/test, accounts: [mu2ehwdev, mu2etem]}
+  modes:
+    - {id: bash-login, label: bash login}
+    - {id: bash-int, label: "bash interactive non-login (tmux, VNC)"}
+    - {id: ssh-cmd, label: "non-interactive ssh cmd"}
+    - {id: scp, label: scp/sftp/rsync}
+    - {id: sh-l, label: sh -l}
+    - {id: tcsh-l, label: tcsh -l}
+    - {id: runuser, label: "runuser -l / su -"}
+    - {id: vnc, label: VNC session start}
+    - {id: cron, label: cron}
+  overrides:
+    - {host_class: mgr, kind: "*", mode: tcsh-l, status: n/a, note: "tcsh/csh not installed on mgr-01 (DESIGN A.2)"}
+
+# DESIGN C.4 second table: OS x tools. Values are versions, "present" (installed, version not recorded),
+# "absent" or "unknown". Only facts from the live survey (DESIGN A.2) are filled in.
+os_tools:
+  tools: [bash, tcsh, git, gh, bao, python3, ssh-selector, uv]
+  rows:
+    - host: mu2e-mgr-01
+      os: "AlmaLinux 9.9"
+      source: live survey 2026-12-08
+      values: {bash: "5.1", tcsh: absent, git: "2.52.1", gh: "2.104.0", bao: present, python3: "3.9.25",
+               ssh-selector: "present (~/.local/bin)", uv: "present (~/.local/bin)"}
+      notes: "openbao server 2.6.6 (cluster mu2e-vault, raft, HA active); csh and zsh also absent; github.com reachable."
+    - host: MC-2 NFS clients
+      os: "EL9 (not surveyed)"
+      source: not surveyed
+      values: {bash: unknown, tcsh: unknown, git: unknown, gh: unknown, bao: unknown, python3: unknown,
+               ssh-selector: unknown, uv: unknown}
+      notes: "Share mgr-01's /home over NFS, so ~/.local/bin tools follow mgr-01."
+    - host: MC-1 workers 01-18
+      os: "AlmaLinux 9.8 / 10"
+      source: live survey 2026-12-08 (OS only)
+      values: {bash: unknown, tcsh: unknown, git: unknown, gh: unknown, bao: unknown, python3: unknown,
+               ssh-selector: unknown, uv: unknown}
+      notes: "Local LVM homes, some root-owned; ingress only through g2gateway01."
+    - host: MC-1 consoles cr-01..04
+      os: "AlmaLinux 10.2"
+      source: DESIGN C.4 host class list
+      values: {bash: unknown, tcsh: unknown, git: unknown, gh: unknown, bao: unknown, python3: unknown,
+               ssh-selector: unknown, uv: unknown}
+      notes: "EL10 reference bash is 5.2 (INTERFACES section 0); not yet confirmed on the hosts."
+    - host: gateways (mu2egateway01-03, g2gateway01-02)
+      os: unknown
+      source: not surveyed
+      values: {bash: unknown, tcsh: unknown, git: unknown, gh: unknown, bao: unknown, python3: unknown,
+               ssh-selector: unknown, uv: unknown}
+      notes: "Filled in by the G1 baseline report (S-09)."
+    - host: IERC test stands
+      os: unknown
+      source: not surveyed
+      values: {bash: unknown, tcsh: unknown, git: unknown, gh: unknown, bao: unknown, python3: unknown,
+               ssh-selector: unknown, uv: unknown}
+      notes: "Filled in by the G1 baseline report (S-09)."
+
+decisions:
+  - {id: D1, status: confirmed, text: "New public repo Mu2e/mu2edaq-bootstrap, a submodule of mu2edaq-main. The collaboration Bootstrap repo is not touched."}
+  - {id: D2, status: confirmed, text: "Per-account clone in ~/.mu2edaq/bootstrap. Immutable release directories plus an atomic current symlink. Frozen stubs in $HOME. sha256 MANIFEST."}
+  - {id: D3, status: confirmed, text: "Background update check (24 h; 4 h after an error). An interactive TTY login prompts [y/N] (15 s) with a 24 h snooze per version. The prompt comes last."}
+  - {id: D4, status: confirmed, text: "bash is primary. sh and csh/tcsh have full parity."}
+  - {id: D5, status: confirmed, text: "Per-shell git identity from the login principal. The managed .gitconfig has no [user] block and sets user.useConfigOnly=true. mu2e-identity and mu2e-whoami."}
+  - {id: D6, status: confirmed, text: "Everything goes to the openbao on mgr-01, including the mu2edaq-kerberos keytabs (the user runs the migration)."}
+  - {id: D7, status: confirmed, text: "Interim secrets live in ~/.mu2edaq/secrets.env (0600, dotenv). Legacy *KEY*/*TOKEN* exports are moved there."}
+  - {id: D8, status: confirmed, text: "Supporting tools are detected. Missing ones are installed in user space (pinned + sha256). Never at login."}
+  - {id: D9, status: confirmed, text: "Every host class: MC-2/mgr-01 NFS, MC-1 workers, MC-1 consoles, gateways, test stands."}
+  - {id: D10, status: confirmed, text: "Accounts: the 18 from the design plus mu2ebatch, mu2ehwdev and mu2etem, acted on only where they exist."}
+  - {id: D11, status: confirmed, text: "Fleet tools are Python 3.9 (stdlib + PyYAML) and read the mu2edaq-cluster-tools inventory."}
+  - {id: D12, status: confirmed, text: "shifter-tools: login/, install-login.sh and the get_krb_*/set_git_env helpers are removed (v2.0.0). install-commands.sh is added (v1.2.0)."}
+  - {id: D13, status: confirmed, text: "Vault login uses Kerberos SPNEGO with the login ticket, before the kdestroy. The token lives only in the environment. The keytab files stay. Placeholders are off."}
+  - {id: D14, status: confirmed, text: "Hermetic -> baseline report -> sandbox -> canaries -> pause for the user -> waves."}
+  - {id: D15, status: confirmed, text: ".k5login, keytabs and private keys are diagnosed, never written."}
+  - {id: D16, status: confirmed, text: "Push directly to main and bump the submodule pointers. Branches live in worktrees under mu2edaq-main/wt/ and are fast-forwarded."}
+  - {id: D17, status: confirmed, text: "functions.d only defines functions. A person runs theirs by name (ejc)."}
+  - {id: D18, status: confirmed, text: "No kdestroy at logout. doctor --clean-caches."}
+  - {id: D19, status: confirmed, text: "openbao kv-v2 mount mu2edaq: kerberos/<identity> and secrets/<account>/<name>."}
+  - {id: D20, status: confirmed, text: "Strict annotated vX.Y.Z tags; VERSION must equal the tag. Excluded from mu2edaq-tag-release.sh."}
+  - {id: D21, status: confirmed, text: "Tags are GPG-signed (B94450DBD9531A10F22952440C158B13A02A4BF4). Verification uses a private GNUPGHOME and pinned fingerprints."}
+  - {id: D22, status: default, note: "default — re-confirm at canary pause",
+     text: "Legacy-equivalent Kerberos (KRB_PURGE_SHARED=always, KRB_GROUP_KINIT=login). The defects are fixed."}
+  - {id: D23, status: default, note: "default — re-confirm at canary pause",
+     text: "Identity and Vault token are bound to the tty (IDENTITY_BIND=tty)."}
+  - {id: D24, status: confirmed, text: "YAML is rendered into runtime/generated/ at release time (tools/render-config.py, checked in CI). Install is pure POSIX sh."}
+
+ledger:
+  - repo: mu2edaq-main
+    commits:
+      - {sha: "d50cfad", date: "2026-12-08", phase: P0, subject: Bump 18 submodule pointers to their upstream heads}
+      - {sha: "5311a9b", date: "2026-12-08", phase: P1, subject: Register mu2edaq-bootstrap as a submodule}
+  - repo: mu2edaq-bootstrap
+    commits:
+      - {sha: "5721399", date: "2026-12-08", phase: P1, subject: "Scaffold: requirements, design, interface contract, initial config"}
+      - {sha: "768d56c", date: "2026-12-08", phase: P1, subject: "INTERFACES: foundation stream A0 owns the shared libs and config renderer"}
+
+risks:
+  - id: R1
+    risk: A broken non-interactive path takes down scp, otsdaq and every ssh cmd (lockout).
+    mitigation: >-
+      Builtins-only ENV path; zero-output tests; install-time smoke test on the target host; canaries; frozen stubs;
+      out-of-band disable; root disable on mgr-01 and MC-1.
+    owner: A1/A2 (runtime), A4 (smoke test), captain (canaries)
+    status: open
+  - id: R2
+    risk: One install on mgr-01 reaches every MC-2 host (shared NFS home).
+    mitigation: Per-account canary; shift accounts last, outside data taking.
+    owner: captain (wave plan), user (scheduling)
+    status: open
+  - id: R3
+    risk: "Supply chain: a public repo, direct pushes, a login prompt."
+    mitigation: Signed tags, pinned fingerprints, VERSION and tag-name checks, human confirmation.
+    owner: A5
+    status: open
+  - id: R4
+    risk: openbao Kerberos auth needs an HTTP/mu2e-mgr-01 SPN.
+    mitigation: Vault placeholders off until doctor --vault passes; server setup and keytab migration are runbook steps the user runs.
+    owner: H (runbook), user (server)
+    status: open
+  - id: R5
+    risk: The command classifier blocks fan-out, root actions or pushes.
+    mitigation: --print-commands, ingest, and user-run commands.
+    owner: C
+    status: open
+  - id: R6
+    risk: Automation committing as a group account breaks under user.useConfigOnly.
+    mitigation: Audit at G1; per-account exception.
+    owner: D (report rule), captain (G1 review)
+    status: open
+  - id: R7
+    risk: MC-1 hosts cannot reach GitHub.
+    mitigation: Bundle transport; UPDATE_MODE=off per host class.
+    owner: C
+    status: open
+  - id: R8
+    risk: Root-owned homes on some MC-1 workers block a login-mode install.
+    mitigation: Root fallback path (H-11, S-03r); Ansible fix_home_ownership listed as a G1 blocker.
+    owner: C, captain (G1)
+    status: open
+  - id: R9
+    risk: "Legacy hand edits (plaintext LITELLM_API_KEY in ~mu2eshift/.profile, crv-cmd alias on mu2e-dcs-01) are lost or leaked on replacement."
+    mitigation: >-
+      Adoption at install step 7 moves *KEY*/*TOKEN* exports to secrets.env (reported by name only); other content is
+      backed up and listed for review; share/legacy-fingerprints.json separates pristine legacy templates from hand edits.
+    owner: A4, T (fingerprints)
+    status: open
+
+needs_user:
+  - {id: U1, status: pending, item: "Set up the openbao server on mgr-01 per docs/OPENBAO.md: kv-v2 mount mu2edaq, Kerberos auth with an HTTP/mu2e-mgr-01.fnal.gov keytab, policies, entity aliases.", when: before VAULT_LOGIN/VAULT_SECRETS are turned on}
+  - {id: U2, status: pending, item: "Run migrate-keytabs --execute (mu2edaq-kerberos v1.3.0) after reviewing the dry run.", when: after U1}
+  - {id: U3, status: pending, item: Canary go/no-go after running the DESIGN C.6 checklist., when: P5 pause (G3)}
+  - {id: U4, status: pending, item: "Schedule wave 4 (mu2edaq, mu2eshift, mu2ecr01-06) outside data taking.", when: before F-W4}
+  - {id: U5, status: pending, item: "Confirm or change D22 (Kerberos purge/kinit defaults) and D23 (tty-bound identity and Vault token).", when: P5 pause (G3)}
+
+deviations:
+  - {item: No C/C++ library or Python bindings, reason: Nothing in the domain needs them; the product is shell rc files plus Python operator tools.}
+  - {item: Thin CMake, reason: CMake is only an install and test (ctest) wrapper; there is nothing to compile.}
+  - {item: No Windows targets, reason: "Scope is the DAQ cluster only (Linux); the operator tools run on macOS and Linux."}
+  - {item: No database and no web About/API/sitemap pages, reason: "State lives in files on each account; the report and this tracker are static self-contained HTML."}
+  - {item: Fan-out via ssh rather than Ansible, reason: "The user chose this; batch-queues keeps Ansible for its own role (stream J)."}
