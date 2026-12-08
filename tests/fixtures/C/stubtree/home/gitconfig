@@ -1,0 +1,5 @@
+# Managed by mu2edaq-bootstrap (stub API 1). Do not edit: put changes in ~/.mu2edaq/local/
+[core]
+	pager = less
+[include]
+	path = ~/.gitconfig.local

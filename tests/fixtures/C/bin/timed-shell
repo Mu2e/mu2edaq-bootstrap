@@ -1,0 +1,18 @@
+#!/bin/sh
+# Test fixture (stream C): a login shell for fake-fleet accounts that records when each session runs.
+# The fake ssh starts an account's login shell as '<name> -c <command>' (tests/fakes/README.md), so a
+# topology whose accounts have this file as their shell sees every session pass through here. Each
+# session appends 'start HOST USER PID EPOCH' and 'end HOST USER PID EPOCH' (microseconds) to
+# $SHIM_C_TIMELOG, sleeps $SHIM_C_SESSION_SLEEP seconds first so that sessions overlap measurably,
+# and runs the command with /bin/bash (which reads ~/.bashrc as sshd's bash does).
+_tsh_now() {
+    "${SHIM_PYTHON:-python3}" -c 'import time; print("%.6f" % time.time())'
+}
+printf 'start %s %s %s %s\n' "${FAKE_FLEET_HOST:-?}" "${FAKE_FLEET_USER:-?}" "$$" "$(_tsh_now)" >>"${SHIM_C_TIMELOG:?}"
+if [ -n "${SHIM_C_SESSION_SLEEP:-}" ]; then
+    sleep "$SHIM_C_SESSION_SLEEP"
+fi
+/bin/bash "$@"
+_tsh_rc=$?
+printf 'end %s %s %s %s\n' "${FAKE_FLEET_HOST:-?}" "${FAKE_FLEET_USER:-?}" "$$" "$(_tsh_now)" >>"$SHIM_C_TIMELOG"
+exit "$_tsh_rc"

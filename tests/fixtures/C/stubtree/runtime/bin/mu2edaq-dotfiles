@@ -1,0 +1,10 @@
+#!/bin/sh
+# Test fixture (stream C): stand-in for runtime/bin/mu2edaq-dotfiles (stream A4, INTERFACES 8).
+# The deploy tests stage this tree as a release; the implementation is dotfiles_stub.py next to
+# this script's ../lib, run with the test interpreter ($SHIM_PYTHON, which the fake fleet carries
+# into every remote session). Never shipped: it lives under tests/fixtures/C/.
+case $0 in
+*/*) _stub_bin=${0%/*} ;;
+*) _stub_bin=. ;;
+esac
+exec "${SHIM_PYTHON:-python3}" "$_stub_bin/../lib/dotfiles_stub.py" "$@"

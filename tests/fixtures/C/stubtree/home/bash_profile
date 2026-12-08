@@ -1,0 +1,3 @@
+# Managed by mu2edaq-bootstrap (stub API 1). Do not edit: put changes in ~/.mu2edaq/local/
+# Test fixture (stream C): stand-in for .bash_profile.
+if [ -r "$HOME/.bashrc" ]; then . "$HOME/.bashrc"; fi
