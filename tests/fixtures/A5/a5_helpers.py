@@ -108,9 +108,10 @@ def helper_env(home, shim_log, tmpdir=None, **extra):
 def run(argv, env, timeout=120, input=None, cwd=None):
     # type: (Sequence[str], Dict[str, str], float, Optional[bytes], Optional[Path]) -> subprocess.CompletedProcess
     """Run argv with exactly ``env``; stdout/stderr decoded (UTF-8, backslashreplace)."""
-    res = subprocess.run([str(a) for a in argv], env=env, stdin=subprocess.PIPE if input is not None
-                         else subprocess.DEVNULL, input=input, stdout=subprocess.PIPE,
-                         stderr=subprocess.PIPE, timeout=timeout, cwd=None if cwd is None else str(cwd))
+    kw = {"input": input} if input is not None else {"stdin": subprocess.DEVNULL}
+    res = subprocess.run([str(a) for a in argv], env=env, stdout=subprocess.PIPE,
+                         stderr=subprocess.PIPE, timeout=timeout, cwd=None if cwd is None else str(cwd),
+                         **kw)
     res.stdout = res.stdout.decode("utf-8", "backslashreplace")
     res.stderr = res.stderr.decode("utf-8", "backslashreplace")
     return res

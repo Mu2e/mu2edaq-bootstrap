@@ -1,0 +1,434 @@
+#!/bin/bash
+# shellcheck source-path=SCRIPTDIR
+# mu2edaq-tail: the last step of every interactive shell start (stream A5).
+#
+#   mu2edaq-tail --shell=bash|sh|csh --login=0|1
+#
+# docs/INTERFACES.md sections 4, 5, 7 and 9; DESIGN B.9 and B.11. Run once per interactive
+# process by the drivers (init/bash.sh, init/sh.sh, init/shrc.sh, init/login.csh, csh.csh);
+# stdin, stdout and stderr are the terminal. Steps, in this order:
+#   1. banner (BANNER knob: login = login shells only, always, never);
+#   2. install lock state (df_lock_state): held -> "install in progress by X@host", stale ->
+#      "previous install interrupted; run mu2edaq-dotfiles repair"; either skips step 3 and the
+#      prompt (a lock held by mu2edaq-update-check only skips the prompt);
+#   3. integrity (INTEGRITY knob) through mu2edaq-integrity: the full list in a login shell the
+#      first time drift is shown in this terminal session (state/tty/<host>.<tty> remembers the
+#      session id; Linux /proc), one line otherwise;
+#   4. update notice from state/latest: ok-verified and newer than the installed version -> a
+#      notice, or the prompt of step 6; rejected:<reason> -> a security notice (login shells);
+#   5. start mu2edaq-update-check detached (setsid when available) when a check is due;
+#   6. the prompt, LAST, only if stdin and stdout are terminals, TERM is set and not dumb, no
+#      INSIDE_EMACS, no MU2EDAQ_DOTFILES_NO_PROMPT, UPDATE_MODE=prompt, the install lock is free,
+#      the clone ~/.mu2edaq/bootstrap is present and the version is not snoozed. It reads the
+#      answer from /dev/tty (read -t PROMPT_TIMEOUT). "y" runs
+#      ~/.mu2edaq/current/bin/mu2edaq-dotfiles update --to TAG --from-prompt in the foreground;
+#      "n", anything else, a timeout or Ctrl-C (trapped) writes state/update-snooze
+#      (<tag> <now + SNOOZE_H h> <who>@<shorthost>). A newer candidate ignores the snooze.
+#      Ctrl-\ and Ctrl-Z are ignored while the question is open.
+# Every message goes to stderr, the prompt to /dev/tty. Nothing is read from stdin. Every
+# external call is bounded. Never takes a lock. Exit status 0 (2 on usage errors).
+# bash 3.2 to 5.2.
+
+_tail_me=mu2edaq-tail
+
+_tail_usage() {
+  cat <<'USAGE'
+usage: mu2edaq-tail --shell=bash|sh|csh --login=0|1
+       mu2edaq-tail -h|--help|--version
+
+The last step of an interactive shell start (run by the mu2edaq-bootstrap drivers): banner,
+install lock state, integrity, update notice, background update check, and the update
+prompt (always last). Messages go to stderr; the prompt reads /dev/tty only.
+Knobs (docs/INTERFACES.md section 5): BANNER, INTEGRITY, UPDATE_MODE, UPDATE_INTERVAL_H,
+UPDATE_RETRY_H, PROMPT_TIMEOUT, SNOOZE_H. MU2EDAQ_DOTFILES_NO_PROMPT=1 suppresses the prompt.
+USAGE
+}
+
+_tail_say() {
+  printf 'mu2edaq-dotfiles: %s\n' "$*" >&2
+}
+
+# _tail_clean STRING: printable characters only (the banner shows environment values).
+_tail_clean() {
+  local s=$1
+  printf '%s' "${s//[^[:print:]]/?}"
+}
+
+_tail_rt() {
+  if [ -n "${DF_RT:-}" ]; then
+    printf '%s\n' "$DF_RT"
+    return 0
+  fi
+  local p=$0
+  case $p in
+    */*) ;;
+    *) p=$(command -v -- "$p" 2>/dev/null) || return 1 ;;
+  esac
+  (cd -P "${p%/*}/.." 2>/dev/null && pwd -P)
+}
+
+_tail_krb_principal() {
+  local out line
+  out=$(df_timeout 2 klist </dev/null 2>/dev/null) || {
+    printf 'none'
+    return 0
+  }
+  while IFS= read -r line; do
+    case $line in
+      'Default principal: '*) _tail_clean "${line#Default principal: }"; return 0 ;;
+      'Principal: '*) _tail_clean "${line#Principal: }"; return 0 ;;
+    esac
+  done <<<"$out"
+  printf 'none'
+}
+
+_tail_banner() {
+  local ver acct person krb vault
+  ver=$(df_installed_value "$RT" VERSION 2>/dev/null) || ver=unknown
+  acct=${USER:-${LOGNAME:-}}
+  [ -n "$acct" ] || acct=$(id -un 2>/dev/null) || acct=unknown
+  if [ -n "${MU2EDAQ_PERSON:-}" ]; then
+    person="person $(_tail_clean "$MU2EDAQ_PERSON") ($(_tail_clean "${MU2EDAQ_PERSON_SRC:-unknown}"))"
+  else
+    person="person none"
+  fi
+  if [ "${MU2EDAQ_DOTFILES_KRB:-on}" = off ]; then
+    krb="krb5 off"
+  else
+    krb="krb5 $(_tail_krb_principal)"
+  fi
+  if [ -n "${VAULT_TOKEN:-}${BAO_TOKEN:-}" ]; then
+    vault="vault token"
+  elif [ "${MU2EDAQ_DOTFILES_VAULT_LOGIN:-off}" = on ]; then
+    vault="vault no-token"
+  else
+    vault="vault off"
+  fi
+  printf 'mu2edaq-dotfiles %s | %s@%s | %s | %s | %s\n' "$(_tail_clean "$ver")" \
+    "$(_tail_clean "$acct")" "$HOST_SHORT" "$person" "$krb" "$vault" >&2
+}
+
+# _tail_lock_cmd OWNER: the cmd= line of the install lock's owner file (OWNER is
+# who@host:pid as printed by df_lock_state).
+_tail_lock_cmd() {
+  local owner=$1 host pid line f
+  host=${owner#*@}
+  host=${host%:*}
+  pid=${owner##*:}
+  f=$STATE/install.lock/owner.$host.$pid
+  [ -f "$f" ] && [ -r "$f" ] || return 1
+  while IFS= read -r line; do
+    case $line in cmd=*) printf '%s' "${line#cmd=}"; return 0 ;; esac
+  done <"$f"
+  return 1
+}
+
+# _tail_session_id: the terminal session id (Linux /proc; elsewhere unknown -> status 1).
+_tail_session_id() {
+  local st rest
+  [ -r /proc/self/stat ] || return 1
+  IFS= read -r st </proc/self/stat || return 1
+  rest=${st##*) }
+  # shellcheck disable=SC2086 # split the fields after the command name
+  set -- $rest
+  case ${4:-} in '' | *[!0-9]*) return 1 ;; esac
+  printf '%s' "$4"
+}
+
+# _tail_first_on_tty: status 0 if the full integrity list should be shown: the first time in
+# this terminal session (or when the session cannot be identified). Records the session.
+_tail_first_on_tty() {
+  local t sid key f old
+  t=$(tty 2>/dev/null) || return 0
+  case $t in /dev/*) ;; *) return 0 ;; esac
+  sid=$(_tail_session_id) || return 0
+  key=${t#/dev/}
+  key=${key//[^A-Za-z0-9._-]/-}
+  f=$STATE/tty/$HOST_SHORT.$key
+  if [ -f "$f" ] && IFS= read -r old <"$f" && [ "$old" = "$sid" ]; then
+    return 1
+  fi
+  (umask 027 && mkdir -p "$STATE/tty") 2>/dev/null &&
+    printf '%s\n' "$sid" | df_atomic_write "$f" 644 2>/dev/null
+  return 0
+}
+
+_tail_integrity() {
+  local out rc n=0 line ver
+  out=$(df_timeout 10 "$RT/libexec/mu2edaq-integrity" </dev/null 2>/dev/null)
+  rc=$?
+  case $rc in
+    0) return 0 ;;
+    1) ;;
+    4) _tail_say "manifest missing: run mu2edaq-dotfiles repair"; return 0 ;;
+    124) [ "$LOGIN" = 1 ] && _tail_say "integrity check timed out (mu2edaq-dotfiles verify)"; return 0 ;;
+    *) [ "$LOGIN" = 1 ] && _tail_say "integrity check failed (exit $rc; mu2edaq-dotfiles verify)"; return 0 ;;
+  esac
+  while IFS= read -r line; do
+    case $line in
+      modified\ *) n=$((n + 1)); N_MODIFIED=$((N_MODIFIED + 1)) ;;
+      missing\ * | unexpected\ *) n=$((n + 1)) ;;
+    esac
+  done <<<"$out"
+  [ "$n" -gt 0 ] || return 0
+  ver=$(df_installed_value "$RT" VERSION 2>/dev/null) || ver=unknown
+  if [ "$LOGIN" = 1 ] && _tail_first_on_tty; then
+    _tail_say "$n managed file(s) differ from release $ver:"
+    while IFS= read -r line; do
+      [ -n "$line" ] && printf '  %s\n' "$(_tail_clean "$line")" >&2
+    done <<<"$out"
+    printf '%s\n' "Restore: mu2edaq-dotfiles repair (local copies are backed up) / local changes belong in ~/.mu2edaq/local/" >&2
+  else
+    _tail_say "$n managed file(s) differ from release $ver (mu2edaq-dotfiles verify)"
+  fi
+  return 0
+}
+
+_tail_spawn_check() {
+  local uc=$RT/libexec/mu2edaq-update-check
+  [ -x "$uc" ] || return 0
+  if command -v setsid >/dev/null 2>&1; then
+    (setsid "$uc" </dev/null >/dev/null 2>&1 &)
+  else
+    ("$uc" </dev/null >/dev/null 2>&1 &)
+  fi
+  return 0
+}
+
+_tail_can_prompt() {
+  [ -t 0 ] && [ -t 1 ] || return 1
+  case ${TERM:-} in '' | dumb) return 1 ;; esac
+  [ -z "${INSIDE_EMACS:-}" ] || return 1
+  case ${MU2EDAQ_DOTFILES_NO_PROMPT:-} in '' | 0) ;; *) return 1 ;; esac
+  [ "$MODE" = prompt ] || return 1
+  [ -z "$LOCK_BUSY" ] || return 1
+  { : </dev/tty; } 2>/dev/null || return 1
+  return 0
+}
+
+_tail_snooze() {
+  local tag=$1 hours who until
+  hours=${MU2EDAQ_DOTFILES_SNOOZE_H:-24}
+  case $hours in '' | *[!0-9]* | ??????*) hours=24 ;; esac
+  hours=$((10#$hours))
+  until=$((NOW + hours * 3600))
+  who=${MU2EDAQ_PERSON:-${USER:-${LOGNAME:-unknown}}}
+  who=${who//[^A-Za-z0-9._-]/-}
+  (umask 027 && mkdir -p "$STATE") 2>/dev/null
+  printf '%s %s %s@%s\n' "$tag" "$until" "$who" "$HOST_SHORT" |
+    df_atomic_write "$STATE/update-snooze" 644 2>/dev/null
+  _tail_say "not now; asking again in ${hours} h (mu2edaq-dotfiles update --to $tag installs it)"
+}
+
+# _tail_interrupted: the INT trap while the prompt is open: snooze, then end the tail (the
+# prompt is the last step).
+# shellcheck disable=SC2329 # invoked by the INT trap of _tail_prompt
+_tail_interrupted() {
+  trap '' INT QUIT TSTP
+  printf '\n' 2>/dev/null >/dev/tty
+  _tail_snooze "$PROMPT_TAG"
+  exit 0
+}
+
+_tail_new_shell_hint() {
+  case $SHELL_KIND in
+    csh) printf 'exec tcsh -l' ;;
+    sh) printf 'exec sh -l' ;;
+    *) printf 'exec bash -l' ;;
+  esac
+}
+
+_tail_prompt() {
+  local tag=$1 extra='' ans rc t df urc
+  t=${MU2EDAQ_DOTFILES_PROMPT_TIMEOUT:-15}
+  case $t in '' | *[!0-9]* | 0 | ????*) t=15 ;; esac
+  t=$((10#$t))
+  if [ "$N_MODIFIED" -gt 0 ]; then
+    extra="; $N_MODIFIED locally modified file"
+    [ "$N_MODIFIED" -eq 1 ] || extra="${extra}s"
+    extra="$extra will be backed up"
+  fi
+  # Ctrl-C: the question is printed and the answer read by a command-substitution child that
+  # first resets SIGINT to the default (bash 3.2 lets a command substitution inherit the
+  # parent's trap), so once the question is visible a Ctrl-C ends that child at once. This
+  # process traps SIGINT; the handler snoozes and ends the tail as soon as the child is gone.
+  # (A read in this process would not do: bash 3.2 defers a trap that fires during "read" until
+  # the read times out.) Ctrl-\ and Ctrl-Z are ignored while the question is open; ignored
+  # dispositions are inherited by the child. Only /dev/tty is read.
+  PROMPT_TAG=$tag
+  trap '_tail_interrupted' INT
+  trap '' QUIT TSTP
+  ans=$(trap - INT
+    printf 'mu2edaq-dotfiles: install %s now? (signature verified%s) [y/N] ' "$tag" "$extra" \
+      2>/dev/null >/dev/tty || exit 2
+    IFS= read -r -t "$t" a </dev/tty || exit 1
+    printf 'A%s' "$a")
+  rc=$?
+  trap ':' INT
+  trap - QUIT TSTP
+  if [ "$rc" -eq 2 ]; then
+    # the question could not be shown: nothing was asked, nothing is snoozed
+    trap - INT
+    return 0
+  fi
+  if [ "$rc" -ne 0 ]; then
+    # timeout or end of file
+    printf '\n' 2>/dev/null >/dev/tty
+    _tail_snooze "$tag"
+    trap - INT
+    return 0
+  fi
+  case ${ans#A} in
+    y | Y | yes | Yes | YES)
+      df=$HOME/.mu2edaq/current/bin/mu2edaq-dotfiles
+      if [ -x "$df" ]; then
+        # A Ctrl-C during the update reaches the update (default disposition there); this
+        # process survives it (trap ':') to report the outcome.
+        "$df" update --to "$tag" --from-prompt
+        urc=$?
+        if [ "$urc" -eq 0 ]; then
+          _tail_say "updated to $tag; start a new shell to use it ($(_tail_new_shell_hint))"
+        else
+          _tail_say "update to $tag failed (exit $urc); mu2edaq-dotfiles status shows the state"
+        fi
+      else
+        _tail_say "cannot update: $df is missing; run ~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles repair"
+      fi
+      ;;
+    *) _tail_snooze "$tag" ;;
+  esac
+  trap - INT
+  return 0
+}
+
+_tail_main() {
+  local a want_prompt='' installed tag newer
+  SHELL_KIND=bash
+  LOGIN=0
+  while [ $# -gt 0 ]; do
+    case $1 in
+      --shell=bash | --shell=sh | --shell=csh) SHELL_KIND=${1#--shell=} ;;
+      --shell)
+        case ${2:-} in bash | sh | csh) SHELL_KIND=$2; shift ;; *) a=bad ;; esac ;;
+      --login=0 | --login=1) LOGIN=${1#--login=} ;;
+      --login)
+        case ${2:-} in 0 | 1) LOGIN=$2; shift ;; *) a=bad ;; esac ;;
+      -h | --help) _tail_usage; return 0 ;;
+      --version)
+        RT=$(_tail_rt) || RT=
+        a=$(sed -n "s/^MU2EDAQ_DF_VERSION='\\(.*\\)'\$/\\1/p" "$RT/INSTALLED.sh" 2>/dev/null)
+        printf '%s %s\n' "$_tail_me" "${a:-unknown}"
+        return 0 ;;
+      *) a=bad ;;
+    esac
+    if [ "${a:-}" = bad ]; then
+      printf '%s: unknown argument %s\n' "$_tail_me" "$1" >&2
+      _tail_usage >&2
+      return 2
+    fi
+    shift
+  done
+  case ${HOME:-} in /*) ;; *) return 0 ;; esac
+  RT=$(_tail_rt) || return 0
+  [ -r "$RT/lib/common.sh" ] && [ -r "$RT/lib/trust.sh" ] || return 0
+  # shellcheck source=../lib/common.sh
+  . "$RT/lib/common.sh" || return 0
+  # shellcheck source=../lib/trust.sh
+  . "$RT/lib/trust.sh" || return 0
+  DF_RT=$RT
+  df_load_config >/dev/null 2>&1 || return 0
+  STATE=$HOME/.mu2edaq/state
+  NOW=$(df_now) || NOW=0
+  HOST_SHORT=$(df_short_host 2>/dev/null) || HOST_SHORT=unknown
+  case $HOST_SHORT in '' | *[!A-Za-z0-9._-]*) HOST_SHORT=unknown ;; esac
+  MODE=${MU2EDAQ_DOTFILES_UPDATE_MODE:-prompt}
+  LOCK_BUSY=
+  N_MODIFIED=0
+
+  # 1. banner
+  case ${MU2EDAQ_DOTFILES_BANNER:-login} in
+    always) _tail_banner ;;
+    never) ;;
+    *) [ "$LOGIN" = 1 ] && _tail_banner ;;
+  esac
+
+  # 2. install lock state (read only)
+  local lock owner skip_integrity=''
+  lock=$(df_lock_state install 2>/dev/null) || lock=free
+  case $lock in
+    held\ *)
+      owner=${lock#held }
+      owner=${owner%% *}
+      LOCK_BUSY=1
+      if [ "$(_tail_lock_cmd "$owner")" != mu2edaq-update-check ]; then
+        _tail_say "install in progress by $(_tail_clean "${owner%:*}")"
+        skip_integrity=1
+      fi
+      ;;
+    stale\ *)
+      LOCK_BUSY=1
+      _tail_say "previous install interrupted; run mu2edaq-dotfiles repair"
+      skip_integrity=1
+      ;;
+  esac
+
+  # 3. integrity
+  if [ "${MU2EDAQ_DOTFILES_INTEGRITY:-on}" != off ] && [ -z "$skip_integrity" ]; then
+    _tail_integrity
+  fi
+
+  [ "$MODE" != off ] || return 0
+
+  # 4. update notice (or the prompt of step 6)
+  installed=$(df_installed_value "$HOME/.mu2edaq/current" VERSION 2>/dev/null) ||
+    installed=$(df_installed_value "$RT" VERSION 2>/dev/null) || installed=
+  df_is_strict_vtag "$installed" || installed=v0.0.0
+  if df_latest_read "$STATE/latest"; then
+    tag=$_df_latest_tag
+    newer=
+    if [ "$tag" != - ] && [ "$(df_vercmp "$tag" "$installed")" = 1 ]; then
+      newer=1
+    fi
+    case $_df_latest_status in
+      ok-verified)
+        if [ -n "$newer" ]; then
+          if [ ! -e "$HOME/.mu2edaq/bootstrap/.git" ] && [ ! -f "$HOME/.mu2edaq/bootstrap/HEAD" ]; then
+            [ "$LOGIN" = 1 ] &&
+              _tail_say "$tag is available, but the clone ~/.mu2edaq/bootstrap is missing: run mu2edaq-dotfiles repair"
+          elif df_snoozed "$STATE/update-snooze" "$tag" "$NOW"; then
+            :
+          elif _tail_can_prompt; then
+            want_prompt=$tag
+          else
+            _tail_say "$tag is available (signature verified): mu2edaq-dotfiles update --to $tag"
+          fi
+        fi
+        ;;
+      rejected:*)
+        if [ -n "$newer" ] && [ "$LOGIN" = 1 ]; then
+          _tail_say "SECURITY: release tag $tag was rejected (${_df_latest_status#rejected:}) and is not offered; tell the DAQ experts"
+        fi
+        ;;
+      error:no-clone)
+        if [ -n "$newer" ] && [ "$LOGIN" = 1 ]; then
+          _tail_say "$tag is available, but the clone ~/.mu2edaq/bootstrap is missing: run mu2edaq-dotfiles repair"
+        fi
+        ;;
+    esac
+  fi
+
+  # 5. background check when due
+  if df_check_due "$STATE/latest" "${MU2EDAQ_DOTFILES_UPDATE_INTERVAL_H:-24}" \
+    "${MU2EDAQ_DOTFILES_UPDATE_RETRY_H:-4}" "$NOW"; then
+    _tail_spawn_check
+  fi
+
+  # 6. the prompt, last
+  [ -z "$want_prompt" ] || _tail_prompt "$want_prompt"
+  return 0
+}
+
+_tail_main "$@"
+_tail_rc=$?
+[ "$_tail_rc" -eq 2 ] && exit 2
+exit 0
