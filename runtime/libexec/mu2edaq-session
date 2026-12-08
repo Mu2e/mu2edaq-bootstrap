@@ -197,6 +197,21 @@ _s_main() {
   df_is_person "$_s_person" || _s_person=
   _s_person_destroyed=0
   case $_s_cls in
+    delegated | shared) ;;
+    *)
+      # ours or other, inherited from another tty: never destroyed. Kept unless it holds a
+      # person and identity is tty-bound.
+      if [ -z "$_s_person" ] || [ "${MU2EDAQ_DOTFILES_IDENTITY_BIND:-tty}" = off ]; then
+        return 0
+      fi
+      ;;
+  esac
+  # The new cache's name first: if none can be had, nothing is destroyed or changed.
+  if ! _s_new=$(df_new_private_cc "$_s_uid"); then
+    df_emit_note "no name for a private cache: Kerberos left unchanged"
+    return 0
+  fi
+  case $_s_cls in
     delegated)
       if [ -n "$_s_person" ]; then
         if [ "${MU2EDAQ_DOTFILES_IDENTITY_AUTO:-on}" != off ]; then
@@ -216,18 +231,8 @@ _s_main() {
         *) _s_destroy "$_s_cc" ;;
       esac
       ;;
-    *)
-      # ours or other, inherited from another tty: never destroyed.
-      if [ -z "$_s_person" ] || [ "${MU2EDAQ_DOTFILES_IDENTITY_BIND:-tty}" = off ]; then
-        return 0
-      fi
-      ;;
   esac
 
-  if ! _s_new=$(df_new_private_cc "$_s_uid"); then
-    df_emit_note "no name for a private cache: Kerberos left unchanged"
-    return 0
-  fi
   if _s_should_kinit; then
     _s_group_kinit "$_s_new"
   fi

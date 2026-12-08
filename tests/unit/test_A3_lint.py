@@ -107,6 +107,10 @@ def test_kdestroy_only_through_guarded_paths():
     body = body[:body.index("\n}\n")]
     assert "shared | delegated) ;; *) return 1 ;;" in body
     assert uses[0].strip() in body
+    # the new cache's name is secured before anything is destroyed
+    main = session[session.index("_s_main() {"):]
+    main = main[:main.index("\n}\n")]
+    assert main.index("df_new_private_cc") < main.index("_s_destroy")
 
 
 def test_password_kinit_is_never_under_df_timeout():
