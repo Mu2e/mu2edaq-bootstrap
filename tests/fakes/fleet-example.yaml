@@ -1,0 +1,66 @@
+# Example fake fleet (schema: tests/fakes/README.md). Owner: stream E.
+# Mirrors the DAQ cluster shape from docs/DESIGN.md A.2/C.0 with public host and group-account
+# names only: one MC-2 NFS home domain served by mu2e-mgr-01, MC-1 workers reachable only through
+# g2gateway01 (which admits mu2eshift and mu2edaq), a root-owned home, an account with no home,
+# an EL10 console, a gateway, and hosts that are down in different ways.
+# Use it with the fake_fleet fixture (fake_fleet() with no argument) or copy and edit it.
+defaults:
+  shell: /bin/bash
+  fs: {source: /dev/mapper/almalinux-home, fstype: xfs}
+  accounts:
+    mu2edaq: {uid: 51937}
+    mu2eshift: {uid: 55438}
+
+hosts:
+  # MC-2: mgr-01 exports /home; the subsystem hosts mount it over NFS. They share one sandbox
+  # directory per home, hence one inode, like the XFS file ids seen through NFS (one home domain).
+  mu2e-mgr-01.fnal.gov:
+    class: mgr
+    os: AlmaLinux 9.9
+    logins: [mu2edaq, mu2eshift, mu2etrk, root]
+    fs: {source: /dev/mapper/almalinux-home, fstype: xfs, target: /home}
+    accounts:
+      mu2etrk: {uid: 47001}
+  mu2e-trk-01.fnal.gov:
+    class: mc2
+    fs: {source: "mu2e-mgr-01.fnal.gov:/home", fstype: nfs4, target: /home}
+    accounts:
+      mu2etrk: {uid: 47001}
+  mu2e-dcs-01.fnal.gov:
+    class: mc2
+    fs: {source: "mu2e-mgr-01.fnal.gov:/home", fstype: nfs4, target: /home}
+
+  # MC-1: only through g2gateway01; local homes; root logins allowed only via a mu2edaq jump.
+  g2gateway01.fnal.gov:
+    class: mc1-gateway
+    logins: [mu2edaq, mu2eshift]
+  mu2e-mc1-worker-05.fnal.gov:
+    class: mc1-worker
+    os: AlmaLinux 9.8
+    via: [g2gateway01.fnal.gov]
+    logins: [mu2edaq, mu2eshift, root]
+    accounts:
+      mu2etem: {uid: 48100, owner: root}       # provisioned root-owned: deploy must use the root path
+      mu2ebatch: {uid: 48200, home_exists: false}
+  mu2e-mc1-worker-16.fnal.gov:
+    class: mc1-worker
+    via: ["mu2edaq@g2gateway01.fnal.gov"]
+    logins: [mu2edaq, root]
+    accounts:
+      mu2etem: {uid: 48100}
+  mu2e-mc1-cr-01.fnal.gov:
+    class: mc1-console
+    os: AlmaLinux 10.2
+    via: [g2gateway01.fnal.gov]
+    logins: [mu2eshift]
+
+  # Gateways and test stands.
+  mu2egateway01.fnal.gov:
+    class: gateway
+    logins: [mu2edaq]
+  mu2edaq04.fnal.gov:
+    class: teststand
+    reach: timeout
+  mu2e-calo-08.fnal.gov:
+    class: mc2
+    reach: refused
