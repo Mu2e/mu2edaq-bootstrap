@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# mu2edaq-dotfiles-deploy: launcher for the mu2edaq-bootstrap fleet deploy tool.
+#
+# Runs "python -m mu2edaq_bootstrap.deploy ARGS..." from the checkout that contains this script:
+#   - the interpreter is <repo>/venv/bin/python when it exists (./bootstrap.sh creates it), else python3 from PATH;
+#   - <repo>/src is prepended to PYTHONPATH, so the checkout's own code runs even if another copy is installed;
+#   - symlinks to this script (for example ~/bin/mu2edaq-dotfiles-deploy) are resolved to find <repo>.
+# Arguments are passed through unchanged; the working directory is not changed.
+# Exit status: the tool's, or 3 when no Python >= 3.9 with PyYAML is available.
+# Works with bash 3.2 (macOS) and later.
+set -u
+
+tool=mu2edaq-dotfiles-deploy
+module=mu2edaq_bootstrap.deploy
+
+src=${BASH_SOURCE[0]}
+while [ -L "$src" ]; do
+    dir=$(cd -P "$(dirname "$src")" && pwd) || exit 3
+    src=$(readlink "$src") || exit 3
+    case $src in
+        /*) ;;
+        *) src=$dir/$src ;;
+    esac
+done
+repo=$(cd -P "$(dirname "$src")/.." && pwd) || {
+    echo "$tool: cannot locate the repository of $src" >&2
+    exit 3
+}
+
+if [ -x "$repo/venv/bin/python" ]; then
+    py=$repo/venv/bin/python
+elif ! py=$(command -v python3); then
+    echo "$tool: python3 not found; run $repo/bootstrap.sh" >&2
+    exit 3
+fi
+
+export PYTHONPATH="$repo/src${PYTHONPATH:+:$PYTHONPATH}"
+if ! "$py" -c 'import sys; sys.exit(1) if sys.version_info < (3, 9) else None; import yaml' 2>/dev/null; then
+    echo "$tool: $py is not Python >= 3.9 with PyYAML; run $repo/bootstrap.sh" >&2
+    exit 3
+fi
+exec "$py" -m "$module" "$@"
