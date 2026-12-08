@@ -3,7 +3,7 @@
 # prepends share/remote/lib.sh. Read-only: the shells it starts are non-interactive, which must
 # print nothing and touch nothing (DESIGN B.1).
 #
-# Usage: verify.sh [ARGS...]   (ARGS are passed to the staged status, e.g. --no-network)
+# Usage: verify.sh [--no-network]   (passed to the staged status)
 #
 # 1. the staged status: /bin/sh "$MU2EDAQ_PAYLOAD_TREE/runtime/bin/mu2edaq-dotfiles" status --json;
 # 2. the installed tool on this host, when there is one: ~/.mu2edaq/current/bin/mu2edaq-dotfiles
@@ -15,6 +15,15 @@
 # stdout: one JSON object, schema mu2edaq-bootstrap/verify-session/1. Exit status: 0 when the status
 # succeeded, 1 when it reported drift or warnings, 4 without a staged tree.
 
+for _v_arg in "$@"; do
+    case $_v_arg in
+    --no-network) ;;
+    *)
+        _mdq_log "unknown argument: $_v_arg"
+        exit 2
+        ;;
+    esac
+done
 _v_staged=$(_mdq_staged)
 if [ -z "$_v_staged" ]; then
     printf '{"schema":"mu2edaq-bootstrap/verify-session/1","error":"the payload has no staged mu2edaq-dotfiles"}\n'
