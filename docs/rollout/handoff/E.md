@@ -6,10 +6,11 @@ Usage: `tests/helpers/README.md` (harness API, fixtures, markers) and `tests/fak
 (shim contract, fake fleet topology schema).
 
 Verified on 2026-12-08: macOS (bash 3.2.57, tcsh 6.21, dash, Python 3.12, pytest 9.0.2)
-188 passed, 8 skipped (7 container-only, 1 needs_bash5); `tests/container/run.sh alma9`
-(AlmaLinux 9.9, Python 3.9.25, pytest 6.2.2, bash 5.1.8, tcsh 6.22.03) 196 passed;
+190 passed, 8 skipped (7 container-only, 1 needs_bash5); `tests/container/run.sh alma9`
+(AlmaLinux 9.9, Python 3.9.25, pytest 6.2.2, bash 5.1.8, tcsh 6.22.03) 198 passed;
 `tests/container/run.sh alma10` (AlmaLinux 10.3, Python 3.12.16, pytest 7.4.3, bash 5.2.26,
-tcsh 6.24.10) 196 passed; actionlint on `ci.yml` clean.
+tcsh 6.24.10) 198 passed; actionlint on `ci.yml` clean; shellcheck clean. The GitHub jobs
+themselves have not run yet (nothing is pushed).
 
 ## Requests to the captain (`docs/INTERFACES.md`)
 
