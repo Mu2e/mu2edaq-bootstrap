@@ -1,0 +1,290 @@
+# shellcheck shell=sh
+# mu2edaq-bootstrap init/bash.sh: the login driver (stream A1). Rendered from
+# runtime/init/bash.sh.in at install time (@RT@ = the absolute release directory).
+# Contract: docs/INTERFACES.md sections 3, 4, 5, 7; design: docs/DESIGN.md B.2, B.4, B.11.
+#
+# Sourced by the ~/.bashrc stub (plainly in interactive shells, with </dev/null >/dev/null 2>&1
+# otherwise) and by init/sh.sh, the POSIX entry of ~/.profile and $ENV. This file is POSIX sh
+# (INTERFACES section 0); what only bash can do sits in eval strings and runs only under bash
+# outside posix mode, the "bash flavour". Every other shell (dash, bash --posix, /bin/sh on EL)
+# gets the "sh flavour".
+#
+#   ENV phase, every shell:   sh.d/[01][0-9]-*.sh, then ~/.mu2edaq/local/env.sh
+#   INTERACTIVE phase:        generated/config.sh (df_cfg_load all), INSTALLED.sh,
+#                             sh.d/[2-8][0-9]-*.sh, then ~/.mu2edaq/local/interactive.sh
+#   TAIL, once per process:   libexec/mu2edaq-tail --shell=bash|sh --login=0|1, last of all
+#
+# In the bash flavour a fragment NN-name.bash replaces NN-name.sh (lib/core.sh df_frag_pick).
+# Guards while a fragment or local file is sourced (invariant I6):
+#   - exit and logout do not end the shell: bash flavour, functions that shadow them; sh flavour,
+#     aliases (special builtins beat functions in POSIX shells). Interactive shells get a warning.
+#   - "set -e", "set -u" and "set -f" are off. A fragment that turns one of them on, or turns on
+#     "set -x"/"set -v" that were off, has it turned off again (warning in interactive shells).
+#     The caller's own settings come back at the end.
+#   - the working directory is restored; one fragment failing never stops the next; a syntax
+#     error only ends that file ("command ." keeps dash from exiting).
+#   - interactive shells trap SIGINT while the driver runs: Ctrl-C stops the command that is
+#     running, the login still completes and cleans up, and the previous trap comes back.
+# Non-interactive shells run the ENV phase only, with builtins only: no command substitution,
+# no subshell, no external command, no read from stdin, nothing written (invariant I1).
+# A local file that sources a login file or this driver again: nothing more to do (and nothing
+# of the running driver is touched).
+if [ -n "${_mu2edaq_drv:-}" ]; then
+  return 0
+fi
+_mu2edaq_drv=1
+_mu2edaq_rt='@RT@'
+_mu2edaq_bash=
+# shellcheck disable=SC3028
+if [ -n "${BASH_VERSION:-}" ]; then
+  case :${SHELLOPTS:-}: in *:posix:*) ;; *) _mu2edaq_bash=1 ;; esac
+fi
+
+# _mu2edaq_note MSG: one warning line on stderr, interactive shells only.
+_mu2edaq_note() {
+  case $- in *i*) printf 'mu2edaq-dotfiles: %s\n' "$1" >&2 ;; esac
+}
+
+# _mu2edaq_cleanup: forget the driver's helpers and temporaries. What stays: the knobs, _df_frag
+# and _df_trace_prev (lib/core.sh), _mu2edaq_session_done and _mu2edaq_tail_done (once per
+# process), MU2EDAQ_DF_* (INSTALLED.sh, interactive shells) and, in the sh flavour,
+# _mu2edaq_noexit (see there).
+_mu2edaq_cleanup() {
+  unset -f _mu2edaq_note _mu2edaq_guard_on _mu2edaq_guard_off _mu2edaq_unshadow _mu2edaq_pick \
+    _mu2edaq_after _mu2edaq_cleanup
+  unset _mu2edaq_rt _mu2edaq_bash _mu2edaq_drv _mu2edaq_f _mu2edaq_cur _mu2edaq_label _mu2edaq_opts \
+    _mu2edaq_pwd _mu2edaq_owd _mu2edaq_bad _mu2edaq_fg _mu2edaq_ag _mu2edaq_window _mu2edaq_self \
+    _mu2edaq_traps _mu2edaq_lg _mu2edaq_host _mu2edaq_tail
+}
+
+# Without lib/core.sh the runtime is incomplete: apply the stub's safe-mode PATH and stop.
+if [ -f "$_mu2edaq_rt/lib/core.sh" ] && [ -r "$_mu2edaq_rt/lib/core.sh" ]; then
+  command . "$_mu2edaq_rt/lib/core.sh" || :
+fi
+if ! command -v df_frag_pick >/dev/null 2>&1 || ! command -v df_cfg_load >/dev/null 2>&1 ||
+  ! command -v df_trace >/dev/null 2>&1; then
+  case :${PATH:-}: in *":$HOME/.local/bin:"*) ;; *) PATH=$HOME/.local/bin${PATH:+:$PATH} ;; esac
+  for _mu2edaq_f in "$HOME/bin" "$HOME/.mu2edaq/current/bin"; do
+    case :${PATH:-}: in *":$_mu2edaq_f:"*) ;; *) PATH=${PATH:+$PATH:}$_mu2edaq_f ;; esac
+  done
+  export PATH
+  case $- in
+    *i*) printf 'mu2edaq-dotfiles: SAFE MODE (%s): system defaults only; run mu2edaq-dotfiles doctor\n' \
+      no-runtime >&2 ;;
+  esac
+  _mu2edaq_cleanup
+  return 0
+fi
+df_cfg_load env
+
+if [ -z "$_mu2edaq_bash" ]; then
+  # _mu2edaq_noexit WHAT [ARG...]: what the sh-flavour aliases "exit" and "logout" run. While the
+  # driver sources a file it warns (interactive shells) and returns. Outside that window it is
+  # exit or logout: a function a fragment defined keeps the alias text it was parsed with, so
+  # this function stays defined after the login.
+  _mu2edaq_noexit() {
+    _mu2edaq_xst=$?
+    _mu2edaq_xwhat=${1:-exit}
+    [ "$#" -eq 0 ] || shift
+    if [ -n "${_mu2edaq_window:-}" ]; then
+      case $- in
+        *i*) printf 'mu2edaq-dotfiles: %s: "%s" ignored: login files must not end the shell\n' \
+          "${_mu2edaq_label:-?}" "$_mu2edaq_xwhat" >&2 ;;
+      esac
+      unset _mu2edaq_xst _mu2edaq_xwhat
+      return 0
+    fi
+    [ "$#" -gt 0 ] || set -- "$_mu2edaq_xst"
+    # "command" keeps these two words out of alias expansion, even if a guard was left behind.
+    if [ "$_mu2edaq_xwhat" = logout ]; then
+      unset _mu2edaq_xst _mu2edaq_xwhat
+      command logout "$@"
+    else
+      unset _mu2edaq_xst _mu2edaq_xwhat
+      command exit "$@"
+    fi
+  }
+fi
+
+# _mu2edaq_guard_on: remember the caller's options, cwd and SIGINT trap; switch the guards on.
+_mu2edaq_guard_on() {
+  _mu2edaq_opts=$-
+  set +e
+  set +u
+  set +f
+  _mu2edaq_pwd=${PWD:-}
+  _mu2edaq_owd=${OLDPWD:-}
+  _mu2edaq_window=1
+  _mu2edaq_fg=
+  _mu2edaq_ag=
+  if [ -n "$_mu2edaq_bash" ]; then
+    # shellcheck disable=SC3028
+    _mu2edaq_self=${BASH_SOURCE:-}
+    # shellcheck disable=SC3044
+    if shopt -q failglob 2>/dev/null; then
+      _mu2edaq_fg=1
+      shopt -u failglob
+    fi
+    # The shadows. One called from anything but a file this driver is sourcing (a login that was
+    # cut short) removes the shadows and does the real thing. A user's own alias wins.
+    if ! alias exit >/dev/null 2>&1 && ! alias logout >/dev/null 2>&1; then
+      # shellcheck disable=SC2016
+      eval '
+_mu2edaq_shadow() {
+  local _mu2edaq_st=$1 _mu2edaq_what=$2 _mu2edaq_i
+  shift 2
+  for ((_mu2edaq_i = 1; _mu2edaq_i < ${#FUNCNAME[@]}; _mu2edaq_i++)); do
+    if [[ ${FUNCNAME[_mu2edaq_i]} == source && ${BASH_SOURCE[_mu2edaq_i]} == "$_mu2edaq_self" ]]; then
+      if [[ $- == *i* ]]; then
+        printf "mu2edaq-dotfiles: %s: \"%s\" ignored: login files must not end the shell\n" \
+          "${_mu2edaq_label:-?}" "$_mu2edaq_what" >&2
+      fi
+      return 0
+    fi
+  done
+  unset -f exit logout _mu2edaq_shadow
+  (($#)) || set -- "$_mu2edaq_st"
+  builtin "$_mu2edaq_what" "$@"
+}
+exit() { _mu2edaq_shadow "$?" exit "$@"; }
+logout() { _mu2edaq_shadow "$?" logout "$@"; }'
+    fi
+  elif ! alias exit >/dev/null 2>&1 && ! alias logout >/dev/null 2>&1; then
+    alias exit='_mu2edaq_noexit exit' logout='_mu2edaq_noexit logout'
+    _mu2edaq_ag=1
+  fi
+  _mu2edaq_traps=
+  case $- in
+    *i*)
+      # shellcheck disable=SC3028,SC3045
+      if [ -n "${BASH_VERSION:-}" ]; then _mu2edaq_traps=$(trap -p INT); fi
+      trap ': mu2edaq-dotfiles login' INT
+      ;;
+  esac
+}
+
+# _mu2edaq_unshadow: end the exit/logout guard.
+_mu2edaq_unshadow() {
+  unset _mu2edaq_window
+  if [ -n "$_mu2edaq_bash" ]; then
+    unset -f exit logout _mu2edaq_shadow
+  elif [ -n "$_mu2edaq_ag" ]; then
+    unalias exit logout 2>/dev/null
+    _mu2edaq_ag=
+  fi
+}
+
+# _mu2edaq_guard_off: end the guards; restore the SIGINT trap (unless a local file set its own;
+# dash cannot tell, it always gets the default back) and the caller's options.
+_mu2edaq_guard_off() {
+  _mu2edaq_unshadow
+  case $- in
+    *i*)
+      # shellcheck disable=SC3028,SC3045
+      if [ -n "${BASH_VERSION:-}" ]; then
+        case $(trap -p INT) in
+          *'mu2edaq-dotfiles login'*)
+            trap - INT
+            if [ -n "$_mu2edaq_traps" ]; then eval "$_mu2edaq_traps"; fi
+            ;;
+        esac
+      else
+        trap - INT
+      fi
+      ;;
+  esac
+  # shellcheck disable=SC3044
+  if [ -n "$_mu2edaq_fg" ]; then shopt -s failglob; fi
+  case $_mu2edaq_opts in *f*) set -f ;; esac
+  case $_mu2edaq_opts in *u*) set -u ;; esac
+  case $_mu2edaq_opts in *e*) set -e ;; esac
+  unset -f _mu2edaq_unshadow
+}
+
+# _mu2edaq_pick FILE: df_frag_pick FILE; on success set _mu2edaq_cur (the file to source) and
+# _mu2edaq_label (its name in warnings and traces).
+_mu2edaq_pick() {
+  df_frag_pick "$1" || return 1
+  # shellcheck disable=SC2154  # _df_frag: set by df_frag_pick (lib/core.sh)
+  _mu2edaq_cur=$_df_frag
+  case $_mu2edaq_cur in
+    "$HOME/.mu2edaq/local/"*) _mu2edaq_label=local/${_mu2edaq_cur##*/} ;;
+    *) _mu2edaq_label=${_mu2edaq_cur##*/} ;;
+  esac
+  return 0
+}
+
+# _mu2edaq_after: after each fragment, undo what a fragment must not change, then trace it.
+_mu2edaq_after() {
+  _mu2edaq_bad=
+  case $- in *e*) set +e; _mu2edaq_bad="$_mu2edaq_bad -e" ;; esac
+  case $- in *u*) set +u; _mu2edaq_bad="$_mu2edaq_bad -u" ;; esac
+  case $- in *f*) set +f; _mu2edaq_bad="$_mu2edaq_bad -f" ;; esac
+  case $- in *x*) case $_mu2edaq_opts in *x*) ;; *) set +x; _mu2edaq_bad="$_mu2edaq_bad -x" ;; esac ;; esac
+  case $- in *v*) case $_mu2edaq_opts in *v*) ;; *) set +v; _mu2edaq_bad="$_mu2edaq_bad -v" ;; esac ;; esac
+  if [ -n "$_mu2edaq_bad" ]; then
+    _mu2edaq_note "$_mu2edaq_label: turned on \"set$_mu2edaq_bad\"; turned off again"
+  fi
+  if [ -n "$_mu2edaq_pwd" ] && [ "${PWD:-}" != "$_mu2edaq_pwd" ]; then
+    if cd "$_mu2edaq_pwd" 2>/dev/null; then
+      if [ -n "$_mu2edaq_owd" ]; then OLDPWD=$_mu2edaq_owd; else unset OLDPWD; fi
+    fi
+  fi
+  df_trace "$_mu2edaq_label"
+}
+
+_mu2edaq_guard_on
+# The loops run at top level, not inside a function, so a fragment's declare stays global.
+for _mu2edaq_f in "$_mu2edaq_rt"/sh.d/[01][0-9]-*.sh "$HOME/.mu2edaq/local/env.sh"; do
+  _mu2edaq_pick "$_mu2edaq_f" || continue
+  command . "$_mu2edaq_cur" || :
+  _mu2edaq_after
+done
+
+case $- in
+  *i*) ;;
+  *)
+    _mu2edaq_guard_off
+    _mu2edaq_cleanup
+    return 0
+    ;;
+esac
+
+df_cfg_load all
+if [ -f "$_mu2edaq_rt/INSTALLED.sh" ] && [ -r "$_mu2edaq_rt/INSTALLED.sh" ]; then
+  command . "$_mu2edaq_rt/INSTALLED.sh" || :
+fi
+# Login shell: bash knows; sh learns it from ~/.profile, which sets _mu2edaq_login=1.
+_mu2edaq_lg=0
+if [ "${_mu2edaq_login:-0}" = 1 ]; then _mu2edaq_lg=1; fi
+# shellcheck disable=SC3028,SC3044
+if [ -n "${BASH_VERSION:-}" ] && shopt -q login_shell 2>/dev/null; then _mu2edaq_lg=1; fi
+# The short host name for the fragments (60-prompt, 80-host): bash sets HOSTNAME, dash does not.
+# shellcheck disable=SC3028
+_mu2edaq_host=${HOSTNAME:-}
+if [ -z "$_mu2edaq_host" ] && [ -r /proc/sys/kernel/hostname ]; then
+  read -r _mu2edaq_host </proc/sys/kernel/hostname || _mu2edaq_host=
+fi
+_mu2edaq_host=${_mu2edaq_host%%.*}
+case $_mu2edaq_host in *[!A-Za-z0-9_-]*) _mu2edaq_host= ;; esac
+for _mu2edaq_f in "$_mu2edaq_rt"/sh.d/[2-8][0-9]-*.sh "$HOME/.mu2edaq/local/interactive.sh"; do
+  _mu2edaq_pick "$_mu2edaq_f" || continue
+  command . "$_mu2edaq_cur" || :
+  _mu2edaq_after
+done
+_mu2edaq_unshadow
+
+# TAIL: once per process, last, with the terminal on stdin, stdout and stderr (stream A5). It
+# still runs under the SIGINT trap, so a Ctrl-C at its prompt cannot cut the clean-up short.
+_mu2edaq_tail=$_mu2edaq_rt/libexec/mu2edaq-tail
+if [ -z "${_mu2edaq_tail_done:-}" ] && [ -f "$_mu2edaq_tail" ] && [ -x "$_mu2edaq_tail" ]; then
+  _mu2edaq_tail_done=1
+  if [ -n "$_mu2edaq_bash" ]; then
+    "$_mu2edaq_tail" --shell=bash --login="$_mu2edaq_lg" || :
+  else
+    "$_mu2edaq_tail" --shell=sh --login="$_mu2edaq_lg" || :
+  fi
+fi
+_mu2edaq_guard_off
+_mu2edaq_cleanup
+:

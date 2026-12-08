@@ -1,0 +1,35 @@
+# shellcheck shell=sh
+# mu2edaq-bootstrap init/sh.sh: the POSIX entry of the login runtime (stream A1). Rendered from
+# runtime/init/sh.sh.in at install time (@RT@ = the absolute release directory).
+# Contract: docs/INTERFACES.md sections 3 and 4; design: docs/DESIGN.md B.2, B.4.
+#
+# Sourced by the ~/.profile stub (login sh; it sets _mu2edaq_login=1) and by init/shrc.sh, the
+# $ENV file of interactive non-login sh. It exports ENV and then runs the one driver,
+# init/bash.sh, which is POSIX sh too and picks its flavour from the shell it finds: the sh
+# flavour under dash and bash in posix mode (/bin/sh on EL), the bash flavour under bash.
+# Builtins only.
+#
+# Inside a running driver (a local file sourcing this file again) it does nothing.
+if [ -z "${_mu2edaq_drv:-}" ]; then
+  # init/shrc.sh skips the runtime in a process that has run it already: an interactive login sh
+  # reads $ENV after ~/.profile.
+  _mu2edaq_sh_done=1
+  ENV=$HOME/.mu2edaq/current/init/shrc.sh
+  export ENV
+  if [ -f '@RT@/init/bash.sh' ] && [ -r '@RT@/init/bash.sh' ]; then
+    # shellcheck source=/dev/null
+    command . '@RT@/init/bash.sh' || :
+  else
+    # The release is incomplete: the stub's safe-mode PATH.
+    case :${PATH:-}: in *":$HOME/.local/bin:"*) ;; *) PATH=$HOME/.local/bin${PATH:+:$PATH} ;; esac
+    for _mu2edaq_d in "$HOME/bin" "$HOME/.mu2edaq/current/bin"; do
+      case :${PATH:-}: in *":$_mu2edaq_d:"*) ;; *) PATH=${PATH:+$PATH:}$_mu2edaq_d ;; esac
+    done
+    export PATH
+    case $- in
+      *i*) printf 'mu2edaq-dotfiles: SAFE MODE (%s): system defaults only; run mu2edaq-dotfiles doctor\n' \
+        no-runtime >&2 ;;
+    esac
+    unset _mu2edaq_d
+  fi
+fi
