@@ -1,0 +1,75 @@
+# Golden host table (H-02/H-03), written by hand from mu2edaq-cluster-tools config/mu2e_daq.yaml (75 entries,
+# cluster-tools 2c90566) + config/inventory-overrides.yaml + config/host-classes.yaml + jump_users of
+# config/fleet.yaml. Do NOT regenerate it with the code under test.
+# Columns (tab-separated): fqdn  host_class  jump ("-" = direct)  jump_user ("-" = none)  groups ("|"-separated)
+mu2e-mgr-01.fnal.gov	mgr	mu2egateway01.fnal.gov	mu2edaq	VNC|DAQ Control
+mu2e-worker-01.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Farm MC2
+mu2e-worker-02.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Farm MC2
+mu2e-worker-03.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Farm MC2
+mu2e-mc1-worker-01.fnal.gov	mc1-worker	g2gateway01.fnal.gov	mu2edaq	Farm MC1
+mu2e-mc1-worker-02.fnal.gov	mc1-worker	g2gateway01.fnal.gov	mu2edaq	Farm MC1
+mu2e-mc1-worker-03.fnal.gov	mc1-worker	g2gateway01.fnal.gov	mu2edaq	Farm MC1
+mu2e-mc1-worker-04.fnal.gov	mc1-worker	g2gateway01.fnal.gov	mu2edaq	Farm MC1
+mu2e-mc1-worker-05.fnal.gov	mc1-worker	g2gateway01.fnal.gov	mu2edaq	Farm MC1
+mu2e-mc1-worker-06.fnal.gov	mc1-worker	g2gateway01.fnal.gov	mu2edaq	Farm MC1
+mu2e-mc1-worker-07.fnal.gov	mc1-worker	g2gateway01.fnal.gov	mu2edaq	Farm MC1
+mu2e-mc1-worker-08.fnal.gov	mc1-worker	g2gateway01.fnal.gov	mu2edaq	Farm MC1
+mu2e-mc1-worker-09.fnal.gov	mc1-worker	g2gateway01.fnal.gov	mu2edaq	Farm MC1
+mu2e-mc1-worker-10.fnal.gov	mc1-worker	g2gateway01.fnal.gov	mu2edaq	Farm MC1
+mu2e-mc1-worker-11.fnal.gov	mc1-worker	g2gateway01.fnal.gov	mu2edaq	Farm MC1
+mu2e-mc1-worker-12.fnal.gov	mc1-worker	g2gateway01.fnal.gov	mu2edaq	Farm MC1
+mu2e-mc1-worker-13.fnal.gov	mc1-worker	g2gateway01.fnal.gov	mu2edaq	Farm MC1
+mu2e-mc1-worker-14.fnal.gov	mc1-worker	g2gateway01.fnal.gov	mu2edaq	Farm MC1
+mu2e-mc1-worker-15.fnal.gov	mc1-worker	g2gateway01.fnal.gov	mu2edaq	Farm MC1
+mu2e-mc1-worker-16.fnal.gov	mc1-worker	g2gateway01.fnal.gov	mu2edaq	Farm MC1
+mu2e-mc1-worker-17.fnal.gov	mc1-worker	g2gateway01.fnal.gov	mu2edaq	Farm MC1
+mu2e-mc1-worker-18.fnal.gov	mc1-worker	g2gateway01.fnal.gov	mu2edaq	Farm MC1
+mu2egateway01.fnal.gov	gateway	-	-	Gateways
+mu2egateway02.fnal.gov	gateway	-	-	Gateways
+mu2egateway03.fnal.gov	gateway	-	-	Gateways
+mu2e-dl-01.fnal.gov	mc2	-	-	DAQ Control
+mu2e-dl-02.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	DAQ Control
+mu2e-mc1-cr-01.fnal.gov	mc1-console	mu2egateway01.fnal.gov	mu2edaq	MC1 Control Room
+mu2e-mc1-cr-02.fnal.gov	mc1-console	mu2egateway01.fnal.gov	mu2edaq	MC1 Control Room
+mu2e-mc1-cr-03.fnal.gov	mc1-console	mu2egateway01.fnal.gov	mu2edaq	MC1 Control Room
+mu2e-mc1-cr-04.fnal.gov	mc1-console	mu2egateway01.fnal.gov	mu2edaq	MC1 Control Room
+mu2e-cfo-01.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Timing Controls
+mu2e-cfo-02.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Timing Controls
+mu2e-dcs-01.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	DCS
+mu2e-dcs-02.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	DCS
+mu2e-trk-01.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Tracker
+mu2e-trk-02.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Tracker
+mu2e-trk-03.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Tracker
+mu2e-trk-04.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Tracker
+mu2e-trk-05.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Tracker
+mu2e-trk-06.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Tracker
+mu2e-trk-07.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Tracker
+mu2e-trk-08.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Tracker
+mu2e-trk-09.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Tracker
+mu2e-trk-10.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Tracker
+mu2e-trk-11.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Tracker
+mu2e-trk-12.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Tracker
+mu2e-trk-13.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Tracker
+mu2e-trk-14.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Tracker
+mu2e-calo-01.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Calorimeter
+mu2e-calo-02.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Calorimeter
+mu2e-calo-03.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Calorimeter
+mu2e-calo-04.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Calorimeter
+mu2e-calo-05.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Calorimeter
+mu2e-calo-06.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Calorimeter
+mu2e-calo-07.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Calorimeter
+mu2e-calo-08.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Calorimeter
+mu2e-crv-01.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Cosmic Ray Veto
+mu2e-crv-02.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Cosmic Ray Veto
+mu2e-crv-03.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Cosmic Ray Veto
+mu2e-stm-01.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Stopping Target Monitor
+mu2e-stm-02.fnal.gov	mc2	mu2egateway01.fnal.gov	mu2edaq	Stopping Target Monitor
+mu2edaq01.fnal.gov	teststand	mu2edaq-gateway.fnal.gov	mu2edaq	Test Stand
+mu2edaq04.fnal.gov	teststand	mu2edaq-gateway.fnal.gov	mu2edaq	Test Stand
+mu2edaq07.fnal.gov	teststand	mu2edaq-gateway.fnal.gov	mu2edaq	Test Stand
+mu2edaq10.fnal.gov	teststand	mu2edaq-gateway.fnal.gov	mu2edaq	Test Stand
+mu2edaq11.fnal.gov	teststand	mu2edaq-gateway.fnal.gov	mu2edaq	Test Stand
+mu2edaq13.fnal.gov	teststand	mu2edaq-gateway.fnal.gov	mu2edaq	Test Stand
+mu2edaq22.fnal.gov	teststand	mu2edaq-gateway.fnal.gov	mu2edaq	Test Stand
+g2gateway01.fnal.gov	mc1-gateway	-	-	MC1 Gateways
+g2gateway02.fnal.gov	mc1-gateway	-	-	MC1 Gateways
