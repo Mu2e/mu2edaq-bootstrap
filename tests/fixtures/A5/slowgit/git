@@ -1,0 +1,22 @@
+#!/bin/sh
+# Test double for git (stream A5 tests): put this directory first on PATH. When the git
+# subcommand (the first word that is not an option or the value of -c/-C) is listed in
+# $A5_SLOW_GIT, it sleeps $A5_SLOW_GIT_SECS seconds (default 60) instead, like a remote that
+# accepts the connection and never answers; everything else runs the real git, $A5_REAL_GIT.
+sub=
+skip=
+for a in "$@"; do
+  if [ -n "$skip" ]; then
+    skip=
+    continue
+  fi
+  case $a in
+    -c | -C) skip=1 ;;
+    -*) ;;
+    *) sub=$a; break ;;
+  esac
+done
+case " ${A5_SLOW_GIT:-} " in
+  *" $sub "*) exec sleep "${A5_SLOW_GIT_SECS:-60}" ;;
+esac
+exec "${A5_REAL_GIT:?A5_REAL_GIT must name the real git}" "$@"

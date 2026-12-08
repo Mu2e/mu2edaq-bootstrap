@@ -1,0 +1,138 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+# mu2edaq-verify-tag: verify a release tag of a mu2edaq-bootstrap clone (stream A5).
+#
+#   mu2edaq-verify-tag CLONE TAG --pinned FILE [--keys FILE]... [--home DIR]
+#
+# Applies docs/INTERFACES.md section 11 rules 1-5 (strict vX.Y.Z name; annotated tag whose tag
+# header equals the ref name; VERSION of the tagged commit equals the tag; git verify-tag --raw
+# with the private GNUPGHOME succeeds with a VALIDSIG and none of EXPKEYSIG, REVKEYSIG, EXPSIG,
+# BADSIG, ERRSIG, NO_PUBKEY; the primary-key fingerprint is in the pinned list FILE).
+# stdout: "ok <fingerprint>" (exit 0) or "reject <reason>" (exit 6); a one-line explanation of a
+# rejection goes to stderr. Exit 2 on usage errors. POSIX sh; the work is lib/trust.sh
+# df_verify_tag. Environment: DF_HOME (home whose .mu2edaq/gnupg is used, default $HOME; --home
+# wins), DF_TRUST_TIMEOUT (seconds per git or gpg call, default 20), DF_VERBOSE.
+
+_me=mu2edaq-verify-tag
+
+_usage() {
+  cat <<'USAGE'
+usage: mu2edaq-verify-tag CLONE TAG --pinned FILE [--keys FILE]... [--home DIR]
+       mu2edaq-verify-tag -h|--help|--version
+
+Verify that refs/tags/TAG in the git clone CLONE is a release tag that may be installed
+(docs/INTERFACES.md section 11): a strict vX.Y.Z name, an annotated tag named TAG, a VERSION
+file equal to TAG without its "v", and a good OpenPGP signature whose primary-key fingerprint
+is listed in the pinned list FILE (40 hex digits per line, "#" comments).
+
+Before verifying, the armored public keys of every --keys FILE and the tagged commit's
+keys/release-signers.asc are imported into the private keyring DIR/.mu2edaq/gnupg. Imported
+keys never confer trust: only the pinned list does.
+
+Options:
+  --pinned FILE   pinned fingerprints (state/trust-pinned/signers.fpr, or the deploy
+                  checkout's config/release-signers.fpr for a first install)
+  --keys FILE     armored public keys to import (repeatable)
+  --home DIR      home whose .mu2edaq/gnupg is used (default: $DF_HOME, else $HOME)
+  -h, --help      this text
+  --version       print the version
+
+Output: "ok <fingerprint>" and exit 0, or "reject <reason>" and exit 6. Exit 2: usage.
+Environment: DF_TRUST_TIMEOUT (seconds per git or gpg call, default 20), DF_VERBOSE.
+USAGE
+}
+
+_die_usage() {
+  printf '%s: %s\n' "$_me" "$1" >&2
+  _usage >&2
+  exit 2
+}
+
+case $0 in
+  */*) _here=${0%/*} ;;
+  *) _here=$(command -v -- "$0" 2>/dev/null) && _here=${_here%/*} || _here=. ;;
+esac
+_rt=${DF_RT:-$(cd -P "$_here/.." 2>/dev/null && pwd -P)}
+if [ -z "$_rt" ] || [ ! -r "$_rt/lib/common.sh" ] || [ ! -r "$_rt/lib/trust.sh" ]; then
+  printf '%s: cannot find lib/common.sh and lib/trust.sh next to %s\n' "$_me" "$0" >&2
+  printf 'reject no-lib\n'
+  exit 6
+fi
+# shellcheck source=../lib/common.sh
+. "$_rt/lib/common.sh"
+# shellcheck source=../lib/trust.sh
+. "$_rt/lib/trust.sh"
+
+_clone=
+_tag=
+_pinned=
+_npos=0
+_nkeys=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    -h | --help) _usage; exit 0 ;;
+    --version)
+      _v=$(df_installed_value "$_rt" VERSION 2>/dev/null) || _v=
+      if [ -z "$_v" ] && [ -r "$_rt/../VERSION" ]; then
+        IFS= read -r _v <"$_rt/../VERSION" || :
+        [ -z "$_v" ] || _v="v$_v (source tree)"
+      fi
+      printf '%s %s\n' "$_me" "${_v:-unknown}"
+      exit 0 ;;
+    --pinned)
+      [ $# -ge 2 ] || _die_usage "--pinned needs a file"
+      _pinned=$2
+      shift 2 ;;
+    --pinned=*) _pinned=${1#--pinned=}; shift ;;
+    --keys)
+      [ $# -ge 2 ] || _die_usage "--keys needs a file"
+      _nkeys=$((_nkeys + 1))
+      eval "_key_$_nkeys=\$2"
+      shift 2 ;;
+    --keys=*)
+      _nkeys=$((_nkeys + 1))
+      eval "_key_$_nkeys=\${1#--keys=}"
+      shift ;;
+    --home)
+      [ $# -ge 2 ] || _die_usage "--home needs a directory"
+      DF_HOME=$2
+      export DF_HOME
+      shift 2 ;;
+    --home=*) DF_HOME=${1#--home=}; export DF_HOME; shift ;;
+    --)
+      shift
+      while [ $# -gt 0 ]; do
+        _npos=$((_npos + 1))
+        case $_npos in 1) _clone=$1 ;; 2) _tag=$1 ;; *) _die_usage "unexpected argument '$1'" ;; esac
+        shift
+      done ;;
+    -*) _die_usage "unknown option '$1'" ;;
+    *)
+      _npos=$((_npos + 1))
+      case $_npos in 1) _clone=$1 ;; 2) _tag=$1 ;; *) _die_usage "unexpected argument '$1'" ;; esac
+      shift ;;
+  esac
+done
+[ "$_npos" -eq 2 ] || _die_usage "CLONE and TAG are required"
+[ -n "$_pinned" ] || _die_usage "--pinned FILE is required"
+if [ -n "${DF_HOME:-}" ]; then
+  case $DF_HOME in /*) ;; *) DF_HOME=$(cd -P "$DF_HOME" 2>/dev/null && pwd -P) || _die_usage "--home: no such directory" ;; esac
+  export DF_HOME
+fi
+
+# The key files become the positional parameters (their names may contain any character).
+set --
+_i=1
+while [ "$_i" -le "$_nkeys" ]; do
+  eval "set -- \"\$@\" \"\$_key_$_i\""
+  _i=$((_i + 1))
+done
+
+df_verify_tag "$_clone" "$_tag" "$_pinned" "$@"
+_rc=$?
+if [ "$_rc" -ne 0 ]; then
+  printf '%s: %s: rejected (%s): %s\n' "$_me" "$_tag" "${_df_vt_why:-verify-failed}" \
+    "${_df_vt_detail:-verification failed}" >&2
+  exit 6
+fi
+exit 0
