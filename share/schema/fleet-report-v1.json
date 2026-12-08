@@ -1,0 +1,503 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:mu2edaq-dotfiles:schema:fleet-report:1",
+  "title": "mu2edaq-dotfiles-report JSON (schema mu2edaq-dotfiles/fleet-report/1)",
+  "description": "docs/DESIGN.md C.2. Owner: stream D. Top level: schema run repo inventory hosts domains targets summary. Kerberos data are counts and flags only (never principals); secrets_scan carries counts only. Interpretations are documented in docs/rollout/handoff/D.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema", "run", "repo", "inventory", "hosts", "domains", "targets", "summary"],
+  "properties": {
+    "schema": {"const": "mu2edaq-dotfiles/fleet-report/1"},
+    "run": {
+      "type": "object",
+      "required": ["id", "started_at", "finished_at", "mode", "tool", "tool_version", "checks", "fail_on", "access",
+                   "source", "from_dir", "compare", "interrupted", "warnings"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z0-9._@+:-]+$"},
+        "started_at": {"$ref": "#/definitions/utc_iso"},
+        "finished_at": {"$ref": "#/definitions/utc_iso"},
+        "mode": {"enum": ["fleet", "local", "from-dir"]},
+        "tool": {"const": "mu2edaq-dotfiles-report"},
+        "tool_version": {"type": "string"},
+        "collector_host": {"type": ["string", "null"], "description": "short name of the machine that ran the report"},
+        "checks": {"type": "array", "items": {"$ref": "#/definitions/check"}},
+        "fail_on": {"enum": ["never", "warn", "error"]},
+        "access": {"enum": ["auto", "login", "root", "none"]},
+        "source": {
+          "type": ["object", "null"],
+          "description": "the tree staged for 'mu2edaq-dotfiles status' (null with --from-dir)",
+          "required": ["path", "version", "files", "sha256"],
+          "properties": {
+            "path": {"type": "string"},
+            "version": {"type": ["string", "null"]},
+            "files": {"type": "integer", "minimum": 0},
+            "sha256": {"$ref": "#/definitions/sha256"}
+          }
+        },
+        "from_dir": {"type": ["string", "null"]},
+        "compare": {"type": ["string", "null"], "description": "run id of the --compare report"},
+        "interrupted": {"type": "boolean"},
+        "warnings": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "repo": {
+      "type": "object",
+      "required": ["url", "latest", "releases", "error"],
+      "properties": {
+        "url": {"type": ["string", "null"]},
+        "latest": {
+          "type": ["object", "null"],
+          "required": ["tag", "commit"],
+          "properties": {
+            "tag": {"type": "string", "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+$"},
+            "commit": {"$ref": "#/definitions/commit"},
+            "tag_object": {"type": ["string", "null"]}
+          }
+        },
+        "releases": {"type": "array", "items": {"type": "string", "pattern": "^v[0-9]+\\.[0-9]+\\.[0-9]+$"}},
+        "error": {"type": ["string", "null"]}
+      }
+    },
+    "inventory": {
+      "type": "object",
+      "required": ["source", "sha256", "hosts", "overrides", "warnings"],
+      "properties": {
+        "source": {"type": ["string", "null"]},
+        "sha256": {"oneOf": [{"type": "null"}, {"$ref": "#/definitions/sha256"}]},
+        "hosts": {"type": "integer", "minimum": 0},
+        "overrides": {"type": "array", "items": {"type": "string"}},
+        "warnings": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "hosts": {"type": "array", "items": {"$ref": "#/definitions/host_record"}},
+    "domains": {"type": "array", "items": {"$ref": "#/definitions/domain_record"}},
+    "targets": {"type": "array", "items": {"$ref": "#/definitions/target_record"}},
+    "summary": {"$ref": "#/definitions/summary"}
+  },
+  "definitions": {
+    "utc_iso": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "commit": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+    "account": {"type": "string", "pattern": "^[a-z_][a-z0-9_-]{0,31}$"},
+    "hostname": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$"},
+    "reach": {"enum": ["ok", "auth_denied", "jump_down", "timeout", "dns", "refused", "unreachable", "error", "skipped"]},
+    "symbol": {"enum": [".", "u", "d", "x", "~", "N", "-"], "description": ". ok  u update  d drift  x error  ~ jump down  N denied  - absent"},
+    "severity": {"enum": ["error", "warn", "info"]},
+    "target_severity": {"enum": ["ok", "info", "warn", "error"]},
+    "check": {"enum": ["dotfiles", "home", "packages", "shells", "kerberos", "ssh", "git", "vault", "secrets", "network",
+                       "keytab-kinit", "ssh-probe"]},
+    "issue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "severity", "detail", "hint"],
+      "properties": {
+        "code": {"$ref": "#/definitions/issue_code"},
+        "severity": {"$ref": "#/definitions/severity"},
+        "detail": {"type": "string", "maxLength": 2000},
+        "hint": {"type": "string", "minLength": 1, "maxLength": 2000}
+      },
+      "allOf": [
+        {"if": {"properties": {"code": {"pattern": "^E_"}}}, "then": {"properties": {"severity": {"const": "error"}}}},
+        {"if": {"properties": {"code": {"pattern": "^W_"}}}, "then": {"properties": {"severity": {"const": "warn"}}}},
+        {"if": {"properties": {"code": {"pattern": "^I_"}}}, "then": {"properties": {"severity": {"const": "info"}}}}
+      ]
+    },
+    "issue_code": {
+      "enum": [
+        "E_UNREACHABLE", "E_AUTH_DENIED", "E_HOME_MISSING", "E_HOME_NOT_OWNED", "E_HOME_NOT_WRITABLE",
+        "E_SHELL_INVALID", "E_GIT_MISSING", "E_CLONE_BROKEN", "E_TAG_MISMATCH", "E_MANIFEST_CORRUPT",
+        "E_RC_SYNTAX", "E_LOCK_STALE", "E_TOOL_BROKEN", "E_INSTALL_FAILED", "E_TRUST",
+        "W_NOT_INSTALLED", "W_UPDATE_AVAILABLE", "W_DRIFT", "W_LEGACY_BLOCK", "W_LEGACY_FILES",
+        "W_KEYTAB_MISSING", "W_KEYTAB_PERMS", "W_KEYTAB_PRINCIPAL_UNKNOWN", "W_KEYTAB_KINIT_FAILED",
+        "W_K5LOGIN_MISSING", "W_K5LOGIN_PERMS", "W_K5LOGIN_MALFORMED", "W_SSH_PERMS", "W_SSH_CONFIG_PARSE",
+        "W_SSH_EXPECTATION", "W_SSH_SELECTOR", "W_TOOL_MISSING", "W_SECRET_IN_DOTFILE", "W_SHARED_VAULT_TOKEN",
+        "W_VAULT_UNREACHABLE", "W_UPDATE_CHECK_FAILING", "W_BACKUPS_LARGE", "W_HOME_ID_CONFLICT",
+        "W_CCACHE_SHARED", "W_STALE_CACHES", "W_DISABLED", "W_TCSHRC_SHADOW",
+        "I_ACCOUNT_ABSENT", "I_NO_HOME", "I_ROOT_PATH_USED", "I_SHARED_HOME", "I_K5LOGIN_OPERATOR_ABSENT",
+        "I_ACTIVE_SESSIONS"
+      ]
+    },
+    "attempt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["mode", "login", "reach", "rc"],
+      "properties": {
+        "mode": {"enum": ["login", "root", "local", "file"]},
+        "login": {"oneOf": [{"type": "null"}, {"$ref": "#/definitions/account"}]},
+        "reach": {"$ref": "#/definitions/reach"},
+        "rc": {"type": ["integer", "null"]},
+        "secs": {"type": ["number", "null"], "minimum": 0}
+      }
+    },
+    "host_record": {
+      "description": "identity, reach, os, tools, krb5, vault health, github reachability, accounts seen",
+      "type": "object",
+      "required": ["fqdn", "short", "class", "groups", "jump", "jump_user", "reach", "via", "os", "kernel", "tools",
+                   "krb5", "vault", "github", "accounts_seen", "accounts_absent"],
+      "properties": {
+        "fqdn": {"$ref": "#/definitions/hostname"},
+        "short": {"type": "string"},
+        "class": {"type": ["string", "null"]},
+        "groups": {"type": "array", "items": {"type": "string"}},
+        "jump": {"type": ["string", "null"]},
+        "jump_user": {"type": ["string", "null"]},
+        "reach": {"$ref": "#/definitions/reach"},
+        "via": {"enum": [null, "login", "root", "local", "file"]},
+        "reported_host": {"type": ["string", "null"], "description": "hostname reported by the host itself"},
+        "os": {"type": ["string", "null"]},
+        "kernel": {"type": ["string", "null"]},
+        "tools": {"type": "object", "additionalProperties": {"type": ["string", "null"]}},
+        "krb5": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["default_ccache"],
+          "properties": {"default_ccache": {"type": ["string", "null"]}}
+        },
+        "vault": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["addr", "health"],
+          "properties": {
+            "addr": {"type": ["string", "null"]},
+            "health": {"enum": [null, "ok", "standby", "sealed", "uninitialized", "unreachable", "error", "skipped"]}
+          }
+        },
+        "github": {"enum": [null, "ok", "unreachable", "skipped"]},
+        "accounts_seen": {"type": "array", "items": {"$ref": "#/definitions/account"}},
+        "accounts_absent": {"type": "array", "items": {"$ref": "#/definitions/account"}},
+        "targets": {"type": "integer", "minimum": 0}
+      }
+    },
+    "domain_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "server", "home_path", "inode", "account", "primary", "members", "home_id", "versions",
+                   "consistent"],
+      "properties": {
+        "id": {"type": "string"},
+        "kind": {"enum": ["marker", "nfs", "local", "unknown"]},
+        "server": {"type": ["string", "null"]},
+        "home_path": {"type": ["string", "null"]},
+        "inode": {"type": ["integer", "null"], "minimum": 0},
+        "account": {"$ref": "#/definitions/account"},
+        "primary": {"type": ["string", "null"]},
+        "members": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/hostname"}},
+        "home_id": {"type": ["string", "null"]},
+        "versions": {"type": "array", "items": {"type": "string"}},
+        "consistent": {"type": "boolean"}
+      }
+    },
+    "kerberos": {
+      "description": "counts and flags only, never principals (the keytab lists group service principals)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["k5login", "keytab", "ccache", "kinit"],
+      "properties": {
+        "k5login": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "present": {"type": "boolean"},
+            "mode": {"type": ["string", "null"]},
+            "owner_ok": {"type": ["boolean", "null"]},
+            "principals_count": {"type": "integer", "minimum": 0},
+            "malformed": {"type": "integer", "minimum": 0},
+            "duplicates": {"type": "integer", "minimum": 0},
+            "operator_listed": {"type": "boolean"}
+          }
+        },
+        "keytab": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "dir": {"type": ["string", "null"]},
+            "expected": {"type": ["string", "null"]},
+            "present": {"type": "boolean"},
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "name": {"type": "string"},
+                  "mode": {"type": ["string", "null"]},
+                  "owner_ok": {"type": ["boolean", "null"]},
+                  "principals": {"type": "array", "items": {"type": "string", "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)+@[A-Z0-9.-]+$"}},
+                  "unknown": {"type": "integer", "minimum": 0}
+                }
+              }
+            }
+          }
+        },
+        "ccache": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "default": {"type": ["string", "null"]},
+            "shared_present": {"type": ["boolean", "null"]},
+            "shared_has_person": {"type": ["boolean", "null"]},
+            "private_count": {"type": "integer", "minimum": 0},
+            "stale_count": {"type": "integer", "minimum": 0}
+          }
+        },
+        "kinit": {"enum": [null, "ok", "failed", "no-keytab", "skipped"], "description": "opt-in keytab-kinit check (MEMORY: cache)"}
+      }
+    },
+    "secrets_scan": {
+      "description": "counts only",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["files_scanned", "findings", "files", "secrets_env"],
+      "properties": {
+        "files_scanned": {"type": "integer", "minimum": 0},
+        "findings": {"type": "integer", "minimum": 0},
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "count"],
+            "properties": {"path": {"type": "string"}, "count": {"type": "integer", "minimum": 0}}
+          }
+        },
+        "secrets_env": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "present": {"type": "boolean"},
+            "mode": {"type": ["string", "null"]},
+            "mode_ok": {"type": ["boolean", "null"]},
+            "keys": {"type": "integer", "minimum": 0}
+          }
+        }
+      }
+    },
+    "dotfiles": {
+      "type": "object",
+      "required": ["installed", "version", "commit", "release_id", "installed_at", "installed_by", "clone", "latest",
+                   "update_available", "manifest", "drift", "legacy", "backups", "lock", "disabled", "safe_mode",
+                   "update_check"],
+      "properties": {
+        "installed": {"type": "boolean"},
+        "version": {"type": ["string", "null"]},
+        "commit": {"type": ["string", "null"]},
+        "release_id": {"type": ["string", "null"]},
+        "installed_at": {"type": ["string", "null"]},
+        "installed_by": {"type": ["string", "null"]},
+        "clone": {"type": ["object", "null"]},
+        "latest": {"type": ["string", "null"], "description": "latest release tag of the repository"},
+        "update_available": {"type": ["boolean", "null"]},
+        "manifest": {
+          "type": "object",
+          "required": ["status", "sha256_ok"],
+          "properties": {
+            "status": {"type": ["string", "null"]},
+            "sha256_ok": {"type": ["boolean", "null"]}
+          }
+        },
+        "drift": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "kind"],
+            "properties": {"path": {"type": "string"}, "kind": {"enum": ["modified", "missing", "unexpected"]}}
+          }
+        },
+        "legacy": {"type": ["object", "null"]},
+        "backups": {"type": ["object", "null"]},
+        "lock": {"type": ["object", "null"]},
+        "disabled": {"type": "boolean"},
+        "safe_mode": {"type": ["object", "null"]},
+        "update_check": {
+          "type": "object",
+          "required": ["status", "checked", "failing"],
+          "properties": {
+            "status": {"type": ["string", "null"]},
+            "checked": {"type": ["integer", "null"]},
+            "failing": {"type": "boolean"}
+          }
+        }
+      }
+    },
+    "target_record": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["key", "host", "short", "account", "kind", "host_class", "groups", "access", "reach", "collected",
+                   "absent", "symbol", "home", "domain", "dotfiles", "packages", "shells", "kerberos", "ssh", "git",
+                   "vault_token", "secrets_scan", "sessions", "issues", "severity", "collected_at", "collector"],
+      "properties": {
+        "key": {"type": "string", "pattern": "^[a-z_][a-z0-9_-]{0,31}@[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$"},
+        "host": {"$ref": "#/definitions/hostname"},
+        "short": {"type": "string"},
+        "account": {"$ref": "#/definitions/account"},
+        "kind": {"type": ["string", "null"]},
+        "host_class": {"type": ["string", "null"]},
+        "groups": {"type": "array", "items": {"type": "string"}},
+        "access": {"type": "array", "items": {"$ref": "#/definitions/attempt"}},
+        "reach": {"$ref": "#/definitions/reach"},
+        "collected": {"type": "boolean", "description": "a valid status document was obtained"},
+        "absent": {"type": "boolean", "description": "the account does not exist on the host"},
+        "symbol": {"$ref": "#/definitions/symbol"},
+        "home": {"type": ["string", "null"]},
+        "domain": {"type": ["string", "null"]},
+        "dotfiles": {"oneOf": [{"type": "null"}, {"$ref": "#/definitions/dotfiles"}]},
+        "packages": {"type": ["object", "null"]},
+        "shells": {"type": ["object", "null"]},
+        "kerberos": {"oneOf": [{"type": "null"}, {"$ref": "#/definitions/kerberos"}]},
+        "ssh": {"type": ["object", "null"]},
+        "git": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "properties": {
+            "version": {"type": ["string", "null"]},
+            "gitconfig_managed": {"type": "boolean"},
+            "user_block": {"type": "boolean"},
+            "use_config_only": {"type": ["boolean", "null"]},
+            "gh": {"type": ["object", "null"]}
+          }
+        },
+        "vault_token": {
+          "type": ["object", "null"],
+          "additionalProperties": false,
+          "required": ["file", "reachable"],
+          "properties": {
+            "file": {"type": "boolean", "description": "a shared ~/.vault-token exists"},
+            "reachable": {"type": ["boolean", "null"]}
+          }
+        },
+        "secrets_scan": {"oneOf": [{"type": "null"}, {"$ref": "#/definitions/secrets_scan"}]},
+        "sessions": {"type": ["integer", "null"], "minimum": 0},
+        "issues": {"type": "array", "items": {"$ref": "#/definitions/issue"}},
+        "severity": {"$ref": "#/definitions/target_severity"},
+        "collected_at": {"oneOf": [{"type": "null"}, {"$ref": "#/definitions/utc_iso"}]},
+        "collector": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["via", "mode", "run"],
+          "properties": {
+            "via": {"enum": ["ssh", "local", "file"]},
+            "mode": {"enum": [null, "login", "root"]},
+            "run": {"type": ["string", "null"]}
+          }
+        }
+      }
+    },
+    "summary": {
+      "type": "object",
+      "required": ["targets", "collected", "absent", "incomplete", "hosts", "hosts_reached", "by_severity",
+                   "targets_by_severity", "by_symbol", "versions", "latest", "at_latest", "drift", "issues", "matrix",
+                   "incomplete_targets", "inconsistent_domains", "changes", "exit_code"],
+      "properties": {
+        "targets": {"type": "integer", "minimum": 0},
+        "collected": {"type": "integer", "minimum": 0},
+        "absent": {"type": "integer", "minimum": 0},
+        "incomplete": {"type": "integer", "minimum": 0},
+        "hosts": {"type": "integer", "minimum": 0},
+        "hosts_reached": {"type": "integer", "minimum": 0},
+        "by_severity": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["error", "warn", "info"],
+          "properties": {
+            "error": {"type": "integer", "minimum": 0},
+            "warn": {"type": "integer", "minimum": 0},
+            "info": {"type": "integer", "minimum": 0}
+          }
+        },
+        "targets_by_severity": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ok", "info", "warn", "error"],
+          "properties": {
+            "ok": {"type": "integer", "minimum": 0},
+            "info": {"type": "integer", "minimum": 0},
+            "warn": {"type": "integer", "minimum": 0},
+            "error": {"type": "integer", "minimum": 0}
+          }
+        },
+        "by_symbol": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+        "versions": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+        "latest": {"type": ["string", "null"]},
+        "at_latest": {"type": "integer", "minimum": 0},
+        "drift": {"type": "integer", "minimum": 0},
+        "issues": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["code", "severity", "count", "hosts", "examples", "hint"],
+            "properties": {
+              "code": {"$ref": "#/definitions/issue_code"},
+              "severity": {"$ref": "#/definitions/severity"},
+              "count": {"type": "integer", "minimum": 1},
+              "hosts": {"type": "integer", "minimum": 1},
+              "examples": {"type": "array", "items": {"type": "string"}},
+              "hint": {"type": "string"}
+            }
+          }
+        },
+        "matrix": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["accounts", "rows"],
+          "properties": {
+            "accounts": {"type": "array", "items": {"$ref": "#/definitions/account"}},
+            "rows": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["group", "cells"],
+                "properties": {
+                  "group": {"type": "string"},
+                  "cells": {"type": "object", "additionalProperties": {"$ref": "#/definitions/symbol"}}
+                }
+              }
+            }
+          }
+        },
+        "incomplete_targets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key", "reach", "detail"],
+            "properties": {
+              "key": {"type": "string"},
+              "reach": {"$ref": "#/definitions/reach"},
+              "detail": {"type": "string"}
+            }
+          }
+        },
+        "inconsistent_domains": {"type": "array", "items": {"type": "string"}},
+        "changes": {
+          "type": ["object", "null"],
+          "required": ["against", "added", "removed", "changed", "unchanged"],
+          "properties": {
+            "against": {"type": ["string", "null"]},
+            "added": {"type": "array", "items": {"type": "string"}},
+            "removed": {"type": "array", "items": {"type": "string"}},
+            "changed": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["key", "version", "symbol", "new_issues", "resolved_issues"],
+                "properties": {
+                  "key": {"type": "string"},
+                  "version": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": ["string", "null"]}},
+                  "symbol": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": ["string", "null"]}},
+                  "new_issues": {"type": "array", "items": {"type": "string"}},
+                  "resolved_issues": {"type": "array", "items": {"type": "string"}}
+                }
+              }
+            },
+            "unchanged": {"type": "integer", "minimum": 0}
+          }
+        },
+        "exit_code": {"enum": [0, 1, 2, 3]}
+      }
+    }
+  }
+}

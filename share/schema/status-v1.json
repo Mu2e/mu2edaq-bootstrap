@@ -1,0 +1,484 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "urn:mu2edaq-dotfiles:schema:status:1",
+  "title": "mu2edaq-dotfiles status --json (schema mu2edaq-dotfiles/status/1)",
+  "description": "Output of 'mu2edaq-dotfiles status --json' (docs/INTERFACES.md section 9.4). Owner: stream D. Every top-level key of section 9.4 is required and no other top-level key is allowed. Sections that could carry principals or secret values (kerberos, git, vault, secrets_scan, issues) are closed (additionalProperties false); the other sections may carry additional diagnostic keys. Interpretations of section 9.4 are documented in docs/rollout/handoff/D.md.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema", "collected_at", "host", "short", "account", "uid", "home", "home_stat", "home_id",
+    "installed", "version", "commit", "release_id", "installed_at", "installed_by", "host_class",
+    "stub_api", "safe_mode", "integrity", "legacy", "clone", "update", "lock", "backups", "trust",
+    "packages", "shells", "kerberos", "ssh", "git", "vault", "secrets_scan", "issues", "exit_code"
+  ],
+  "properties": {
+    "schema": {"const": "mu2edaq-dotfiles/status/1"},
+    "collected_at": {"$ref": "#/definitions/utc_iso"},
+    "host": {"$ref": "#/definitions/hostname", "description": "fully qualified name of the host (df_fqdn)"},
+    "short": {"$ref": "#/definitions/short_hostname"},
+    "account": {"$ref": "#/definitions/account"},
+    "uid": {"type": "integer", "minimum": 0},
+    "home": {"$ref": "#/definitions/abs_path"},
+    "home_stat": {
+      "description": "the home directory itself: stat plus 'findmnt -no SOURCE,FSTYPE,TARGET -T HOME'",
+      "type": "object",
+      "required": ["exists", "owner", "owner_ok", "mode", "writable", "inode", "fs_source", "fs_type", "fs_target"],
+      "properties": {
+        "exists": {"type": "boolean"},
+        "owner": {"type": ["string", "null"], "description": "owner name (numeric uid as a string when unnamed)"},
+        "owner_uid": {"type": ["integer", "null"], "minimum": 0},
+        "owner_ok": {"type": ["boolean", "null"], "description": "owned by the account (uid)"},
+        "mode": {"$ref": "#/definitions/mode_or_null"},
+        "writable": {"type": ["boolean", "null"], "description": "the account can create files in it"},
+        "inode": {"type": ["integer", "null"], "minimum": 0},
+        "fs_source": {"type": ["string", "null"], "description": "findmnt SOURCE; 'server:/export' for NFS"},
+        "fs_type": {"type": ["string", "null"], "description": "findmnt FSTYPE (nfs, nfs4, xfs, ...)"},
+        "fs_target": {"type": ["string", "null"], "description": "findmnt TARGET (mount point)"}
+      }
+    },
+    "home_id": {
+      "description": "parsed ~/.mu2edaq/state/home-id (section 9.3); null or present=false when the file is absent",
+      "type": ["object", "null"],
+      "required": ["present", "valid", "uuid", "host", "path", "inode", "created"],
+      "properties": {
+        "present": {"type": "boolean"},
+        "valid": {"type": ["boolean", "null"], "description": "its path and inode match this home"},
+        "uuid": {"oneOf": [{"type": "null"}, {"$ref": "#/definitions/uuid"}]},
+        "host": {"type": ["string", "null"], "description": "host= line: where the marker was created"},
+        "path": {"type": ["string", "null"]},
+        "inode": {"type": ["integer", "null"], "minimum": 0},
+        "created": {"oneOf": [{"type": "null"}, {"$ref": "#/definitions/utc_iso"}, {"$ref": "#/definitions/utc_compact"}]}
+      }
+    },
+    "installed": {"type": "boolean", "description": "~/.mu2edaq/current resolves to a release with INSTALLED.json"},
+    "version": {"oneOf": [{"type": "null"}, {"$ref": "#/definitions/version"}]},
+    "commit": {"oneOf": [{"type": "null"}, {"$ref": "#/definitions/commit"}]},
+    "release_id": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9._@+-]+$"},
+    "installed_at": {"oneOf": [{"type": "null"}, {"$ref": "#/definitions/utc_iso"}]},
+    "installed_by": {"type": ["string", "null"], "pattern": "^[^@\\s]+@[^@\\s]+$", "description": "<person|unknown>@<shorthost>"},
+    "host_class": {
+      "description": "INSTALLED.json host_class when installed, else the class of this host from the staged generated/hostclass.tsv",
+      "oneOf": [{"type": "null"}, {"$ref": "#/definitions/host_class"}]
+    },
+    "stub_api": {"type": ["string", "integer", "null"], "pattern": "^[0-9]+$", "minimum": 1},
+    "safe_mode": {
+      "description": "whether a login shell would start in safe mode now (INTERFACES section 3)",
+      "type": "object",
+      "required": ["active", "reason", "current"],
+      "properties": {
+        "active": {"type": "boolean"},
+        "reason": {"enum": [null, "env", "cmdline", "file", "host-file", "no-runtime"]},
+        "current": {"enum": ["ok", "missing", "dangling"], "description": "state of the ~/.mu2edaq/current symlink"}
+      }
+    },
+    "integrity": {
+      "description": "mu2edaq-integrity against the installed MANIFEST (section 9.1); paths relative to HOME",
+      "type": "object",
+      "required": ["status", "modified", "missing", "unexpected"],
+      "properties": {
+        "status": {"enum": ["clean", "drift", "not-installed", "manifest-missing", "manifest-corrupt", "skipped", "error"]},
+        "modified": {"$ref": "#/definitions/path_list"},
+        "missing": {"$ref": "#/definitions/path_list"},
+        "unexpected": {"$ref": "#/definitions/path_list"},
+        "manifest_sha256_ok": {"type": ["boolean", "null"], "description": "INSTALLED.json manifest_sha256 matches MANIFEST"}
+      }
+    },
+    "legacy": {
+      "description": "legacy login material (section 12, legacy classification); 'files' is the legacy.files of section 12",
+      "type": "object",
+      "required": ["files", "controlroom_block"],
+      "properties": {
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["path", "class", "sha256"],
+            "properties": {
+              "path": {"$ref": "#/definitions/path_text"},
+              "class": {"enum": ["pristine", "hand-edited"]},
+              "sha256": {"oneOf": [{"type": "null"}, {"$ref": "#/definitions/sha256"}]},
+              "source": {"type": ["string", "null"]},
+              "commit": {"type": ["string", "null"]},
+              "date": {"type": ["string", "null"]}
+            }
+          }
+        },
+        "controlroom_block": {"$ref": "#/definitions/path_list", "description": "files holding a '# >>> mu2edaq-controlroom >>>' block"},
+        "helpers": {"$ref": "#/definitions/path_list", "description": "stale legacy helpers such as ~/bin/get_krb_* and set_git_env.sh"}
+      }
+    },
+    "clone": {
+      "description": "the ~/.mu2edaq/bootstrap clone",
+      "type": "object",
+      "required": ["present", "ok", "head", "tag"],
+      "properties": {
+        "present": {"type": "boolean"},
+        "ok": {"type": ["boolean", "null"], "description": "a readable git clone with a valid HEAD"},
+        "head": {"oneOf": [{"type": "null"}, {"$ref": "#/definitions/commit"}]},
+        "tag": {"type": ["string", "null"], "description": "strict vX.Y.Z tag at HEAD"},
+        "detached": {"type": ["boolean", "null"]},
+        "origin": {"type": ["string", "null"]}
+      }
+    },
+    "update": {
+      "description": "update state: ~/.mu2edaq/state/latest and update-snooze (section 9.3)",
+      "type": "object",
+      "required": ["available", "latest", "check_failing"],
+      "properties": {
+        "mode": {"type": ["string", "null"], "description": "UPDATE_MODE knob"},
+        "available": {"type": ["boolean", "null"], "description": "state/latest names a verified or unverified tag newer than the installed version"},
+        "check_failing": {"type": "boolean", "description": "state/latest status is error:<reason>"},
+        "latest": {
+          "type": ["object", "null"],
+          "required": ["status", "tag", "commit", "checked", "host"],
+          "properties": {
+            "status": {"type": "string", "pattern": "^(none|ok-verified|ok-unverified|rejected:.*|error:.*)$"},
+            "tag": {"type": ["string", "null"]},
+            "tag_object": {"type": ["string", "null"]},
+            "commit": {"type": ["string", "null"]},
+            "checked": {"type": ["integer", "null"], "minimum": 0, "description": "epoch of the check"},
+            "host": {"type": ["string", "null"], "description": "short host that ran the check"}
+          }
+        },
+        "snooze": {
+          "type": ["object", "null"],
+          "required": ["tag", "until"],
+          "properties": {
+            "tag": {"type": "string"},
+            "until": {"type": "integer", "minimum": 0},
+            "who": {"type": ["string", "null"]}
+          }
+        }
+      }
+    },
+    "lock": {
+      "type": "object",
+      "required": ["install", "check", "staging"],
+      "properties": {
+        "install": {"$ref": "#/definitions/lock_state"},
+        "check": {"$ref": "#/definitions/lock_state"},
+        "staging": {"$ref": "#/definitions/path_list", "description": "release staging directories (releases/*.tmp) left behind"}
+      }
+    },
+    "backups": {
+      "type": "object",
+      "required": ["count", "bytes", "latest"],
+      "properties": {
+        "count": {"type": "integer", "minimum": 0},
+        "bytes": {"type": ["integer", "null"], "minimum": 0},
+        "latest": {"oneOf": [{"type": "null"}, {"$ref": "#/definitions/utc_compact"}]}
+      }
+    },
+    "trust": {
+      "type": "object",
+      "required": ["pinned", "signer_fpr", "signer_pinned"],
+      "properties": {
+        "pinned": {"type": "array", "items": {"$ref": "#/definitions/fpr"}, "description": "state/trust-pinned/signers.fpr"},
+        "release": {"type": "array", "items": {"$ref": "#/definitions/fpr"}, "description": "the installed release's trust/signers.fpr"},
+        "signer_fpr": {"oneOf": [{"type": "null"}, {"$ref": "#/definitions/fpr"}]},
+        "signer_pinned": {"type": ["boolean", "null"]}
+      }
+    },
+    "packages": {
+      "description": "supporting tools and packages (section 12)",
+      "type": "object",
+      "required": ["tools", "packages"],
+      "properties": {
+        "tools": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "required", "found", "version", "ok"],
+            "properties": {
+              "name": {"type": "string"},
+              "required": {"type": "boolean"},
+              "min_version": {"type": ["string", "null"]},
+              "found": {"type": "boolean"},
+              "version": {"type": ["string", "null"]},
+              "path": {"type": ["string", "null"]},
+              "ok": {"type": ["boolean", "null"], "description": "runs and meets min_version"}
+            }
+          }
+        },
+        "packages": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["name", "ref", "present", "status"],
+            "properties": {
+              "name": {"type": "string"},
+              "ref": {"type": ["string", "null"]},
+              "present": {"type": "boolean"},
+              "status": {"enum": ["clean", "drift", "not-installed", "not-released", "error", "unknown"]},
+              "rc": {"type": ["integer", "null"]}
+            }
+          }
+        }
+      }
+    },
+    "shells": {
+      "type": "object",
+      "required": ["login", "login_ok", "syntax", "tcshrc"],
+      "properties": {
+        "login": {"type": ["string", "null"], "description": "login shell from the passwd entry"},
+        "login_ok": {"type": "boolean", "description": "exists, is executable, is not nologin/false"},
+        "available": {
+          "type": "object",
+          "additionalProperties": {"type": ["string", "null"]},
+          "description": "shell name -> version (or 'present'); null when absent"
+        },
+        "syntax": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["shell", "file", "ok"],
+            "properties": {
+              "shell": {"enum": ["bash", "sh", "tcsh"]},
+              "file": {"$ref": "#/definitions/path_text"},
+              "ok": {"type": "boolean"}
+            }
+          }
+        },
+        "tcshrc": {"type": "boolean", "description": "~/.tcshrc exists (it shadows ~/.cshrc)"}
+      }
+    },
+    "kerberos": {
+      "description": "counts and flags only; never .k5login principals (section 9.4)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["k5login", "keytab", "ccache"],
+      "properties": {
+        "k5login": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["present", "mode", "owner_ok", "principals_count", "malformed", "duplicates"],
+          "properties": {
+            "present": {"type": "boolean"},
+            "mode": {"$ref": "#/definitions/mode_or_null"},
+            "owner_ok": {"type": ["boolean", "null"]},
+            "principals_count": {"type": "integer", "minimum": 0},
+            "malformed": {"type": "integer", "minimum": 0},
+            "duplicates": {"type": "integer", "minimum": 0},
+            "operator_listed": {"type": "boolean", "description": "only when --operator-principal is given"}
+          }
+        },
+        "keytab": {
+          "description": "group service principals only",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["dir", "expected", "present", "files"],
+          "properties": {
+            "dir": {"type": ["string", "null"], "description": "KRB_KEYTAB_DIR"},
+            "expected": {"type": ["string", "null"], "description": "file name the group kinit would use"},
+            "present": {"type": "boolean", "description": "the expected keytab (or the fallback) exists"},
+            "files": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "mode", "owner_ok", "principals", "unknown"],
+                "properties": {
+                  "name": {"type": "string", "pattern": "^[^/]+$"},
+                  "mode": {"$ref": "#/definitions/mode_or_null"},
+                  "owner_ok": {"type": ["boolean", "null"]},
+                  "principals": {"type": "array", "items": {"$ref": "#/definitions/group_principal"}},
+                  "unknown": {"type": "integer", "minimum": 0, "description": "entries that are not known group principals (counted, never listed)"}
+                }
+              }
+            }
+          }
+        },
+        "ccache": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["default", "shared_present", "shared_has_person", "private_count", "stale_count"],
+          "properties": {
+            "default": {"type": ["string", "null"], "description": "default cache name or type (FILE:/tmp/krb5cc_<uid>, KCM:, ...)"},
+            "shared_present": {"type": ["boolean", "null"]},
+            "shared_has_person": {"type": ["boolean", "null"], "description": "the shared uid cache holds a person principal"},
+            "private_count": {"type": "integer", "minimum": 0, "description": "FILE:/tmp/krb5cc_<uid>_mu2e_* caches"},
+            "stale_count": {"type": "integer", "minimum": 0, "description": "private caches that are expired or unused"}
+          }
+        }
+      }
+    },
+    "ssh": {
+      "type": "object",
+      "required": ["dir_ok", "config_ok", "config_managed", "config_parse_ok", "keys", "keys_perms_bad", "expectations", "selector"],
+      "properties": {
+        "dir_mode": {"$ref": "#/definitions/mode_or_null"},
+        "dir_ok": {"type": ["boolean", "null"], "description": "~/.ssh is 0700 and owned by the account"},
+        "config_mode": {"$ref": "#/definitions/mode_or_null"},
+        "config_ok": {"type": ["boolean", "null"], "description": "~/.ssh/config is 0600 and owned by the account"},
+        "config_managed": {"type": "boolean", "description": "~/.ssh/config carries the stub header"},
+        "config_parse_ok": {"type": ["boolean", "null"], "description": "ssh -G accepts the configuration"},
+        "keys": {"type": "integer", "minimum": 0, "description": "private id_* keys"},
+        "keys_perms_bad": {"type": "integer", "minimum": 0},
+        "expectations": {
+          "type": "object",
+          "required": ["checked", "failed", "failures"],
+          "properties": {
+            "checked": {"type": "integer", "minimum": 0},
+            "failed": {"type": "integer", "minimum": 0},
+            "failures": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["dest", "key", "expected", "actual"],
+                "properties": {
+                  "dest": {"type": "string"},
+                  "key": {"type": "string"},
+                  "expected": {"type": ["string", "null"]},
+                  "actual": {"type": ["string", "null"]}
+                }
+              }
+            }
+          }
+        },
+        "selector": {
+          "type": "object",
+          "required": ["present", "config"],
+          "properties": {
+            "present": {"type": "boolean", "description": "ssh-selector is installed"},
+            "config": {"type": ["string", "null"], "description": "the SSH_SELECTOR_CONFIG file found (section 4, 40-tools)"},
+            "ok": {"type": ["boolean", "null"]}
+          }
+        }
+      }
+    },
+    "git": {
+      "description": "never the identity values themselves (no user.name or user.email)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "gitconfig_managed", "user_block", "use_config_only", "gh"],
+      "properties": {
+        "version": {"type": ["string", "null"], "description": "null: git is missing"},
+        "gitconfig_managed": {"type": "boolean"},
+        "user_block": {"type": "boolean", "description": "a [user] block in ~/.gitconfig or ~/.gitconfig.local"},
+        "use_config_only": {"type": ["boolean", "null"]},
+        "gh": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["present", "version", "hosts_yml"],
+          "properties": {
+            "present": {"type": "boolean"},
+            "version": {"type": ["string", "null"]},
+            "hosts_yml": {"type": "boolean", "description": "a shared gh hosts.yml exists"}
+          }
+        }
+      }
+    },
+    "vault": {
+      "description": "never token values",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["addr", "reachable", "token_file"],
+      "properties": {
+        "addr": {"type": ["string", "null"], "description": "VAULT_ADDR knob"},
+        "reachable": {"type": ["boolean", "null"], "description": "null with --no-network"},
+        "token_file": {"type": "boolean", "description": "~/.vault-token exists"},
+        "bao": {"type": ["string", "null"], "description": "bao version, null when absent"},
+        "login": {"type": ["string", "null"], "description": "VAULT_LOGIN knob"},
+        "secrets": {"type": ["string", "null"], "description": "VAULT_SECRETS knob"}
+      }
+    },
+    "secrets_scan": {
+      "description": "counts only: never variable values (DESIGN C.2)",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["files_scanned", "findings", "files", "secrets_env"],
+      "properties": {
+        "files_scanned": {"type": "integer", "minimum": 0},
+        "findings": {"type": "integer", "minimum": 0},
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["path", "count"],
+            "properties": {
+              "path": {"$ref": "#/definitions/path_text"},
+              "count": {"type": "integer", "minimum": 1}
+            }
+          }
+        },
+        "secrets_env": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["present", "mode", "keys"],
+          "properties": {
+            "present": {"type": "boolean"},
+            "mode": {"$ref": "#/definitions/mode_or_null"},
+            "mode_ok": {"type": ["boolean", "null"], "description": "0600"},
+            "keys": {"type": "integer", "minimum": 0}
+          }
+        }
+      }
+    },
+    "issues": {"type": "array", "items": {"$ref": "#/definitions/issue"}},
+    "exit_code": {"type": "integer", "minimum": 0, "maximum": 7, "description": "the status command's exit code (section 8)"}
+  },
+  "definitions": {
+    "utc_iso": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$"},
+    "utc_compact": {"type": "string", "pattern": "^[0-9]{8}T[0-9]{6}Z$"},
+    "hostname": {"type": "string", "pattern": "^[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?$"},
+    "short_hostname": {"type": "string", "pattern": "^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$"},
+    "account": {"type": "string", "pattern": "^[a-z_][a-z0-9_-]{0,31}$"},
+    "abs_path": {"type": "string", "pattern": "^/"},
+    "path_text": {"type": "string", "minLength": 1, "maxLength": 4096},
+    "path_list": {"type": "array", "items": {"$ref": "#/definitions/path_text"}},
+    "mode_or_null": {"type": ["string", "null"], "pattern": "^[0-7]{3,4}$"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "commit": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+    "fpr": {"type": "string", "pattern": "^[0-9A-Fa-f]{40}([0-9A-Fa-f]{24})?$"},
+    "uuid": {"type": "string", "pattern": "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"},
+    "version": {"type": "string", "pattern": "^(v[0-9]+\\.[0-9]+\\.[0-9]+|dev-[0-9a-f]{7,40})$"},
+    "host_class": {"enum": ["mgr", "mc2", "mc1-worker", "mc1-console", "gateway", "mc1-gateway", "teststand"]},
+    "group_principal": {
+      "description": "a group service principal: primary/instance...@REALM (at least one instance component, upper-case realm)",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)+@[A-Z0-9.-]+$"
+    },
+    "lock_state": {
+      "type": "object",
+      "required": ["state", "owner", "age_s"],
+      "properties": {
+        "state": {"enum": ["free", "held", "stale"]},
+        "owner": {"type": ["string", "null"], "description": "<who>@<host>:<pid> (df_lock_state)"},
+        "age_s": {"type": ["integer", "null"], "minimum": 0}
+      }
+    },
+    "issue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "severity", "detail", "hint"],
+      "properties": {
+        "code": {"$ref": "#/definitions/issue_code"},
+        "severity": {"enum": ["error", "warn", "info"]},
+        "detail": {"type": "string", "maxLength": 2000},
+        "hint": {"type": "string", "maxLength": 2000}
+      },
+      "allOf": [
+        {"if": {"properties": {"code": {"pattern": "^E_"}}}, "then": {"properties": {"severity": {"const": "error"}}}},
+        {"if": {"properties": {"code": {"pattern": "^W_"}}}, "then": {"properties": {"severity": {"const": "warn"}}}},
+        {"if": {"properties": {"code": {"pattern": "^I_"}}}, "then": {"properties": {"severity": {"const": "info"}}}}
+      ]
+    },
+    "issue_code": {
+      "description": "the issue codes of docs/DESIGN.md C.2 (INTERFACES 9.4 cites them as 'DESIGN B.3')",
+      "enum": [
+        "E_UNREACHABLE", "E_AUTH_DENIED", "E_HOME_MISSING", "E_HOME_NOT_OWNED", "E_HOME_NOT_WRITABLE",
+        "E_SHELL_INVALID", "E_GIT_MISSING", "E_CLONE_BROKEN", "E_TAG_MISMATCH", "E_MANIFEST_CORRUPT",
+        "E_RC_SYNTAX", "E_LOCK_STALE", "E_TOOL_BROKEN", "E_INSTALL_FAILED", "E_TRUST",
+        "W_NOT_INSTALLED", "W_UPDATE_AVAILABLE", "W_DRIFT", "W_LEGACY_BLOCK", "W_LEGACY_FILES",
+        "W_KEYTAB_MISSING", "W_KEYTAB_PERMS", "W_KEYTAB_PRINCIPAL_UNKNOWN", "W_KEYTAB_KINIT_FAILED",
+        "W_K5LOGIN_MISSING", "W_K5LOGIN_PERMS", "W_K5LOGIN_MALFORMED", "W_SSH_PERMS", "W_SSH_CONFIG_PARSE",
+        "W_SSH_EXPECTATION", "W_SSH_SELECTOR", "W_TOOL_MISSING", "W_SECRET_IN_DOTFILE", "W_SHARED_VAULT_TOKEN",
+        "W_VAULT_UNREACHABLE", "W_UPDATE_CHECK_FAILING", "W_BACKUPS_LARGE", "W_HOME_ID_CONFLICT",
+        "W_CCACHE_SHARED", "W_STALE_CACHES", "W_DISABLED", "W_TCSHRC_SHADOW",
+        "I_ACCOUNT_ABSENT", "I_NO_HOME", "I_ROOT_PATH_USED", "I_SHARED_HOME", "I_K5LOGIN_OPERATOR_ABSENT",
+        "I_ACTIVE_SESSIONS"
+      ]
+    }
+  }
+}
