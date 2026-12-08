@@ -338,15 +338,21 @@ def status_counts(statuses):
 # HTML
 # --------------------------------------------------------------------------------------
 
-CSS = """
+DARK_VARS = ("--bg:#0d1117;--fg:#e6edf3;--muted:#9da7b3;--line:#30363d;--head:#161b22;"
+             "--zebra:#11161d;--link:#79c0ff;"
+             "--ok-bg:#12361f;--ok-fg:#7ee2a0;--active-bg:#0c2d4a;--active-fg:#9fd2ff;--idle-bg:#21262d;--idle-fg:#c9d1d9;"
+             "--warn-bg:#3a2a05;--warn-fg:#f2cc60;--bad-bg:#4a1219;--bad-fg:#ffa198;--muted-bg:#161b22;--muted-fg:#9da7b3")
+
+# Dark palette: follows the OS (prefers-color-scheme) unless the viewer forces a theme with
+# data-theme="light"|"dark" on the root element (claude.ai artifact viewer).
+CSS_TEMPLATE = """
 :root{color-scheme:light dark;--bg:#ffffff;--fg:#1b1f24;--muted:#57606a;--line:#d0d7de;--head:#f3f5f7;
 --zebra:#f8f9fa;--link:#0550ae;
 --ok-bg:#dafbe1;--ok-fg:#116329;--active-bg:#ddf4ff;--active-fg:#0550ae;--idle-bg:#eaeef2;--idle-fg:#424a53;
 --warn-bg:#fff1c2;--warn-fg:#7a4a00;--bad-bg:#ffebe9;--bad-fg:#a40e26;--muted-bg:#f6f8fa;--muted-fg:#57606a}
-@media (prefers-color-scheme:dark){:root{--bg:#0d1117;--fg:#e6edf3;--muted:#9da7b3;--line:#30363d;--head:#161b22;
---zebra:#11161d;--link:#79c0ff;
---ok-bg:#12361f;--ok-fg:#7ee2a0;--active-bg:#0c2d4a;--active-fg:#9fd2ff;--idle-bg:#21262d;--idle-fg:#c9d1d9;
---warn-bg:#3a2a05;--warn-fg:#f2cc60;--bad-bg:#4a1219;--bad-fg:#ffa198;--muted-bg:#161b22;--muted-fg:#9da7b3}}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){@@DARK@@}}
+:root[data-theme=dark]{color-scheme:dark;@@DARK@@}
+:root[data-theme=light]{color-scheme:light}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 a{color:var(--link)}
@@ -385,6 +391,8 @@ sup{color:var(--muted)}
 footer{color:var(--muted);font-size:.85rem;padding:2rem 1rem}
 @media print{nav,.skip{display:none}thead th{position:static}}
 """
+CSS = CSS_TEMPLATE.replace("@@DARK@@", DARK_VARS)
+
 
 SECTIONS = [
     ("overview", "Overview"),
@@ -452,6 +460,12 @@ def render_html(data):
         '<meta name="viewport" content="width=device-width, initial-scale=1">',
         '<meta name="color-scheme" content="light dark">',
         "<title>%s rollout tracker</title>" % e(p["name"]),
+        '<meta name="claude:search" content="%s">' % e(
+            "Rollout tracker for the %s login-environment package: phases, go/no-go gates, work "
+            "streams, test and compatibility matrices, decisions, commit ledger, risks and items "
+            "waiting on the user. A reader checks progress and what is blocked on whom. Status chips "
+            "on plain tables in light and dark themes; a project status board or release checklist."
+            % p["name"]),
         "<style>%s</style>" % CSS.strip(),
         "</head>",
         "<body>",
