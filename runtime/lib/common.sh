@@ -533,8 +533,13 @@ df_timeout() {
   if [ -z "${DF_TIMEOUT_FALLBACK:-}" ] && command -v timeout >/dev/null 2>&1; then
     _df_to_t0=$(df_now) || _df_to_t0=
     # "exit $?" stops the subshell from exec'ing timeout(1) in its own place.
+    # The reaping command carries NO redirection: when timeout(1) escalates to KILL it signals
+    # its whole process group, itself included, and dash prints "Killed" from waitforjob while
+    # the simple command's own redirections are still in force; with "2>&8" on it the report
+    # reached the caller's stderr. A small sh hop moves CMD's stderr to fd 8 just before the
+    # exec instead, so the report goes to this subshell's /dev/null.
     (
-      timeout -k 2 "$_df_to_s" "$@" 2>&8 8>&-
+      timeout -k 2 "$_df_to_s" /bin/sh -c 'exec 2>&8 8>&- && exec "$@"' df_timeout "$@"
       exit $?
     ) 8>&2 2>/dev/null || _df_to_rc=$?
     if [ "$_df_to_rc" -eq 137 ] && [ -n "$_df_to_t0" ]; then
