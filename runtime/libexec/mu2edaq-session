@@ -1,0 +1,313 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+# mu2edaq-session: the Kerberos, identity and Vault critical section of an interactive shell
+# (mu2edaq-bootstrap, stream A3). Contract: docs/INTERFACES.md sections 7 and 10; DESIGN B.6.
+#
+#   eval "$(~/.mu2edaq/current/libexec/mu2edaq-session --sh [--login])"     sh, bash
+#   eval "`~/.mu2edaq/current/libexec/mu2edaq-session --csh [--login]`"     csh, tcsh
+#
+# Run once per interactive shell by fragment 20-session. stdout carries nothing but eval-able
+# code, and all of it is printed at the very end: a helper that dies half-way changes nothing.
+# Every message goes to stderr. HUP, INT, QUIT and TSTP are ignored; every external command is
+# bounded by df_timeout and reads /dev/null, so nothing ever prompts. The helper never writes
+# ~/.vault-token, never runs ssh-add, never runs kdestroy -A and never destroys an "ours" or
+# "other" cache. Without klist on PATH (no Kerberos tools) only the tty binding is applied.
+#
+# What happens (INTERFACES 10 with the D22/D23 defaults KRB_PURGE_SHARED=always,
+# KRB_GROUP_KINIT=login, IDENTITY_BIND=tty). T is the output of tty, or notty.
+#   0. Binding (IDENTITY_BIND=tty, also with KRB=off): when MU2EDAQ_PERSON_TTY is set and is not
+#      T, the person variables (MU2EDAQ_PERSON, _SRC, _TTY, GIT_AUTHOR_*, GIT_COMMITTER_*,
+#      GIT_SSH_COMMAND, MU2EDAQ_IDENTITY_CC) are unset; when MU2EDAQ_VAULT_TTY is set and is not T,
+#      VAULT_TOKEN, BAO_TOKEN and MU2EDAQ_VAULT_TTY are unset. Unmarked variables are untouched.
+#   1. KRB=off: nothing else.
+#   2. T = MU2EDAQ_KRB_TTY (T is not notty) and the cache class is not shared: the cache is kept
+#      (nested shell or re-source).
+#   3. delegated, holding a person P: capture P (IDENTITY_AUTO=on), Vault SPNEGO login with P's
+#      ticket (VAULT_LOGIN=on), kdestroy the delegated cache, new private cache, group kinit
+#      unless KRB_GROUP_KINIT=never.
+#   4. delegated without a person (the contract table has no row for it): the cache is left to
+#      sshd, which removes it at logout; new private cache; group kinit as in 5.
+#   5. shared, holding a person: purge unless KRB_PURGE_SHARED=never; new private cache; group
+#      kinit if KRB_GROUP_KINIT=always, or =login in a login shell.
+#   6. shared without a person (or empty): purge if KRB_PURGE_SHARED=always; then as in 5.
+#   7. ours or other, inherited from another tty: never destroyed. With a person and
+#      IDENTITY_BIND=tty: new private cache and group kinit as in 5. Otherwise it is kept.
+#   A new private cache FILE:/tmp/krb5cc_<uid>_mu2e_<16 hex> is emitted as KRB5CCNAME and
+#   MU2EDAQ_KRB_CC, with MU2EDAQ_KRB_TTY=T; MU2EDAQ_KRB_PREV and MU2EDAQ_IDENTITY_CC, which name
+#   caches of the old context, are unset. A failed group kinit is one warning line and leaves
+#   the private cache empty.
+#
+# Exit status: 0; 2 for usage errors (nothing on stdout).
+
+_s_prog=mu2edaq-session
+_s_nl='
+'
+
+_s_usage() {
+  printf '%s\n' \
+    "usage: $_s_prog --sh|--csh [--login]" \
+    "       $_s_prog -h|--help|--version" \
+    "" \
+    "The Kerberos, identity and Vault critical section of an interactive shell" \
+    "(mu2edaq-bootstrap). Prints only eval-able code on stdout:" \
+    "  sh/bash:  eval \"\$(~/.mu2edaq/current/libexec/$_s_prog --sh [--login])\"" \
+    "  csh/tcsh: eval \"\`~/.mu2edaq/current/libexec/$_s_prog --csh [--login]\`\"" \
+    "  --login   the calling shell is a login shell (KRB_GROUP_KINIT=login)." \
+    "Knobs MU2EDAQ_DOTFILES_<KNOB> (environment > ~/.mu2edaq/dotfiles.env > defaults): KRB," \
+    "KRB_GROUP_KINIT, KRB_PURGE_SHARED, KRB_KEYTAB_DIR, KRB_FALLBACK_KEYTAB, KRB_PRINCIPAL," \
+    "KRB_REALM, KRB_TIMEOUT, IDENTITY_AUTO, IDENTITY_BIND, VAULT_ADDR, VAULT_AUTH_PATH," \
+    "VAULT_LOGIN, VAULT_TIMEOUT. See docs/INTERFACES.md section 10."
+}
+
+# _s_find_rt: set _s_rt to the release directory: $DF_RT, else the physical parent of the
+# directory holding this script (<rt>/libexec/mu2edaq-session, maybe reached through current).
+_s_find_rt() {
+  if [ -n "${DF_RT:-}" ]; then
+    _s_rt=$DF_RT
+    return 0
+  fi
+  case $0 in
+    */*) _s_self=$0 ;;
+    *) _s_self=$(command -v "$0" 2>/dev/null) || return 1 ;;
+  esac
+  case $_s_self in */*) ;; *) return 1 ;; esac
+  _s_rt=$(cd -P "${_s_self%/*}/.." 2>/dev/null && pwd -P) || return 1
+  [ -n "$_s_rt" ]
+}
+
+_s_version() {
+  _s_v=
+  if _s_find_rt && [ -r "$_s_rt/INSTALLED.sh" ]; then
+    while IFS= read -r _s_l || [ -n "$_s_l" ]; do
+      case $_s_l in "MU2EDAQ_DF_VERSION='"*"'") _s_v=${_s_l#*\'} && _s_v=${_s_v%\'} ;; esac
+    done <"$_s_rt/INSTALLED.sh"
+  fi
+  if [ -z "$_s_v" ] && [ -n "${_s_rt:-}" ] && [ -r "$_s_rt/../VERSION" ]; then
+    IFS= read -r _s_v <"$_s_rt/../VERSION" || :
+    [ -z "$_s_v" ] || _s_v="v$_s_v (working tree)"
+  fi
+  printf '%s (mu2edaq-bootstrap) %s\n' "$_s_prog" "${_s_v:-unknown}"
+}
+
+# --------------------------------------------------------------------------------------------
+# The decision (runs inside $( ): fd 3 is the code buffer, fd 1 is stderr)
+# --------------------------------------------------------------------------------------------
+
+_s_bind() {
+  [ "${MU2EDAQ_DOTFILES_IDENTITY_BIND:-tty}" = off ] && return 0
+  if [ -n "${MU2EDAQ_PERSON_TTY:-}" ] && [ "$MU2EDAQ_PERSON_TTY" != "$_s_tty" ]; then
+    for _s_var in $df_person_vars; do
+      df_emit_unset "$_s_var"
+      unset "$_s_var"
+    done
+  fi
+  if [ -n "${MU2EDAQ_VAULT_TTY:-}" ] && [ "$MU2EDAQ_VAULT_TTY" != "$_s_tty" ]; then
+    for _s_var in $df_vault_vars; do
+      df_emit_unset "$_s_var"
+      unset "$_s_var"
+    done
+  fi
+  return 0
+}
+
+# _s_destroy CC: kdestroy a shared or delegated cache (bounded). Any other class is refused.
+_s_destroy() {
+  case $(df_cc_class "$1" "$_s_uid") in shared | delegated) ;; *) return 1 ;; esac
+  df_with_cc "$1" df_timeout "$df_krb_to" kdestroy -q </dev/null >/dev/null 2>&1 3>&-
+  _s_rc=$?
+  [ "$_s_rc" -eq 0 ] && return 0
+  if [ "$_s_rc" -eq 124 ]; then
+    df_emit_note "kdestroy of ${1:-the default cache} got no answer within $df_krb_to s"
+  else
+    df_emit_note "kdestroy of ${1:-the default cache} failed (exit $_s_rc)"
+  fi
+  return 1
+}
+
+_s_vault_login() {
+  _s_addr=${VAULT_ADDR:-${MU2EDAQ_DOTFILES_VAULT_ADDR:-}}
+  _s_path=${MU2EDAQ_DOTFILES_VAULT_AUTH_PATH:-auth/kerberos/login}
+  if df_vault_spnego "$1" "${_s_addr%/}/v1/${_s_path#/}" "$df_vault_to"; then
+    df_emit_export VAULT_TOKEN "$df_vault_token"
+    df_emit_export BAO_TOKEN "$df_vault_token"
+    df_emit_export MU2EDAQ_VAULT_TTY "$_s_tty"
+  else
+    df_emit_note "no Vault token: $df_vault_why"
+  fi
+  df_vault_token=
+  return 0
+}
+
+_s_should_kinit() {
+  case ${MU2EDAQ_DOTFILES_KRB_GROUP_KINIT:-login} in
+    never) return 1 ;;
+    always) return 0 ;;
+  esac
+  [ "$_s_login" = 1 ] || [ "$_s_person_destroyed" = 1 ]
+}
+
+# _s_group_kinit CC: kinit the group keytab into CC, bounded; one warning line on failure.
+_s_group_kinit() {
+  if ! command -v kinit >/dev/null 2>&1; then
+    df_emit_note "no group ticket: kinit is not installed; the private cache is empty"
+    return 1
+  fi
+  if ! _df_keytab_resolve "$_s_acct"; then
+    df_emit_note "no group ticket: $_df_kt_why; the private cache is empty"
+    return 1
+  fi
+  _s_err=$({ df_with_cc "$1" df_timeout "$df_krb_to" kinit -k -t "$_df_kt_path" "$_df_kt_princ" \
+    </dev/null >/dev/null 3>&-; } 2>&1)
+  _s_rc=$?
+  [ "$_s_rc" -eq 0 ] && return 0
+  if [ "$_s_rc" -eq 124 ]; then
+    _s_why="no answer within $df_krb_to s"
+  else
+    _s_why=${_s_err%%"$_s_nl"*}
+    [ -n "$_s_why" ] || _s_why="kinit exit $_s_rc"
+  fi
+  df_emit_note "group kinit of $_df_kt_princ failed ($_s_why); the private cache is empty"
+  return 1
+}
+
+_s_main() {
+  df_emit_init "$_s_mode" 3 || return 0
+  _s_bind
+  [ "${MU2EDAQ_DOTFILES_KRB:-on}" = off ] && return 0
+  command -v klist >/dev/null 2>&1 || return 0
+
+  _s_uid=$(df_timeout "$df_krb_to" id -u </dev/null 2>/dev/null 3>&-) || _s_uid=
+  case $_s_uid in
+    '' | *[!0-9]*)
+      df_emit_note "cannot determine the uid: Kerberos left unchanged"
+      return 0
+      ;;
+  esac
+  _s_acct=$(df_timeout "$df_krb_to" id -un </dev/null 2>/dev/null 3>&-) || _s_acct=
+  df_valid_name "$_s_acct" || _s_acct=${USER:-${LOGNAME:-}}
+  _s_cc=${KRB5CCNAME:-}
+  _s_cls=$(df_cc_class "$_s_cc" "$_s_uid")
+
+  # Same tty and not the shared cache: a nested shell or a re-source keeps what it has.
+  if [ "$_s_tty" != notty ] && [ "$_s_tty" = "${MU2EDAQ_KRB_TTY:-}" ] && [ "$_s_cls" != shared ]; then
+    return 0
+  fi
+
+  _s_person=$(df_cc_principal "$_s_cc") || _s_person=
+  df_is_person "$_s_person" || _s_person=
+  _s_person_destroyed=0
+  case $_s_cls in
+    delegated)
+      if [ -n "$_s_person" ]; then
+        if [ "${MU2EDAQ_DOTFILES_IDENTITY_AUTO:-on}" != off ]; then
+          df_identity_emit "${_s_person%@*}" krb5-login "$_s_tty"
+        fi
+        if [ "${MU2EDAQ_DOTFILES_VAULT_LOGIN:-off}" = on ]; then
+          _s_vault_login "$_s_cc" # before the kdestroy: it needs the person's ticket
+        fi
+        _s_destroy "$_s_cc"
+        _s_person_destroyed=1
+      fi
+      ;;
+    shared)
+      case ${MU2EDAQ_DOTFILES_KRB_PURGE_SHARED:-always} in
+        never) ;;
+        person) [ -z "$_s_person" ] || _s_destroy "$_s_cc" ;;
+        *) _s_destroy "$_s_cc" ;;
+      esac
+      ;;
+    *)
+      # ours or other, inherited from another tty: never destroyed.
+      if [ -z "$_s_person" ] || [ "${MU2EDAQ_DOTFILES_IDENTITY_BIND:-tty}" = off ]; then
+        return 0
+      fi
+      ;;
+  esac
+
+  if ! _s_new=$(df_new_private_cc "$_s_uid"); then
+    df_emit_note "no name for a private cache: Kerberos left unchanged"
+    return 0
+  fi
+  if _s_should_kinit; then
+    _s_group_kinit "$_s_new"
+  fi
+  df_emit_export KRB5CCNAME "$_s_new"
+  df_emit_export MU2EDAQ_KRB_CC "$_s_new"
+  df_emit_export MU2EDAQ_KRB_TTY "$_s_tty"
+  [ -z "${MU2EDAQ_KRB_PREV+x}" ] || df_emit_unset MU2EDAQ_KRB_PREV
+  [ -z "${MU2EDAQ_IDENTITY_CC+x}" ] || df_emit_unset MU2EDAQ_IDENTITY_CC
+  return 0
+}
+
+# --------------------------------------------------------------------------------------------
+# Command line, environment, output
+# --------------------------------------------------------------------------------------------
+
+_s_mode=
+_s_login=0
+for _s_arg in "$@"; do
+  case $_s_arg in
+    --sh | --csh)
+      if [ -n "$_s_mode" ]; then
+        printf '%s: give one of --sh and --csh\n' "$_s_prog" >&2
+        _s_usage >&2
+        exit 2
+      fi
+      _s_mode=${_s_arg#--}
+      ;;
+    --login) _s_login=1 ;;
+    -h | --help)
+      _s_usage
+      exit 0
+      ;;
+    --version)
+      _s_version
+      exit 0
+      ;;
+    *)
+      printf '%s: unknown argument: %s\n' "$_s_prog" "$_s_arg" >&2
+      _s_usage >&2
+      exit 2
+      ;;
+  esac
+done
+if [ -z "$_s_mode" ]; then
+  _s_usage >&2
+  exit 2
+fi
+
+exec 3>&1 1>&2
+trap '' HUP INT QUIT TSTP
+umask 077
+_s_tty=$(tty 2>/dev/null) || _s_tty=
+case $_s_tty in /?*) ;; *) _s_tty=notty ;; esac
+exec </dev/null
+
+if ! _s_find_rt; then
+  printf '%s: cannot find the release directory; nothing changed\n' "$_s_prog" >&2
+  exit 0
+fi
+for _s_lib in common emit krb; do
+  if [ ! -r "$_s_rt/lib/$_s_lib.sh" ]; then
+    printf '%s: %s is missing; nothing changed\n' "$_s_prog" "$_s_rt/lib/$_s_lib.sh" >&2
+    exit 0
+  fi
+done
+# shellcheck source=../lib/common.sh
+. "$_s_rt/lib/common.sh"
+# shellcheck source=../lib/emit.sh
+. "$_s_rt/lib/emit.sh"
+# shellcheck source=../lib/krb.sh
+. "$_s_rt/lib/krb.sh"
+DF_RT=$_s_rt
+if ! df_load_config; then
+  printf '%s: cannot load the configuration; nothing changed\n' "$_s_prog" >&2
+  exit 0
+fi
+df_krb_timeout
+
+_s_code=$(_s_main 3>&1 1>&2)
+if [ -n "$_s_code" ]; then
+  printf '%s\n' "$_s_code" >&3
+fi
+exit 0
