@@ -1,0 +1,267 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+# mu2edaq-integrity: compare an installed account with its release MANIFEST (stream A5).
+#
+#   mu2edaq-integrity [--json] [--home DIR] [--release DIR]
+#
+# docs/INTERFACES.md sections 7 and 9.1 (contract 1.1). MANIFEST lines are
+# "<sha256>  <path relative to $HOME>", sorted by path. Reports, one line each, sorted by path:
+#   missing <path>     a MANIFEST file that is absent, unreadable or not a regular file
+#   modified <path>    a MANIFEST file whose sha256 differs
+#   unexpected <path>  a file in the release's sh.d csh.d functions.d host.d account.d init lib
+#                      libexec bin that the MANIFEST does not list, or ~/.tcshrc (it shadows
+#                      ~/.cshrc)
+# Never scanned or read: .mu2edaq/{local/,secrets.env,dotfiles.env,state/,gnupg/,backups/,
+# packages/} and *.local (MANIFEST lines naming them are ignored). Only regular files are hashed
+# (a FIFO in place of a managed file is "missing", it is never opened), all in one sha256sum
+# (or "shasum -a 256") run. Exit 0 clean, 1 drift, 2 usage, 4 nothing to check against: no
+# release (current missing or dangling), MANIFEST missing or corrupt, release outside the home,
+# no sha256 tool. --json prints one object (schema mu2edaq-dotfiles/integrity/1) instead of the
+# lines, with the same exit status. Never writes anything. POSIX sh.
+
+_me=mu2edaq-integrity
+
+_usage() {
+  cat <<'USAGE'
+usage: mu2edaq-integrity [--json] [--home DIR] [--release DIR]
+       mu2edaq-integrity -h|--help|--version
+
+Check the managed files of an installed account against the MANIFEST of its release
+(docs/INTERFACES.md section 9.1). Prints "missing PATH", "modified PATH" and "unexpected PATH"
+lines (paths relative to the home), sorted by path.
+
+Options:
+  --json         print one JSON object (schema mu2edaq-dotfiles/integrity/1) instead
+  --home DIR     the account's home (default: $HOME)
+  --release DIR  check this release directory (default: HOME/.mu2edaq/current); it must lie
+                 inside the home, because MANIFEST paths are relative to the home
+  -h, --help     this text
+  --version      print the version
+
+Exit status: 0 clean, 1 drift, 2 usage, 4 no release, MANIFEST missing or corrupt, or no
+sha256 tool (sha256sum or shasum).
+USAGE
+}
+
+_die_usage() {
+  printf '%s: %s\n' "$_me" "$1" >&2
+  _usage >&2
+  exit 2
+}
+
+case $0 in
+  */*) _here=${0%/*} ;;
+  *) _here=$(command -v -- "$0" 2>/dev/null) && _here=${_here%/*} || _here=. ;;
+esac
+_rt=${DF_RT:-$(cd -P "$_here/.." 2>/dev/null && pwd -P)}
+if [ -z "$_rt" ] || [ ! -r "$_rt/lib/common.sh" ]; then
+  printf '%s: cannot find lib/common.sh next to %s\n' "$_me" "$0" >&2
+  exit 4
+fi
+# shellcheck source=../lib/common.sh
+. "$_rt/lib/common.sh"
+
+_json=
+_home=${HOME:-}
+_rel=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -h | --help) _usage; exit 0 ;;
+    --version)
+      _v=
+      if [ -r "$_rt/INSTALLED.sh" ]; then
+        while IFS= read -r _l; do
+          case $_l in MU2EDAQ_DF_VERSION=*) _v=${_l#*=}; _v=${_v#\'}; _v=${_v%\'} ;; esac
+        done <"$_rt/INSTALLED.sh"
+      elif [ -r "$_rt/../VERSION" ]; then
+        IFS= read -r _v <"$_rt/../VERSION" || :
+        [ -z "$_v" ] || _v="v$_v (source tree)"
+      fi
+      printf '%s %s\n' "$_me" "${_v:-unknown}"
+      exit 0 ;;
+    --json) _json=1; shift ;;
+    --home)
+      [ $# -ge 2 ] || _die_usage "--home needs a directory"
+      _home=$2
+      shift 2 ;;
+    --home=*) _home=${1#--home=}; shift ;;
+    --release)
+      [ $# -ge 2 ] || _die_usage "--release needs a directory"
+      _rel=$2
+      shift 2 ;;
+    --release=*) _rel=${1#--release=}; shift ;;
+    *) _die_usage "unknown argument '$1'" ;;
+  esac
+done
+[ -n "$_home" ] || _die_usage "HOME is not set; use --home DIR"
+
+LC_ALL=C
+export LC_ALL
+_tmp=
+
+# shellcheck disable=SC2329 # invoked by the EXIT trap
+_cleanup() {
+  [ -z "$_tmp" ] || rm -rf "$_tmp"
+}
+trap _cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+# _finish STATUS EXIT [MESSAGE]: print the report (text or JSON) and exit.
+#   STATUS is clean, drift, no-release, manifest-missing, manifest-corrupt, outside-home,
+#   no-hash-tool or no-home. The drift lines are in $_tmp/sorted when STATUS is drift.
+_finish() {
+  _f_status=$1
+  _f_exit=$2
+  if [ -n "${3:-}" ]; then
+    printf '%s: %s\n' "$_me" "$3" >&2
+  fi
+  _f_lines=
+  if [ "$_f_status" = drift ] && [ -s "$_tmp/sorted" ]; then
+    _f_lines=$(cat "$_tmp/sorted")
+  fi
+  if [ -z "$_json" ]; then
+    [ -z "$_f_lines" ] || printf '%s\n' "$_f_lines"
+    exit "$_f_exit"
+  fi
+  _f_nmiss=0
+  _f_nmod=0
+  _f_nunx=0
+  _f_files=
+  _f_sep=
+  if [ -n "$_f_lines" ]; then
+    while IFS= read -r _f_l; do
+      _f_st=${_f_l%% *}
+      _f_p=${_f_l#* }
+      case $_f_st in
+        missing) _f_nmiss=$((_f_nmiss + 1)) ;;
+        modified) _f_nmod=$((_f_nmod + 1)) ;;
+        unexpected) _f_nunx=$((_f_nunx + 1)) ;;
+      esac
+      _f_files="$_f_files$_f_sep{\"status\":\"$_f_st\",\"path\":$(df_json_str "$_f_p")}"
+      _f_sep=,
+    done <<EOF
+$_f_lines
+EOF
+  fi
+  if [ -n "${_hp:-}" ]; then _f_home=$(df_json_str "$_hp"); else _f_home=$(df_json_str "$_home"); fi
+  if [ -n "${_rp:-}" ]; then
+    _f_rel=$(df_json_str "$_rp")
+    _f_rid=$(df_json_str "${_rp##*/}")
+  else
+    _f_rel=null
+    _f_rid=null
+  fi
+  printf '{"schema":"mu2edaq-dotfiles/integrity/1","home":%s,"release":%s,"release_id":%s,"status":"%s","clean":%s,"counts":{"missing":%d,"modified":%d,"unexpected":%d},"files":[%s]}\n' \
+    "$_f_home" "$_f_rel" "$_f_rid" "$_f_status" \
+    "$([ "$_f_status" = clean ] && echo true || echo false)" \
+    "$_f_nmiss" "$_f_nmod" "$_f_nunx" "$_f_files"
+  exit "$_f_exit"
+}
+
+_hp=$(cd -P "$_home" 2>/dev/null && pwd -P) || _hp=
+[ -n "$_hp" ] || _finish no-home 4 "home $_home is not a directory"
+_target=${_rel:-$_hp/.mu2edaq/current}
+_rp=$(cd -P "$_target" 2>/dev/null && pwd -P) || _rp=
+[ -n "$_rp" ] || _finish no-release 4 "no release at $_target (missing or dangling): run mu2edaq-dotfiles repair"
+case $_rp in
+  "$_hp"/?*) ;;
+  *) _finish outside-home 4 "release $_rp is not inside the home $_hp" ;;
+esac
+_manifest=$_rp/MANIFEST
+if [ ! -f "$_manifest" ] || [ ! -r "$_manifest" ]; then
+  _finish manifest-missing 4 "manifest missing: run mu2edaq-dotfiles repair"
+fi
+if command -v sha256sum >/dev/null 2>&1; then
+  _hash() { sha256sum -- "$@"; }
+elif command -v shasum >/dev/null 2>&1; then
+  _hash() { shasum -a 256 -- "$@"; }
+else
+  _finish no-hash-tool 4 "neither sha256sum nor shasum is installed"
+fi
+_tmp=$(mktemp -d "${TMPDIR:-/tmp}/mu2edaq-integrity.XXXXXX") || _tmp=
+[ -n "$_tmp" ] || _finish no-home 4 "cannot create a temporary directory"
+: >"$_tmp/out"
+
+# 1. Validate the MANIFEST: "<64 hex>  <path>", path in the INTERFACES 0 charset, relative, no
+#    empty, "." or ".." components. Lines naming never-scanned paths are dropped.
+#    $_tmp/valid gets "<hash> <path>" lines.
+if ! awk -v out="$_tmp/valid" '
+  {
+    line = $0
+    if (length(line) < 67 || substr(line, 65, 2) != "  ") exit 3
+    h = substr(line, 1, 64)
+    p = substr(line, 67)
+    if (h ~ /[^0-9a-f]/) exit 3
+    if (p ~ /[^-A-Za-z0-9._\/@+]/) exit 3
+    if (p ~ /^\// || p ~ /\/$/ || p ~ /\/\//) exit 3
+    if (("/" p "/") ~ /\/\.\.?\//) exit 3
+    if (p ~ /^\.mu2edaq\/(local|state|gnupg|backups|packages)(\/|$)/) next
+    if (p == ".mu2edaq/secrets.env" || p == ".mu2edaq/dotfiles.env") next
+    if (p ~ /\.local(\/|$)/) next
+    print h " " p > out
+  }
+  END { close(out) }
+' "$_manifest"; then
+  _finish manifest-corrupt 4 "manifest corrupt: run mu2edaq-dotfiles repair"
+fi
+[ -f "$_tmp/valid" ] || : >"$_tmp/valid"
+
+# 2. Regular readable files are hashed in one run; anything else is missing.
+set --
+: >"$_tmp/hashed"
+while IFS=' ' read -r _h _p; do
+  if [ -f "$_hp/$_p" ] && [ -r "$_hp/$_p" ]; then
+    set -- "$@" "$_p"
+    printf '%s %s\n' "$_h" "$_p" >>"$_tmp/hashed"
+  else
+    printf 'missing %s\n' "$_p" >>"$_tmp/out"
+  fi
+done <"$_tmp/valid"
+: >"$_tmp/actual"
+if [ $# -gt 0 ]; then
+  (cd "$_hp" && _hash "$@") >"$_tmp/actual" 2>/dev/null
+fi
+awk -v actual="$_tmp/actual" '
+  BEGIN {
+    while ((getline line < actual) > 0)
+      if (length(line) > 66 && substr(line, 65, 2) == "  ") got[substr(line, 67)] = substr(line, 1, 64)
+  }
+  {
+    if (!($2 in got)) print "missing " $2
+    else if (got[$2] != $1) print "modified " $2
+  }
+' "$_tmp/hashed" >>"$_tmp/out"
+
+# 3. Unexpected files in the release directories that the login code sources or runs.
+set --
+for _d in sh.d csh.d functions.d host.d account.d init lib libexec bin; do
+  [ -d "$_rp/$_d" ] && set -- "$@" "$_rp/$_d"
+done
+if [ $# -gt 0 ]; then
+  find "$@" ! -type d -print >"$_tmp/found" 2>/dev/null
+  awk -v pre="$_hp/" -v valid="$_tmp/valid" '
+    BEGIN {
+      while ((getline line < valid) > 0) {
+        split(line, f, " ")
+        listed[f[2]] = 1
+      }
+    }
+    {
+      p = $0
+      if (index(p, pre) == 1) p = substr(p, length(pre) + 1)
+      if (p ~ /\.local(\/|$)/) next
+      if (!(p in listed)) print "unexpected " p
+    }
+  ' "$_tmp/found" >>"$_tmp/out"
+fi
+if [ -e "$_hp/.tcshrc" ] || [ -L "$_hp/.tcshrc" ]; then
+  printf 'unexpected .tcshrc\n' >>"$_tmp/out"
+fi
+
+sort -t ' ' -k2,2 -k1,1 "$_tmp/out" >"$_tmp/sorted"
+if [ -s "$_tmp/sorted" ]; then
+  _finish drift 1
+fi
+_finish clean 0
