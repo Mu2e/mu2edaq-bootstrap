@@ -1,0 +1,20 @@
+# Managed by mu2edaq-bootstrap (stub API 1). Do not edit: put changes in ~/.mu2edaq/local/
+# Test fixture of stream A4 (stand-in for A1's home/bashrc; DESIGN B.3 sketch, POSIX subset).
+[ -f /etc/bashrc ] && . /etc/bashrc
+if [ -z "${_mu2edaq_rc:-}" ] && [ -n "${HOME:-}" ]; then
+  _mu2edaq_rc=1
+  _mu2edaq_safe=
+  case "${MU2EDAQ_DOTFILES_DISABLE:-}" in '' | 0) ;; *) _mu2edaq_safe='env' ;; esac
+  [ -e "$HOME/.mu2edaq/disable" ] && _mu2edaq_safe='file'
+  [ -r "$HOME/.mu2edaq/current/init/bash.sh" ] || _mu2edaq_safe=${_mu2edaq_safe:-no-runtime}
+  if [ -n "$_mu2edaq_safe" ]; then
+    case $- in *i*) printf 'mu2edaq-dotfiles: SAFE MODE (%s): system defaults only; run mu2edaq-dotfiles doctor\n' "$_mu2edaq_safe" >&2 ;; esac
+  else
+    # shellcheck source=/dev/null
+    case $- in
+      *i*) . "$HOME/.mu2edaq/current/init/bash.sh" ;;
+      *) . "$HOME/.mu2edaq/current/init/bash.sh" </dev/null >/dev/null 2>&1 ;;
+    esac
+  fi
+  unset _mu2edaq_rc _mu2edaq_safe
+fi

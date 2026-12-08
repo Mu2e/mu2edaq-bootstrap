@@ -1,0 +1,4 @@
+gateway	00-base
+mc1	00-base,20-mc1
+mc2	00-base,10-mc2
+teststand	00-base

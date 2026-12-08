@@ -1,0 +1,15 @@
+# Test fixture of stream A4: stand-in for A1's init/sh.sh.in (POSIX twin of bash.sh).
+_mu2edaq_rt='@RT@'
+# shellcheck source=/dev/null
+. "$_mu2edaq_rt/lib/core.sh" || return 0
+df_cfg_load env
+for _mu2edaq_f in "$_mu2edaq_rt"/sh.d/[01][0-9]-*.sh "$HOME/.mu2edaq/local/env.sh"; do
+  df_frag_pick "$_mu2edaq_f" || continue
+  # shellcheck source=/dev/null disable=SC2154  # _df_frag is set by df_frag_pick (lib/core.sh)
+  . "$_df_frag"
+done
+unset _mu2edaq_f
+ENV=$HOME/.mu2edaq/current/init/shrc.sh
+export ENV
+case $- in *i*) ;; *) return 0 ;; esac
+df_cfg_load all

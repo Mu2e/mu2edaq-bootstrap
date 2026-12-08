@@ -1,0 +1,24 @@
+#!/bin/sh
+# Test fixture of stream A4: a REJECTING stand-in for A5's runtime/libexec/mu2edaq-verify-tag.
+# Same command line as the real verifier (INTERFACES 7); after checking it, it always answers
+# "reject BADSIG" with exit status 6, as the real one does for a bad signature.
+if [ -n "${STUB_VERIFY_LOG:-}" ]; then
+  {
+    printf 'argv:'
+    printf ' %s' "$@"
+    printf '\n'
+  } >>"$STUB_VERIFY_LOG"
+fi
+[ $# -ge 4 ] || { echo "usage: mu2edaq-verify-tag CLONE TAG --pinned FILE [--keys FILE]..." >&2; exit 2; }
+shift 2
+pinned=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --pinned) pinned=${2:-}; shift 2 || exit 2 ;;
+    --keys) shift 2 || exit 2 ;;
+    *) echo "unknown argument $1" >&2; exit 2 ;;
+  esac
+done
+[ -r "$pinned" ] || { echo "pinned file not readable" >&2; exit 2; }
+echo "reject BADSIG"
+exit 6

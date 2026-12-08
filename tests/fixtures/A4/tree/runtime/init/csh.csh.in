@@ -1,0 +1,4 @@
+# Test fixture of stream A4: stand-in for A2's init/csh.csh.in (ENV phase only).
+set _mu2edaq_rt='@RT@'
+if ( -r "$_mu2edaq_rt/csh.d/10-path.csh" ) source "$_mu2edaq_rt/csh.d/10-path.csh"
+unset _mu2edaq_rt

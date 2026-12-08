@@ -1,0 +1,5 @@
+# Managed by mu2edaq-bootstrap (stub API 1). Do not edit: put changes in ~/.mu2edaq/local/
+# Test fixture of stream A4 (stand-in for A2's home/login).
+if ( $?_mu2edaq_csh_ok ) then
+  if ( -r "$home/.mu2edaq/current/init/login.csh" ) source "$home/.mu2edaq/current/init/login.csh"
+endif

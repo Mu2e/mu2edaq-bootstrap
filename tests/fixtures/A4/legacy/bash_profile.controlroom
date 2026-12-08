@@ -1,0 +1,8 @@
+# .bash_profile (test fixture of stream A4: legacy file with the controlroom block)
+if [ -f ~/.bashrc ]; then
+    . ~/.bashrc
+fi
+
+# >>> mu2edaq-controlroom >>>
+export PATH="$HOME/controlroom/bin:$PATH"
+# <<< mu2edaq-controlroom <<<

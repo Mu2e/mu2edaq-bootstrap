@@ -1,0 +1,4 @@
+# Managed by mu2edaq-bootstrap (stub API 1). Do not edit: put changes in ~/.ssh/config.local
+IgnoreUnknown GSSAPIKeyExchange,WarnWeakCrypto,UseKeychain,GSSAPIRenewalForcesRekey
+Include ~/.ssh/config.local
+Include ~/.mu2edaq/current/ssh/config

@@ -1,0 +1,3 @@
+# Managed by mu2edaq-bootstrap (stub API 1). Do not edit: put changes in ~/.mu2edaq/local/
+# Test fixture of stream A4 (stand-in for A2's home/logout). Never kdestroy.
+if ( -r "$home/.mu2edaq/local/logout.csh" ) source "$home/.mu2edaq/local/logout.csh"

@@ -1,0 +1,6 @@
+# Managed by mu2edaq-bootstrap (stub API 1). Do not edit: put changes in ~/.gitconfig.local
+# Test fixture of stream A4 (stand-in for A6's home/gitconfig.in).
+[core]
+	pager = less
+[include]
+	path = @HOME@/.gitconfig.local

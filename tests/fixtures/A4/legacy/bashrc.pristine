@@ -1,0 +1,5 @@
+# .bashrc (test fixture of stream A4: a "pristine legacy" file listed in legacy-fingerprints.tsv)
+if [ -f /etc/bashrc ]; then
+    . /etc/bashrc
+fi
+alias ll='ls -l'

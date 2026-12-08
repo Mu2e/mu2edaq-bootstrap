@@ -1,0 +1,14 @@
+# Managed by mu2edaq-bootstrap (stub API 1). Do not edit: put changes in ~/.mu2edaq/local/
+# Test fixture of stream A4 (stand-in for A2's home/cshrc).
+if ( ! $?_mu2edaq_rc ) then
+  set _mu2edaq_rc=1
+  if ( -r "$home/.mu2edaq/current/init/csh.csh" && ! -e "$home/.mu2edaq/disable" ) then
+    if ( $?prompt ) then
+      source "$home/.mu2edaq/current/init/csh.csh"
+    else
+      source "$home/.mu2edaq/current/init/csh.csh" >& /dev/null
+    endif
+    set _mu2edaq_csh_ok=1
+  endif
+  unset _mu2edaq_rc
+endif

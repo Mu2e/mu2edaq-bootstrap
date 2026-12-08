@@ -1,0 +1,47 @@
+#!/bin/sh
+# Test fixture of stream A4: an ACCEPTING stand-in for A5's runtime/libexec/mu2edaq-verify-tag.
+#
+# Contract (INTERFACES 7, 11): mu2edaq-verify-tag CLONE TAG --pinned FILE [--keys FILE]...
+# prints "ok <fpr>" and exits 0, or prints "reject <reason>" and exits 6. Usage errors exit 2.
+#
+# This stub applies rules 1 (strict vX.Y.Z), 2 (annotated tag, tag header = ref name), 3
+# (VERSION = tag without v) and 5 (the signer is in the pinned list) with git; rule 4 (the GPG
+# signature) is replaced by a fixed signer: $STUB_SIGNER_FPR (default 0123...4567).
+# Test controls: STUB_VERIFY_LOG (append "argv: ..." lines), STUB_VERIFY_SLEEP (seconds).
+if [ -n "${STUB_VERIFY_LOG:-}" ]; then
+  {
+    printf 'argv:'
+    printf ' %s' "$@"
+    printf '\n'
+  } >>"$STUB_VERIFY_LOG"
+fi
+[ $# -ge 4 ] || { echo "usage: mu2edaq-verify-tag CLONE TAG --pinned FILE [--keys FILE]..." >&2; exit 2; }
+clone=$1
+tag=$2
+shift 2
+pinned=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --pinned) pinned=${2:-}; shift 2 || exit 2 ;;
+    --keys) [ -r "${2:-}" ] || { echo "keys file not readable: ${2:-}" >&2; exit 2; }; shift 2 || exit 2 ;;
+    *) echo "unknown argument $1" >&2; exit 2 ;;
+  esac
+done
+[ -r "$pinned" ] || { echo "pinned file not readable" >&2; exit 2; }
+if [ -n "${STUB_VERIFY_SLEEP:-}" ]; then sleep "$STUB_VERIFY_SLEEP"; fi
+fpr=${STUB_SIGNER_FPR:-0123456789ABCDEF0123456789ABCDEF01234567}
+GIT_CONFIG_NOSYSTEM=1
+export GIT_CONFIG_NOSYSTEM
+case $tag in
+  v*.*.*) ;;
+  *) echo "reject name"; exit 6 ;;
+esac
+case ${tag#v} in *[!0-9.]* | *..* | .* | *.) echo "reject name"; exit 6 ;; esac
+[ "$(git -C "$clone" cat-file -t "refs/tags/$tag" 2>/dev/null)" = tag ] || { echo "reject lightweight"; exit 6; }
+name=$(git -C "$clone" cat-file tag "refs/tags/$tag" 2>/dev/null | sed -n 's/^tag //p' | head -n 1)
+[ "$name" = "$tag" ] || { echo "reject name-mismatch"; exit 6; }
+version=$(git -C "$clone" show "$tag^{commit}:VERSION" 2>/dev/null | head -n 1)
+[ "v$version" = "$tag" ] || { echo "reject version-mismatch"; exit 6; }
+grep -qx "$fpr" "$pinned" || { echo "reject unpinned"; exit 6; }
+echo "ok $fpr"
+exit 0
