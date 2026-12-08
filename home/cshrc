@@ -1,0 +1,95 @@
+# Managed by mu2edaq-bootstrap (stub API 1). Do not edit: put changes in ~/.mu2edaq/local/
+#
+# ~/.cshrc for tcsh. Every csh invocation reads it after /etc/csh.cshrc: terminals, and also
+# scp, sftp, rsync, "ssh host cmd" and csh scripts. Contract: docs/INTERFACES.md section 3
+# (stub API 1, frozen for 1.x); docs/DESIGN.md B.3 and B.12.
+#
+#  - Builtins only, in the idioms verified on tcsh 6.21, 6.22 and 6.24: block ifs (a one-line
+#    if expands its whole line before testing), $%VAR for emptiness, switch on $VAR:q (a "$VAR"
+#    holding a newline aborts tcsh), ">> /dev/stderr" (">" fails under noclobber and truncates
+#    a log file), and no "!" before a word (history substitution in interactive shells).
+#  - Kill switches, first match wins: MU2EDAQ_DOTFILES_DISABLE non-empty and not 0 (env);
+#    ~/.mu2edaq/disable (file); ~/.mu2edaq/disable.<short host> (host-file); the entry file
+#    ~/.mu2edaq/current/init/csh.csh is unreadable (no-runtime).
+#  - Safe mode: ~/.local/bin is prepended, ~/bin and ~/.mu2edaq/current/bin are appended (each
+#    only if missing), and interactive shells print one line on stderr.
+#  - Normal mode sources the entry file; a non-interactive shell sources it with stdin from
+#    /dev/null and its output discarded, so it prints nothing and cannot eat the caller's input.
+#    _mu2edaq_csh_ok then tells ~/.login (and ~/.logout) that the runtime ran.
+#  - Interactive means $?prompt and a terminal on stdin (-t 0). tcsh also sets prompt when it
+#    reads commands from a pipe ("echo cmd | ssh host" into a tcsh login shell): that is not
+#    interactive, so it gets the silent path.
+if (! $?_mu2edaq_rc) then
+  if ($?home) then
+    if ($%home != 0) then
+      set _mu2edaq_rc=1
+      set _mu2edaq_safe=""
+      set _mu2edaq_safe_i=0
+      if ($?prompt) then
+        if (-t 0) set _mu2edaq_safe_i=1
+      endif
+      if ($?MU2EDAQ_DOTFILES_DISABLE) then
+        if ($%MU2EDAQ_DOTFILES_DISABLE != 0) then
+          switch ($MU2EDAQ_DOTFILES_DISABLE:q)
+            case 0:
+              breaksw
+            default:
+              set _mu2edaq_safe=env
+              breaksw
+          endsw
+        endif
+      endif
+      if ($%_mu2edaq_safe == 0) then
+        if (-e "$home/.mu2edaq/disable") set _mu2edaq_safe=file
+      endif
+      if ($%_mu2edaq_safe == 0) then
+        if ($?HOST) then
+          set _mu2edaq_safe_h=$HOST:ar:q
+          if ($%_mu2edaq_safe_h != 0) then
+            if (-e "$home/.mu2edaq/disable.$_mu2edaq_safe_h") set _mu2edaq_safe=host-file
+          endif
+        endif
+      endif
+      if ($%_mu2edaq_safe == 0) then
+        if (! -r "$home/.mu2edaq/current/init/csh.csh") set _mu2edaq_safe=no-runtime
+      endif
+      if ($%_mu2edaq_safe != 0) then
+        if ($?path) then
+          set _mu2edaq_safe_p=($path:q)
+          set _mu2edaq_safe_chg=0
+          set _mu2edaq_safe_a="$home/.local/bin"
+          set _mu2edaq_safe_hit=0
+          foreach _mu2edaq_safe_d ($_mu2edaq_safe_p:q)
+            if ($_mu2edaq_safe_d:q == $_mu2edaq_safe_a:q) set _mu2edaq_safe_hit=1
+          end
+          if ($_mu2edaq_safe_hit == 0) then
+            set _mu2edaq_safe_p=($_mu2edaq_safe_a:q $_mu2edaq_safe_p:q)
+            set _mu2edaq_safe_chg=1
+          endif
+          foreach _mu2edaq_safe_a ("$home/bin" "$home/.mu2edaq/current/bin")
+            set _mu2edaq_safe_hit=0
+            foreach _mu2edaq_safe_d ($_mu2edaq_safe_p:q)
+              if ($_mu2edaq_safe_d:q == $_mu2edaq_safe_a:q) set _mu2edaq_safe_hit=1
+            end
+            if ($_mu2edaq_safe_hit == 0) then
+              set _mu2edaq_safe_p=($_mu2edaq_safe_p:q $_mu2edaq_safe_a:q)
+              set _mu2edaq_safe_chg=1
+            endif
+          end
+          if ($_mu2edaq_safe_chg == 1) set path=($_mu2edaq_safe_p:q)
+        endif
+        if ($_mu2edaq_safe_i == 1) then
+          echo "mu2edaq-dotfiles: SAFE MODE ($_mu2edaq_safe): system defaults only; run mu2edaq-dotfiles doctor" >> /dev/stderr
+        endif
+      else
+        if ($_mu2edaq_safe_i == 1) then
+          source "$home/.mu2edaq/current/init/csh.csh"
+        else
+          source "$home/.mu2edaq/current/init/csh.csh" < /dev/null >& /dev/null
+        endif
+        set _mu2edaq_csh_ok=1
+      endif
+      unset _mu2edaq_rc _mu2edaq_safe _mu2edaq_safe_*
+    endif
+  endif
+endif

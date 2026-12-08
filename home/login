@@ -1,0 +1,28 @@
+# Managed by mu2edaq-bootstrap (stub API 1). Do not edit: put changes in ~/.mu2edaq/local/
+#
+# ~/.login for tcsh login shells, read after ~/.cshrc. Contract: docs/INTERFACES.md section 3
+# (stub API 1, frozen for 1.x); docs/DESIGN.md B.2 and B.12. Builtins only.
+# It sources ~/.mu2edaq/current/init/login.csh only when ~/.cshrc ran the runtime in normal
+# mode (_mu2edaq_csh_ok; never in safe mode). login.csh re-applies the ENV phase and, in an
+# interactive shell, runs the login TAIL. A non-interactive login shell (su - -c, or a login
+# shell that reads its commands from a pipe) sources it with stdin from /dev/null and its
+# output discarded. Interactive means $?prompt and a terminal on stdin, as in ~/.cshrc.
+if (! $?_mu2edaq_rc) then
+  if ($?_mu2edaq_csh_ok) then
+    if ($?home) then
+      if (-r "$home/.mu2edaq/current/init/login.csh") then
+        set _mu2edaq_rc=1
+        set _mu2edaq_safe_i=0
+        if ($?prompt) then
+          if (-t 0) set _mu2edaq_safe_i=1
+        endif
+        if ($_mu2edaq_safe_i == 1) then
+          source "$home/.mu2edaq/current/init/login.csh"
+        else
+          source "$home/.mu2edaq/current/init/login.csh" < /dev/null >& /dev/null
+        endif
+        unset _mu2edaq_rc _mu2edaq_safe_i
+      endif
+    endif
+  endif
+endif

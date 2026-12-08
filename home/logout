@@ -1,0 +1,54 @@
+# Managed by mu2edaq-bootstrap (stub API 1). Do not edit: put changes in ~/.mu2edaq/local/
+#
+# ~/.logout for tcsh login shells, read when they exit. Contract: docs/INTERFACES.md section 3
+# (stub API 1, frozen for 1.x). Builtins only.
+# It sources only ~/.mu2edaq/current/init/logout.csh, which sources only
+# ~/.mu2edaq/local/logout.csh. It never runs kdestroy (D18): the private caches outlive the
+# login for tmux and nohup; "mu2edaq-dotfiles doctor --clean-caches" removes stale ones.
+# Nothing runs when ~/.cshrc did not run the runtime (_mu2edaq_csh_ok), or when a kill switch is
+# set now (MU2EDAQ_DOTFILES_DISABLE, ~/.mu2edaq/disable, ~/.mu2edaq/disable.<short host>).
+# Without a terminal on stdin the file is sourced silently, with stdin from /dev/null.
+if (! $?_mu2edaq_rc) then
+  if ($?_mu2edaq_csh_ok) then
+    if ($?home) then
+      set _mu2edaq_rc=1
+      set _mu2edaq_safe=""
+      if ($?MU2EDAQ_DOTFILES_DISABLE) then
+        if ($%MU2EDAQ_DOTFILES_DISABLE != 0) then
+          switch ($MU2EDAQ_DOTFILES_DISABLE:q)
+            case 0:
+              breaksw
+            default:
+              set _mu2edaq_safe=env
+              breaksw
+          endsw
+        endif
+      endif
+      if ($%_mu2edaq_safe == 0) then
+        if (-e "$home/.mu2edaq/disable") set _mu2edaq_safe=file
+      endif
+      if ($%_mu2edaq_safe == 0) then
+        if ($?HOST) then
+          set _mu2edaq_safe_h=$HOST:ar:q
+          if ($%_mu2edaq_safe_h != 0) then
+            if (-e "$home/.mu2edaq/disable.$_mu2edaq_safe_h") set _mu2edaq_safe=host-file
+          endif
+        endif
+      endif
+      if ($%_mu2edaq_safe == 0) then
+        if (-r "$home/.mu2edaq/current/init/logout.csh") then
+          set _mu2edaq_safe_i=0
+          if ($?prompt) then
+            if (-t 0) set _mu2edaq_safe_i=1
+          endif
+          if ($_mu2edaq_safe_i == 1) then
+            source "$home/.mu2edaq/current/init/logout.csh"
+          else
+            source "$home/.mu2edaq/current/init/logout.csh" < /dev/null >& /dev/null
+          endif
+        endif
+      endif
+      unset _mu2edaq_rc _mu2edaq_safe _mu2edaq_safe_*
+    endif
+  endif
+endif
