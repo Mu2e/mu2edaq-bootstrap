@@ -35,6 +35,21 @@ Files
                           (config/packages.yaml). A ref of "-" (TBD) means "not released yet".
   kerberos-principals.txt One group (service) principal per line
                           (config/kerberos-principals.yaml).
+  ssh-classes.tsv         sshclass, fragments (config/host-classes.yaml ssh_fragments). The
+                          fragments are ssh/config.d/<name>.conf names without ".conf", comma-
+                          separated, in the order the installer concatenates them into the
+                          release's ssh/config. sshclass is column 3 of hostclass.tsv.
+  ssh-expectations.tsv    sshclass, dest, keyword, value (config/ssh-expectations.yaml): what
+                          "ssh -G -F <config> <dest> true" must print for keyword (the trailing
+                          command keeps OpenSSH from warning about a missing terminal). One
+                          row per keyword; the rows of one dest are adjacent. Boolean values
+                          are yes/no, and ssh may print them as true/false. proxyjump "none"
+                          means no proxyjump line. A keyword the local ssh never prints is
+                          unknown to that ssh build and is skipped.
+  legacy-fingerprints.tsv sha256, installed_as, source, path, commit, date
+                          (share/legacy-fingerprints.json): the pristine legacy login files. A
+                          replaced ~/<installed_as> whose sha256 is listed with that same
+                          installed_as is pristine legacy, anything else is hand-edited.
 
 TSV conventions
   - One record per line, fields separated by exactly one TAB; no header and no comments.

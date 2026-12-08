@@ -9,3 +9,8 @@ ssh_class:
   mgr: shared
   alpha-class: alpha
   other: shared
+# ssh fragments (stream A6): keys unsorted (ssh-classes.tsv is sorted), one fragment shared by
+# both ssh classes, the list order is the concatenation order.
+ssh_fragments:
+  shared: [00-base, 20-shared]
+  alpha:  [00-base, 20-shared, 30-alpha]

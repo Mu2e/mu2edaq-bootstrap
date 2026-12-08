@@ -19,3 +19,30 @@ ssh_class:
   mc1-gateway: mc1
   gateway: gateway
   teststand: teststand
+# ssh/config.d fragments per ssh class (INTERFACES 13; stream A6). Rendered to
+# runtime/generated/ssh-classes.tsv; the installer concatenates them, in this ascending order, into
+# the release's ssh/config. ssh keeps the first value it reads for each option, so the live mgr-01
+# options (10-mgr01-live) come before every route. Each 20-routes-* fragment documents the routes
+# of its class; every ssh/config.d fragment must be selected by at least one class.
+ssh_fragments:
+  mc2:
+    - 00-ignore-unknown
+    - 10-mgr01-live
+    - 20-routes-mc2
+    - 40-mc1-workers-via-g2gateway
+    - 50-ierc-teststands-via-gateway
+  mc1:
+    - 00-ignore-unknown
+    - 10-mgr01-live
+    - 20-routes-mc1
+    - 50-ierc-teststands-via-gateway
+  gateway:
+    - 00-ignore-unknown
+    - 10-mgr01-live
+    - 20-routes-gateway
+    - 40-mc1-workers-via-g2gateway
+  teststand:
+    - 00-ignore-unknown
+    - 10-mgr01-live
+    - 20-routes-teststand
+    - 40-mc1-workers-via-g2gateway

@@ -1,0 +1,6 @@
+alpha	box-a1	proxyjump	none
+alpha	box-b1.example.org	gssapidelegatecredentials	no
+alpha	box-b1.example.org	port	22
+alpha	box-b1.example.org	proxyjump	jump@gw.example.org
+shared	box-z1	gssapidelegatecredentials	no
+shared	box-z1	proxyjump	none

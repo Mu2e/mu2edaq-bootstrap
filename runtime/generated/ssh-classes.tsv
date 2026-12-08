@@ -1,0 +1,4 @@
+gateway	00-ignore-unknown,10-mgr01-live,20-routes-gateway,40-mc1-workers-via-g2gateway
+mc1	00-ignore-unknown,10-mgr01-live,20-routes-mc1,50-ierc-teststands-via-gateway
+mc2	00-ignore-unknown,10-mgr01-live,20-routes-mc2,40-mc1-workers-via-g2gateway,50-ierc-teststands-via-gateway
+teststand	00-ignore-unknown,10-mgr01-live,20-routes-teststand,40-mc1-workers-via-g2gateway

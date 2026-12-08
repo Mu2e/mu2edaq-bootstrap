@@ -1,0 +1,148 @@
+# What the managed ssh configuration must do, per ssh class (INTERFACES 13; stream A6).
+#
+# Each row is {class, dest, expect: {keyword: value}}:
+#   class   an ssh class: column 3 of runtime/generated/hostclass.tsv (mc2, mc1, gateway, teststand)
+#   dest    the host name given to ssh (lower case; short names and FQDNs behave differently)
+#   expect  lower-case keywords as "ssh -G" prints them, with the value it must print:
+#             user, hostname, port, proxyjump, gssapiauthentication, gssapidelegatecredentials,
+#             gssapikeyexchange, pubkeyauthentication, warnweakcrypto
+# Evaluate a row with
+#     ssh -G -F <config> <dest> true
+# The trailing command matters: without one, OpenSSH 9.9 and 10.x print "Pseudo-terminal will not
+# be allocated because stdin is not a terminal." on stderr when stdin is not a terminal. stderr
+# must be EMPTY (otsdaq and DAQInterface treat any ssh stderr as an error). Comparison rules:
+#   - yes/no values also match true/false (OpenSSH 8.9 and later print some booleans that way);
+#   - proxyjump "none" means that ssh -G prints no proxyjump (and no proxycommand) line: direct;
+#   - a keyword that the local ssh never prints is unknown to that build and is skipped
+#     (warnweakcrypto before OpenSSH 10.1; gssapikeyexchange without the GSSAPI patch, e.g. macOS).
+#
+# Rendered to runtime/generated/ssh-expectations.tsv for the install smoke test and
+# "mu2edaq-dotfiles status" (POSIX sh). tests/shell/test_A6_ssh.py runs every row against each
+# class's concatenated fragments, alone and through ~/.ssh/config, and requires that every Host
+# block of every class is exercised here. Values are quoted: YAML would read yes/no as booleans.
+expectations:
+  # ---- mc2: mu2e-mgr-01 and the MC-2 hosts on its NFS home ---------------------------------------
+  # Live mgr-01 options (10-mgr01-live).
+  - {class: mc2, dest: mu2e-cfo-01, expect: {warnweakcrypto: "no", gssapidelegatecredentials: "no", proxyjump: none}}
+  - {class: mc2, dest: mu2e-cfo-01-data.fnal.gov, expect: {warnweakcrypto: "no", gssapiauthentication: "no", gssapikeyexchange: "no", pubkeyauthentication: "yes", gssapidelegatecredentials: "no"}}
+  - {class: mc2, dest: mu2e-trk-01-data, expect: {gssapiauthentication: "no", gssapikeyexchange: "no", pubkeyauthentication: "yes", gssapidelegatecredentials: "no", warnweakcrypto: "no", proxyjump: none}}
+  - {class: mc2, dest: mu2e-trk-01.fnal.gov, expect: {gssapidelegatecredentials: "no", warnweakcrypto: "no", proxyjump: none}}
+  - {class: mc2, dest: 10.226.1.10, expect: {warnweakcrypto: "no", proxyjump: none}}
+  - {class: mc2, dest: calo-01, expect: {hostname: mu2e-calo-01}}
+  - {class: mc2, dest: calo-02, expect: {hostname: mu2e-calo-02}}
+  - {class: mc2, dest: calo-03, expect: {hostname: mu2e-calo-03}}
+  - {class: mc2, dest: calo-04, expect: {hostname: mu2e-calo-04}}
+  - {class: mc2, dest: calo-05, expect: {hostname: mu2e-calo-05}}
+  - {class: mc2, dest: calo-06, expect: {hostname: mu2e-calo-06}}
+  - {class: mc2, dest: calo-07, expect: {hostname: mu2e-calo-07}}
+  - {class: mc2, dest: calo-08, expect: {hostname: mu2e-calo-08}}
+  - {class: mc2, dest: calo-09, expect: {hostname: mu2e-calo-09}}
+  - {class: mc2, dest: calo-10, expect: {hostname: mu2e-calo-10}}
+  - {class: mc2, dest: calo-11, expect: {hostname: mu2e-calo-11}}
+  - {class: mc2, dest: calo-12, expect: {hostname: mu2e-calo-12, proxyjump: none}}
+  # Direct inside MC-2 (20-routes-mc2), one host per MC-2 group, and the gateways.
+  - {class: mc2, dest: mu2e-mgr-01, expect: {proxyjump: none, gssapidelegatecredentials: "no", warnweakcrypto: "no"}}
+  - {class: mc2, dest: mu2e-dl-01.fnal.gov, expect: {proxyjump: none, gssapidelegatecredentials: "no"}}
+  - {class: mc2, dest: mu2e-dcs-01, expect: {proxyjump: none, gssapidelegatecredentials: "no"}}
+  - {class: mc2, dest: mu2e-calo-08, expect: {proxyjump: none, gssapidelegatecredentials: "no"}}
+  - {class: mc2, dest: mu2e-crv-01, expect: {proxyjump: none, gssapidelegatecredentials: "no"}}
+  - {class: mc2, dest: mu2e-stm-01, expect: {proxyjump: none, gssapidelegatecredentials: "no"}}
+  - {class: mc2, dest: mu2e-worker-01, expect: {proxyjump: none, gssapidelegatecredentials: "no"}}
+  - {class: mc2, dest: mu2egateway01.fnal.gov, expect: {proxyjump: none, warnweakcrypto: "no"}}
+  - {class: mc2, dest: g2gateway01.fnal.gov, expect: {proxyjump: none, warnweakcrypto: "no"}}
+  - {class: mc2, dest: mu2edaq-gateway.fnal.gov, expect: {proxyjump: none, warnweakcrypto: "no"}}
+  # MC-1 workers through g2gateway01 as mu2eshift (40); their data names stay direct.
+  - {class: mc2, dest: mu2e-mc1-worker-05, expect: {proxyjump: mu2eshift@g2gateway01.fnal.gov, gssapidelegatecredentials: "no", warnweakcrypto: "no"}}
+  - {class: mc2, dest: mu2e-mc1-worker-18.fnal.gov, expect: {proxyjump: mu2eshift@g2gateway01.fnal.gov}}
+  - {class: mc2, dest: mu2e-mc1-worker-05-data, expect: {proxyjump: none, pubkeyauthentication: "yes"}}
+  # MC-1 consoles direct: UNVERIFIED from MC-2, confirmed live by S-01/S-04 (20-routes-mc2).
+  - {class: mc2, dest: mu2e-mc1-cr-01, expect: {proxyjump: none, gssapidelegatecredentials: "no"}}
+  - {class: mc2, dest: mu2e-mc1-cr-04.fnal.gov, expect: {proxyjump: none}}
+  # IERC test stands through mu2edaq-gateway (50).
+  - {class: mc2, dest: mu2edaq04, expect: {proxyjump: mu2edaq-gateway.fnal.gov}}
+  - {class: mc2, dest: mu2edaq22.fnal.gov, expect: {proxyjump: mu2edaq-gateway.fnal.gov, warnweakcrypto: "no"}}
+
+  # ---- mc1: MC-1 workers, consoles and g2gateway01 -----------------------------------------------
+  - {class: mc1, dest: mu2e-cfo-01, expect: {warnweakcrypto: "no", gssapidelegatecredentials: "no", proxyjump: none}}
+  - {class: mc1, dest: mu2e-cfo-01-data.fnal.gov, expect: {warnweakcrypto: "no", gssapiauthentication: "no", gssapikeyexchange: "no", pubkeyauthentication: "yes", gssapidelegatecredentials: "no"}}
+  - {class: mc1, dest: mu2e-trk-01-data, expect: {gssapiauthentication: "no", gssapikeyexchange: "no", pubkeyauthentication: "yes", gssapidelegatecredentials: "no", warnweakcrypto: "no", proxyjump: none}}
+  - {class: mc1, dest: mu2e-trk-01.fnal.gov, expect: {gssapidelegatecredentials: "no", warnweakcrypto: "no", proxyjump: none}}
+  - {class: mc1, dest: 10.226.1.10, expect: {warnweakcrypto: "no", proxyjump: none}}
+  - {class: mc1, dest: calo-01, expect: {hostname: mu2e-calo-01}}
+  - {class: mc1, dest: calo-02, expect: {hostname: mu2e-calo-02}}
+  - {class: mc1, dest: calo-03, expect: {hostname: mu2e-calo-03}}
+  - {class: mc1, dest: calo-04, expect: {hostname: mu2e-calo-04}}
+  - {class: mc1, dest: calo-05, expect: {hostname: mu2e-calo-05}}
+  - {class: mc1, dest: calo-06, expect: {hostname: mu2e-calo-06}}
+  - {class: mc1, dest: calo-07, expect: {hostname: mu2e-calo-07}}
+  - {class: mc1, dest: calo-08, expect: {hostname: mu2e-calo-08}}
+  - {class: mc1, dest: calo-09, expect: {hostname: mu2e-calo-09}}
+  - {class: mc1, dest: calo-10, expect: {hostname: mu2e-calo-10}}
+  - {class: mc1, dest: calo-11, expect: {hostname: mu2e-calo-11}}
+  - {class: mc1, dest: calo-12, expect: {hostname: mu2e-calo-12, proxyjump: none}}
+  # Direct inside MC-1 (20-routes-mc1): no jump to the workers, even on g2gateway01 itself.
+  - {class: mc1, dest: mu2e-mc1-worker-05, expect: {proxyjump: none, gssapidelegatecredentials: "no", warnweakcrypto: "no"}}
+  - {class: mc1, dest: mu2e-mc1-worker-18.fnal.gov, expect: {proxyjump: none}}
+  - {class: mc1, dest: mu2e-mc1-cr-01, expect: {proxyjump: none}}
+  - {class: mc1, dest: g2gateway01.fnal.gov, expect: {proxyjump: none, warnweakcrypto: "no"}}
+  - {class: mc1, dest: mu2e-mgr-01, expect: {proxyjump: none}}
+  # IERC test stands through mu2edaq-gateway (50).
+  - {class: mc1, dest: mu2edaq04, expect: {proxyjump: mu2edaq-gateway.fnal.gov}}
+  - {class: mc1, dest: mu2edaq13.fnal.gov, expect: {proxyjump: mu2edaq-gateway.fnal.gov}}
+  - {class: mc1, dest: mu2edaq-gateway.fnal.gov, expect: {proxyjump: none, warnweakcrypto: "no"}}
+
+  # ---- gateway: mu2egateway01-03 and mu2edaq-gateway ---------------------------------------------
+  - {class: gateway, dest: mu2e-cfo-01, expect: {warnweakcrypto: "no", gssapidelegatecredentials: "no", proxyjump: none}}
+  - {class: gateway, dest: mu2e-cfo-01-data.fnal.gov, expect: {warnweakcrypto: "no", gssapiauthentication: "no", gssapikeyexchange: "no", pubkeyauthentication: "yes", gssapidelegatecredentials: "no"}}
+  - {class: gateway, dest: mu2e-trk-01-data, expect: {gssapiauthentication: "no", gssapikeyexchange: "no", pubkeyauthentication: "yes", gssapidelegatecredentials: "no", warnweakcrypto: "no", proxyjump: none}}
+  - {class: gateway, dest: mu2e-trk-01.fnal.gov, expect: {gssapidelegatecredentials: "no", warnweakcrypto: "no", proxyjump: none}}
+  - {class: gateway, dest: 10.226.1.10, expect: {warnweakcrypto: "no", proxyjump: none}}
+  - {class: gateway, dest: calo-01, expect: {hostname: mu2e-calo-01}}
+  - {class: gateway, dest: calo-02, expect: {hostname: mu2e-calo-02}}
+  - {class: gateway, dest: calo-03, expect: {hostname: mu2e-calo-03}}
+  - {class: gateway, dest: calo-04, expect: {hostname: mu2e-calo-04}}
+  - {class: gateway, dest: calo-05, expect: {hostname: mu2e-calo-05}}
+  - {class: gateway, dest: calo-06, expect: {hostname: mu2e-calo-06}}
+  - {class: gateway, dest: calo-07, expect: {hostname: mu2e-calo-07}}
+  - {class: gateway, dest: calo-08, expect: {hostname: mu2e-calo-08}}
+  - {class: gateway, dest: calo-09, expect: {hostname: mu2e-calo-09}}
+  - {class: gateway, dest: calo-10, expect: {hostname: mu2e-calo-10}}
+  - {class: gateway, dest: calo-11, expect: {hostname: mu2e-calo-11}}
+  - {class: gateway, dest: calo-12, expect: {hostname: mu2e-calo-12, proxyjump: none}}
+  # MC-2 hosts and MC-1 consoles direct (20-routes-gateway).
+  - {class: gateway, dest: mu2e-mgr-01, expect: {proxyjump: none, gssapidelegatecredentials: "no"}}
+  - {class: gateway, dest: mu2e-mc1-cr-01, expect: {proxyjump: none}}
+  - {class: gateway, dest: g2gateway01.fnal.gov, expect: {proxyjump: none, warnweakcrypto: "no"}}
+  # MC-1 workers through g2gateway01 as mu2eshift (40).
+  - {class: gateway, dest: mu2e-mc1-worker-05, expect: {proxyjump: mu2eshift@g2gateway01.fnal.gov}}
+  - {class: gateway, dest: mu2e-mc1-worker-18.fnal.gov, expect: {proxyjump: mu2eshift@g2gateway01.fnal.gov}}
+  # IERC test stands direct: mu2edaq-gateway is in this class (no 50).
+  - {class: gateway, dest: mu2edaq04, expect: {proxyjump: none}}
+  - {class: gateway, dest: mu2edaq22.fnal.gov, expect: {proxyjump: none}}
+
+  # ---- teststand: the IERC test stands mu2edaq<digits> --------------------------------------------
+  - {class: teststand, dest: mu2e-cfo-01, expect: {warnweakcrypto: "no", gssapidelegatecredentials: "no", proxyjump: none}}
+  - {class: teststand, dest: mu2e-cfo-01-data.fnal.gov, expect: {warnweakcrypto: "no", gssapiauthentication: "no", gssapikeyexchange: "no", pubkeyauthentication: "yes", gssapidelegatecredentials: "no"}}
+  - {class: teststand, dest: mu2e-trk-01-data, expect: {gssapiauthentication: "no", gssapikeyexchange: "no", pubkeyauthentication: "yes", gssapidelegatecredentials: "no", warnweakcrypto: "no", proxyjump: none}}
+  - {class: teststand, dest: mu2e-trk-01.fnal.gov, expect: {gssapidelegatecredentials: "no", warnweakcrypto: "no", proxyjump: none}}
+  - {class: teststand, dest: 10.226.1.10, expect: {warnweakcrypto: "no", proxyjump: none}}
+  - {class: teststand, dest: calo-01, expect: {hostname: mu2e-calo-01}}
+  - {class: teststand, dest: calo-02, expect: {hostname: mu2e-calo-02}}
+  - {class: teststand, dest: calo-03, expect: {hostname: mu2e-calo-03}}
+  - {class: teststand, dest: calo-04, expect: {hostname: mu2e-calo-04}}
+  - {class: teststand, dest: calo-05, expect: {hostname: mu2e-calo-05}}
+  - {class: teststand, dest: calo-06, expect: {hostname: mu2e-calo-06}}
+  - {class: teststand, dest: calo-07, expect: {hostname: mu2e-calo-07}}
+  - {class: teststand, dest: calo-08, expect: {hostname: mu2e-calo-08}}
+  - {class: teststand, dest: calo-09, expect: {hostname: mu2e-calo-09}}
+  - {class: teststand, dest: calo-10, expect: {hostname: mu2e-calo-10}}
+  - {class: teststand, dest: calo-11, expect: {hostname: mu2e-calo-11}}
+  - {class: teststand, dest: calo-12, expect: {hostname: mu2e-calo-12, proxyjump: none}}
+  # Test stands and their gateway direct (20-routes-teststand).
+  - {class: teststand, dest: mu2edaq04, expect: {proxyjump: none}}
+  - {class: teststand, dest: mu2edaq13.fnal.gov, expect: {proxyjump: none, warnweakcrypto: "no"}}
+  - {class: teststand, dest: mu2edaq-gateway.fnal.gov, expect: {proxyjump: none, warnweakcrypto: "no"}}
+  - {class: teststand, dest: mu2e-mgr-01, expect: {proxyjump: none}}
+  # MC-1 workers through g2gateway01 as mu2eshift (40).
+  - {class: teststand, dest: mu2e-mc1-worker-05, expect: {proxyjump: mu2eshift@g2gateway01.fnal.gov}}
+  - {class: teststand, dest: g2gateway01.fnal.gov, expect: {proxyjump: none, warnweakcrypto: "no"}}

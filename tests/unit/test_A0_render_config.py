@@ -1,7 +1,10 @@
 """Stream A0: tools/render-config.py (config/*.yaml -> runtime/generated/).
 
 Golden output, --check, determinism, option precedence and input validation. Hermetic: the
-renderer runs on copies of tests/fixtures/A0/config in pytest's tmp_path.
+renderer runs on copies of tests/fixtures/A0/config in pytest's tmp_path. Since contract 1.1
+(stream A6) the fixture tree also holds ssh/config.d and share/legacy-fingerprints.json, which the
+renderer finds next to the config directory; the A6 outputs are tested further in
+tests/unit/test_A6_render_config.py.
 
 Regenerate the golden files after an intended change with
     A0_UPDATE_GOLDEN=1 python3 -m pytest tests/unit/test_A0_render_config.py -k golden
@@ -23,21 +26,32 @@ import a0_helpers as h  # noqa: E402
 EXPECTED_FILES = sorted([
     "README", "accounts.tsv", "config.csh", "config.sh", "env.csh", "env.sh", "hostclass.tsv",
     "hostgroups.csh", "hostgroups.sh", "kerberos-principals.txt", "packages.tsv", "people.tsv",
-    "secrets.tsv", "tools.tsv",
+    "secrets.tsv", "tools.tsv", "ssh-classes.tsv", "ssh-expectations.tsv",
+    "legacy-fingerprints.tsv",
 ])
 TSV_COLUMNS = {
     "hostclass.tsv": 3, "accounts.tsv": 4, "people.tsv": 3, "secrets.tsv": 4, "tools.tsv": 8,
-    "packages.tsv": 6,
+    "packages.tsv": 6, "ssh-classes.tsv": 2, "ssh-expectations.tsv": 4,
+    "legacy-fingerprints.tsv": 6,
 }
+# The non-YAML inputs (stream A6), found by the renderer next to the config directory.
+FIXTURE_TREE = h.FIXTURE_CONFIG.parent
+TREE_INPUTS = ("ssh", "share")
 
 
 def _files(d: Path):
     return {p.name: p.read_bytes() for p in sorted(d.iterdir())}
 
 
+def _copy_tree_inputs(dest_parent: Path) -> None:
+    for name in TREE_INPUTS:
+        shutil.copytree(str(FIXTURE_TREE / name), str(dest_parent / name))
+
+
 def _copy_config(tmp_path: Path) -> Path:
     dest = tmp_path / "config"
     shutil.copytree(str(h.FIXTURE_CONFIG), str(dest))
+    _copy_tree_inputs(tmp_path)
     return dest
 
 
@@ -132,6 +146,7 @@ def test_deterministic_and_independent_of_yaml_mapping_order(tmp_path):
     rules, patterns) is meaningful and is kept."""
     cfg = tmp_path / "reordered"
     cfg.mkdir()
+    _copy_tree_inputs(tmp_path)
 
     def reverse(node):
         if isinstance(node, dict):
@@ -208,7 +223,8 @@ def test_tsv_shape(gen_dir):
             assert "TBD" not in fields, (name, line)
     rows = (gen_dir / "hostclass.tsv").read_text().splitlines()
     assert rows[-1].split("\t")[0] == "*", "the default class row comes last"
-    for name in ("accounts.tsv", "people.tsv", "secrets.tsv", "tools.tsv", "packages.tsv"):
+    for name in ("accounts.tsv", "people.tsv", "secrets.tsv", "tools.tsv", "packages.tsv",
+                 "ssh-classes.tsv", "ssh-expectations.tsv", "legacy-fingerprints.tsv"):
         keys = [l.split("\t")[0] for l in (gen_dir / name).read_text().splitlines()]
         assert keys == sorted(keys), name
 

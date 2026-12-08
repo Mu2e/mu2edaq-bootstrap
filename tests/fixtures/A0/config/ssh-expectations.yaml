@@ -1,0 +1,6 @@
+# A0/A6 test fixture: rows and keywords unsorted on purpose (ssh-expectations.tsv is sorted), an
+# integer value (port), and proxyjump none (direct).
+expectations:
+  - {class: shared, dest: box-z1, expect: {proxyjump: none, gssapidelegatecredentials: "no"}}
+  - {class: alpha, dest: box-b1.example.org, expect: {proxyjump: "jump@gw.example.org", port: 22, gssapidelegatecredentials: "no"}}
+  - {class: alpha, dest: box-a1, expect: {proxyjump: none}}
