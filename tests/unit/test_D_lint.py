@@ -127,21 +127,45 @@ def test_python39_grammar_and_imports(name):
         assert "from __future__ import annotations" in source
 
 
+RUNTIME_PROBE = r"""
+import json, os, sys, sysconfig
+sys.path.insert(0, sys.argv[1])
+names = getattr(sys, "stdlib_module_names", None)
+dirs = {os.path.realpath(sysconfig.get_paths()[k]) for k in ("stdlib", "platstdlib")}  # before the snapshot
+before = set(sys.modules)
+import mu2edaq_bootstrap.report.cli
+report = {}
+for mod in sorted(set(sys.modules) - before):
+    top = mod.split(".")[0]
+    if top in report:
+        continue
+    origin = getattr(sys.modules.get(top), "__file__", None) or "built-in"
+    if names is not None:
+        kind = "stdlib" if top in names else "other"
+    elif origin == "built-in" or top in sys.builtin_module_names:
+        kind = "stdlib"
+    else:
+        path = os.path.realpath(origin)
+        inside = any(path.startswith(d + os.sep) for d in dirs)
+        kind = "stdlib" if inside and "site-packages" not in path and "dist-packages" not in path else "other"
+    report[top] = [kind, origin]
+print(json.dumps(report))
+"""
+
+
 def test_runtime_imports_are_stdlib_or_yaml():
-    probe = ("import json, sys; sys.path.insert(0, sys.argv[1]); before = set(sys.modules); "
-             "import mu2edaq_bootstrap.report.cli; "
-             "print(json.dumps(sorted({m.split('.')[0] for m in set(sys.modules) - before})))")
-    proc = subprocess.run([sys.executable, "-c", probe, str(REPO / "src")], stdout=subprocess.PIPE,
+    """Import the CLI in a fresh interpreter; every newly loaded top-level module is stdlib or PyYAML
+    (classified by name on Python >= 3.10, by location on 3.9, as in tests/unit/test_B_imports.py)."""
+    proc = subprocess.run([sys.executable, "-c", RUNTIME_PROBE, str(REPO / "src")], stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, timeout=60)
     assert proc.returncode == 0, proc.stderr
-    loaded = set(json.loads(proc.stdout))
-    names = getattr(sys, "stdlib_module_names", None)
-    if names is None:
-        pytest.skip("sys.stdlib_module_names needs Python 3.10")
+    report = json.loads(proc.stdout)
+    assert "yaml" in report and "mu2edaq_bootstrap" in report
     # PyYAML's libyaml binding is compiled with Cython, which registers file-less pseudo-modules
-    others = {m for m in loaded if m not in names and m not in ("yaml", "_yaml", "mu2edaq_bootstrap")
-              and m != "cython_runtime" and not m.startswith("_cython")}
-    assert others == set()
+    others = {top: origin for top, (kind, origin) in report.items()
+              if kind != "stdlib" and top not in ("yaml", "_yaml", "mu2edaq_bootstrap")
+              and not (origin == "built-in" and (top == "cython_runtime" or top.startswith("_cython_")))}
+    assert others == {}
 
 
 def test_html_assets_are_self_contained():
