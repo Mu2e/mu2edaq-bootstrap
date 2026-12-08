@@ -557,10 +557,13 @@ df_timeout() {
     # that forks, before a pending trap can run, so no TERM can leave the sleep orphaned
     # (a variable assigned after the fork could). ": &" first makes sure $! never names
     # the parent's command. fd 8 is closed so that the watchdog holds no caller pipe.
+    # The trap uses KILL, not TERM: a TERM that reaches the freshly forked sleep before it
+    # has reset the inherited trap handler and exec'd is swallowed as a pending trap flag,
+    # which exec then discards, leaving the sleep orphaned. KILL cannot be caught.
     (
       _df_to_fired=0
       : &
-      trap 'kill "$!" 2>/dev/null; exit "$_df_to_fired"' TERM
+      trap 'kill -KILL "$!" 2>/dev/null; exit "$_df_to_fired"' TERM
       sleep "$_df_to_s" &
       wait "$!"
       _df_to_fired=1
