@@ -1,0 +1,25 @@
+# Managed by mu2edaq-bootstrap (stub API 1). Do not edit: put changes in ~/.mu2edaq/local/
+# shellcheck shell=sh
+#
+# ~/.bash_profile: read by bash login shells (ssh logins, su -, bash -l, tmux panes, GNOME and xrdp
+# session start). It only runs ~/.bashrc, which holds the kill switches and starts the login
+# environment (docs/INTERFACES.md section 3). If ~/.bashrc is missing it applies the safe-mode
+# PATH itself. POSIX sh, builtins only, silent unless interactive.
+if [ -z "${_mu2edaq_rc:-}" ] && [ -n "${HOME:-}" ]; then
+  if [ -f "$HOME/.bashrc" ] && [ -r "$HOME/.bashrc" ]; then
+    # shellcheck source=/dev/null
+    command . "$HOME/.bashrc" || :
+  else
+    _mu2edaq_rc=1
+    case :${PATH:-}: in *":$HOME/.local/bin:"*) ;; *) PATH=$HOME/.local/bin${PATH:+:$PATH} ;; esac
+    for _mu2edaq_d in "$HOME/bin" "$HOME/.mu2edaq/current/bin"; do
+      case :${PATH:-}: in *":$_mu2edaq_d:"*) ;; *) PATH=${PATH:+$PATH:}$_mu2edaq_d ;; esac
+    done
+    export PATH
+    case $- in
+      *i*) printf 'mu2edaq-dotfiles: SAFE MODE (%s): system defaults only; run mu2edaq-dotfiles doctor\n' \
+        no-bashrc >&2 ;;
+    esac
+    unset _mu2edaq_rc _mu2edaq_d
+  fi
+fi

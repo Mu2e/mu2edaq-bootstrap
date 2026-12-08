@@ -1,0 +1,55 @@
+# Managed by mu2edaq-bootstrap (stub API 1). Do not edit: put changes in ~/.mu2edaq/local/
+# shellcheck shell=sh
+#
+# ~/.bashrc: read by interactive non-login bash, by the bash that sshd starts for "ssh host cmd",
+# scp, sftp and rsync, and by every bash login through ~/.bash_profile. POSIX sh, builtins only,
+# silent unless interactive (docs/INTERFACES.md section 3). The login environment itself is
+# ~/.mu2edaq/current/init/bash.sh.
+#
+# Kill switches, first match wins: MU2EDAQ_DOTFILES_DISABLE (not empty, not 0) in the environment;
+# "MU2EDAQ_DOTFILES_DISABLE=1" in the ssh command line; ~/.mu2edaq/disable;
+# ~/.mu2edaq/disable.<short hostname>; a missing runtime. Safe mode keeps the system defaults.
+# Recovery: ssh -t ACCOUNT@HOST 'MU2EDAQ_DOTFILES_DISABLE=1 exec bash -l', then
+# mu2edaq-dotfiles doctor.
+# shellcheck source=/dev/null
+[ -f /etc/bashrc ] && . /etc/bashrc
+if [ -z "${_mu2edaq_rc:-}" ] && [ -n "${HOME:-}" ]; then
+  _mu2edaq_rc=1
+  _mu2edaq_safe=
+  case ${MU2EDAQ_DOTFILES_DISABLE:-} in '' | 0) ;; *) _mu2edaq_safe='env' ;; esac
+  if [ -z "$_mu2edaq_safe" ]; then
+    # shellcheck disable=SC3028
+    case ${BASH_EXECUTION_STRING:-} in *MU2EDAQ_DOTFILES_DISABLE=1*) _mu2edaq_safe='cmdline' ;; esac
+  fi
+  if [ -z "$_mu2edaq_safe" ] && [ -e "$HOME/.mu2edaq/disable" ]; then
+    _mu2edaq_safe='file'
+  fi
+  # shellcheck disable=SC3028
+  _mu2edaq_h=${HOSTNAME:-}
+  _mu2edaq_h=${_mu2edaq_h%%.*}
+  if [ -z "$_mu2edaq_safe" ] && [ -n "$_mu2edaq_h" ] && [ -e "$HOME/.mu2edaq/disable.$_mu2edaq_h" ]; then
+    _mu2edaq_safe='host-file'
+  fi
+  if [ -z "$_mu2edaq_safe" ]; then
+    if [ ! -f "$HOME/.mu2edaq/current/init/bash.sh" ] || [ ! -r "$HOME/.mu2edaq/current/init/bash.sh" ]; then
+      _mu2edaq_safe='no-runtime'
+    fi
+  fi
+  if [ -n "$_mu2edaq_safe" ]; then
+    case :${PATH:-}: in *":$HOME/.local/bin:"*) ;; *) PATH=$HOME/.local/bin${PATH:+:$PATH} ;; esac
+    for _mu2edaq_d in "$HOME/bin" "$HOME/.mu2edaq/current/bin"; do
+      case :${PATH:-}: in *":$_mu2edaq_d:"*) ;; *) PATH=${PATH:+$PATH:}$_mu2edaq_d ;; esac
+    done
+    export PATH
+    case $- in
+      *i*) printf 'mu2edaq-dotfiles: SAFE MODE (%s): system defaults only; run mu2edaq-dotfiles doctor\n' \
+        "$_mu2edaq_safe" >&2 ;;
+    esac
+  else
+    case $- in
+      *i*) command . "$HOME/.mu2edaq/current/init/bash.sh" || : ;;
+      *) command . "$HOME/.mu2edaq/current/init/bash.sh" </dev/null >/dev/null 2>&1 || : ;;
+    esac
+  fi
+  unset _mu2edaq_rc _mu2edaq_safe _mu2edaq_h _mu2edaq_d
+fi

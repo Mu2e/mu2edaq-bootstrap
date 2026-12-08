@@ -1,0 +1,34 @@
+# Managed by mu2edaq-bootstrap (stub API 1). Do not edit: put changes in ~/.mu2edaq/local/
+# shellcheck shell=sh
+#
+# ~/.bash_logout: read when a bash login shell exits. It only runs
+# ~/.mu2edaq/current/init/bash_logout.sh, which only sources ~/.mu2edaq/local/logout.sh
+# (docs/INTERFACES.md section 3). It never destroys Kerberos tickets (D18): tmux and nohup
+# children keep theirs, and mu2edaq-dotfiles doctor --clean-caches removes stale caches.
+# Any kill switch (see ~/.bashrc) skips it. POSIX sh, builtins only, silent unless interactive.
+if [ -z "${_mu2edaq_rc:-}" ] && [ -n "${HOME:-}" ]; then
+  _mu2edaq_rc=1
+  _mu2edaq_safe=
+  case ${MU2EDAQ_DOTFILES_DISABLE:-} in '' | 0) ;; *) _mu2edaq_safe='env' ;; esac
+  if [ -z "$_mu2edaq_safe" ]; then
+    # shellcheck disable=SC3028
+    case ${BASH_EXECUTION_STRING:-} in *MU2EDAQ_DOTFILES_DISABLE=1*) _mu2edaq_safe='cmdline' ;; esac
+  fi
+  if [ -z "$_mu2edaq_safe" ] && [ -e "$HOME/.mu2edaq/disable" ]; then
+    _mu2edaq_safe='file'
+  fi
+  # shellcheck disable=SC3028
+  _mu2edaq_h=${HOSTNAME:-}
+  _mu2edaq_h=${_mu2edaq_h%%.*}
+  if [ -z "$_mu2edaq_safe" ] && [ -n "$_mu2edaq_h" ] && [ -e "$HOME/.mu2edaq/disable.$_mu2edaq_h" ]; then
+    _mu2edaq_safe='host-file'
+  fi
+  if [ -z "$_mu2edaq_safe" ] && [ -f "$HOME/.mu2edaq/current/init/bash_logout.sh" ] &&
+    [ -r "$HOME/.mu2edaq/current/init/bash_logout.sh" ]; then
+    case $- in
+      *i*) command . "$HOME/.mu2edaq/current/init/bash_logout.sh" || : ;;
+      *) command . "$HOME/.mu2edaq/current/init/bash_logout.sh" </dev/null >/dev/null 2>&1 || : ;;
+    esac
+  fi
+  unset _mu2edaq_rc _mu2edaq_safe _mu2edaq_h
+fi
