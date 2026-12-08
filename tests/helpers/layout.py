@@ -22,6 +22,7 @@ import functools
 import hashlib
 import json
 import os
+import pty
 import re
 import select
 import shutil
@@ -850,7 +851,8 @@ def run_pty(kind, home, script, env=None, timeout=20, login=False):
     interrupt a foreground command, let the command itself print a marker and expect that
     before sending ``"\\x03"``.
 
-    The shell starts in its own session with the pty as controlling terminal (24x200), cwd
+    The pair comes from ``pty.openpty()``; the shell is started with subprocess (no fork of
+    the Python interpreter) in its own session with the pty as controlling terminal (24x200), cwd
     ``home``, environment ``shell_env(home, env, term="xterm")`` (TERM=xterm unless ``env``
     sets it, so terminal-gated code such as the update prompt is active). ``login=True``
     (extension) starts a login shell: ``-l`` for the sh family, argv[0] ``-tcsh`` for tcsh.
@@ -871,7 +873,7 @@ def run_pty(kind, home, script, env=None, timeout=20, login=False):
         argv.append("-i")
     merged_env = dict(env or {})
     child_env = shell_env(home, merged_env, term="xterm")
-    master, slave = os.openpty()
+    master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 200, 0, 0))
     start = time.monotonic()
     deadline = start + timeout
