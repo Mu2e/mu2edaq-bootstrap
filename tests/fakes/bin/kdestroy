@@ -1,0 +1,36 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+# Fake MIT kdestroy (recording shim). Contract: tests/fakes/README.md. Owner: stream E.
+# Default: removes the fake FILE: cache named by -c, else $KRB5CCNAME, else FILE:/tmp/krb5cc_<uid>.
+# -A destroys only that cache too (FILE caches have no collection); assert on argv to forbid -A.
+SHIM_NAME=kdestroy
+SHIM_UNAME=KDESTROY
+case $0 in */*) _shim_here=${0%/*} ;; *) _shim_here=. ;; esac
+# shellcheck source=../lib/shim.sh
+. "$_shim_here/../lib/shim.sh"
+# shellcheck source=../lib/krb5.sh
+. "$SHIM_LIBDIR/krb5.sh"
+shim_begin "$@"
+
+cache=
+OPTIND=1
+while getopts ':Aqc:p:' opt; do
+  case $opt in
+    c) cache=$OPTARG ;;
+    :) shim_die 2 "kdestroy: option requires an argument -- '$OPTARG'" ;;
+    \?)
+      printf "kdestroy: invalid option -- '%s'\n" "$OPTARG" >&2
+      shim_die 2 'Usage: kdestroy [-A] [-q] [-c cache_name] [-p princ_name]' ;;
+    *) ;;
+  esac
+done
+
+krb_resolve_cc "$cache"
+if [ -n "$krb_cc_file" ] && [ -f "$krb_cc_file" ]; then
+  rm -f -- "$krb_cc_file"
+  exit 0
+fi
+if [ "$krb_cc_type" = FILE ]; then
+  printf 'kdestroy: No credentials cache found while destroying cache\n' >&2
+fi
+exit 0

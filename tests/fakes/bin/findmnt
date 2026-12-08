@@ -1,0 +1,16 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+# Fake findmnt (recording shim). Contract: tests/fakes/README.md. Owner: stream E.
+# On a fake fleet host: the mount holding a path (-T/--target), from $FAKE_FLEET.
+# Otherwise the real findmnt (rc 127 where there is none, e.g. macOS).
+SHIM_NAME=findmnt
+SHIM_UNAME=FINDMNT
+case $0 in */*) _shim_here=${0%/*} ;; *) _shim_here=. ;; esac
+# shellcheck source=../lib/shim.sh
+. "$_shim_here/../lib/shim.sh"
+shim_begin "$@"
+
+if shim_in_fleet; then
+  shim_fleet findmnt "$@"
+fi
+shim_exec_real findmnt "$@"

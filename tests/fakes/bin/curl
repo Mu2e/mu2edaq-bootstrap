@@ -1,0 +1,126 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+# Fake curl (recording shim). Contract: tests/fakes/README.md. Owner: stream E.
+# Response, first match wins: canned SHIM_CURL_{RC,STDOUT_FILE,STDERR_FILE} (stdout honours
+# -o/--output); SHIM_CURL_URL_MAP lines "glob<TAB>body-file[<TAB>rc]" (body "-" = none: empty
+# fields collapse because tab is IFS white space); file:// URLs and --version go to the real
+# curl; otherwise "Failed to connect" with rc 7 (no network in tests).
+# Stdin given as "-" to -K/--config, -d/--data*, or -T is consumed; SHIM_CURL_STDIN_FILE keeps a copy.
+SHIM_NAME=curl
+SHIM_UNAME=CURL
+case $0 in */*) _shim_here=${0%/*} ;; *) _shim_here=. ;; esac
+# shellcheck source=../lib/shim.sh
+. "$_shim_here/../lib/shim.sh"
+shim_record "$@"
+shim_sleep
+
+out_file='' url='' silent=0 show_err=0 reads_stdin=0
+for arg in "$@"; do
+  case $arg in --version|-V) shim_find_real curl && exec "$_shim_real" --version
+    printf 'curl 7.76.1 (mu2edaq fake)\n'; exit 0 ;; esac
+done
+while [ $# -gt 0 ]; do
+  arg=$1
+  shift
+  case $arg in
+    --) if [ $# -gt 0 ] && [ -z "$url" ]; then url=$1; fi; break ;;
+    --output|--config|--data|--data-raw|--data-binary|--data-urlencode|--upload-file|--url)
+      val=${1:-}
+      if [ $# -gt 0 ]; then shift; fi
+      case $arg in
+        --output) out_file=$val ;;
+        --url) url=$val ;;
+        *) case $val in -|@-) reads_stdin=1 ;; esac ;;
+      esac ;;
+    --output=*) out_file=${arg#*=} ;;
+    --url=*) url=${arg#*=} ;;
+    --config=-|--data=@-|--data-binary=@-|--data-raw=@-) reads_stdin=1 ;;
+    --silent) silent=1 ;;
+    --show-error) show_err=1 ;;
+    --connect-timeout|--max-time|--delegation|--header|--request|--user|--write-out|--cacert|--capath|\
+    --cert|--key|--retry|--retry-delay|--retry-max-time|--resolve|--proxy|--user-agent|--referer|--cookie|\
+    --cookie-jar|--form|--form-string|--range|--interface|--limit-rate|--max-filesize|--noproxy|\
+    --dump-header|--stderr|--trace|--trace-ascii|--oauth2-bearer|--unix-socket|--proto|--proto-redir|\
+    --expect100-timeout|--keepalive-time|--cert-type|--key-type|--pass|--ciphers|--max-redirs|--json)
+      if [ $# -gt 0 ]; then shift; fi ;;
+    --*) ;;
+    -?*)
+      flags=${arg#-}
+      while [ -n "$flags" ]; do
+        flag=${flags%"${flags#?}"}
+        flags=${flags#?}
+        case $flag in
+          s) silent=1 ;;
+          S) show_err=1 ;;
+          o|K|d|T|X|H|u|w|m|A|e|b|c|F|E|r|x|U|y|Y|z|C|t|Q|D)
+            if [ -n "$flags" ]; then
+              val=$flags
+            else
+              val=${1:-}
+              if [ $# -gt 0 ]; then shift; fi
+            fi
+            flags=''
+            case $flag in
+              o) out_file=$val ;;
+              K|d|T) case $val in -|@-) reads_stdin=1 ;; esac ;;
+              *) ;;
+            esac ;;
+          *) ;;
+        esac
+      done ;;
+    *) if [ -z "$url" ]; then url=$arg; fi ;;
+  esac
+done
+
+if [ "$reads_stdin" = 1 ]; then
+  if [ -n "${SHIM_CURL_STDIN_FILE:-}" ]; then cat >>"$SHIM_CURL_STDIN_FILE"; else cat >/dev/null; fi
+fi
+
+# emit FILE: the response body, to -o FILE or stdout.
+emit() {
+  if [ -n "$out_file" ] && [ "$out_file" != - ]; then
+    cat -- "$1" >"$out_file"
+  else
+    cat -- "$1"
+  fi
+}
+
+if [ -n "${SHIM_CURL_RC:-}${SHIM_CURL_STDOUT_FILE:-}${SHIM_CURL_STDERR_FILE:-}" ]; then
+  if [ -n "${SHIM_CURL_STDOUT_FILE:-}" ]; then emit "$SHIM_CURL_STDOUT_FILE" || :; fi
+  if [ -n "${SHIM_CURL_STDERR_FILE:-}" ]; then cat -- "$SHIM_CURL_STDERR_FILE" >&2 || :; fi
+  exit "${SHIM_CURL_RC:-0}"
+fi
+shim_passthrough "$@"
+
+if [ -n "${SHIM_CURL_URL_MAP:-}" ] && [ -r "${SHIM_CURL_URL_MAP:-}" ]; then
+  tab=$(printf '\t')
+  while IFS=$tab read -r pattern body rc; do
+    case $pattern in ''|'#'*) continue ;; esac
+    # shellcheck disable=SC2254 # the map holds glob patterns on purpose
+    case $url in
+      $pattern)
+        if [ -n "$body" ] && [ "$body" != - ]; then emit "$body" || :; fi
+        rc=${rc:-0}
+        if [ "$rc" != 0 ] && { [ "$silent" = 0 ] || [ "$show_err" = 1 ]; }; then
+          printf 'curl: (%s) fake error for %s\n' "$rc" "$url" >&2
+        fi
+        exit "$rc" ;;
+    esac
+  done <"$SHIM_CURL_URL_MAP"
+fi
+
+case $url in
+  file://*) shim_exec_real curl "$@" ;;
+esac
+
+rest=${url#*://}
+hostport=${rest%%/*}
+host=${hostport%:*}
+port=${hostport##*:}
+if [ "$port" = "$hostport" ]; then
+  case $url in http://*) port=80 ;; *) port=443 ;; esac
+fi
+if [ "$silent" = 0 ] || [ "$show_err" = 1 ]; then
+  printf "curl: (7) Failed to connect to %s port %s after 0 ms: Couldn't connect to server\n" "$host" "$port" >&2
+fi
+exit 7

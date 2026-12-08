@@ -1,0 +1,19 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+# Fake getent (recording shim). Contract: tests/fakes/README.md. Owner: stream E.
+# On a fake fleet host: passwd/group/hosts from $FAKE_FLEET (homes are sandbox paths).
+# Otherwise the real getent, or a pwd/grp/socket emulation where there is none (macOS).
+SHIM_NAME=getent
+SHIM_UNAME=GETENT
+case $0 in */*) _shim_here=${0%/*} ;; *) _shim_here=. ;; esac
+# shellcheck source=../lib/shim.sh
+. "$_shim_here/../lib/shim.sh"
+shim_begin "$@"
+
+if shim_in_fleet; then
+  shim_fleet getent "$@"
+fi
+if shim_find_real getent; then
+  exec "$_shim_real" "$@"
+fi
+shim_fleet getent-local "$@"

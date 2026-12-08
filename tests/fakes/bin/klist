@@ -1,0 +1,96 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+# Fake MIT klist (recording shim). Contract: tests/fakes/README.md. Owner: stream E.
+# Default: lists the fake FILE: cache; "klist: No credentials cache found" and rc 1 without one;
+# -s is silent (rc 0 only for an unexpired cache); -k [-t] [-e] lists a fake keytab; -l lists the cache.
+SHIM_NAME=klist
+SHIM_UNAME=KLIST
+case $0 in */*) _shim_here=${0%/*} ;; *) _shim_here=. ;; esac
+# shellcheck source=../lib/shim.sh
+. "$_shim_here/../lib/shim.sh"
+# shellcheck source=../lib/krb5.sh
+. "$SHIM_LIBDIR/krb5.sh"
+shim_begin "$@"
+
+mode=cache silent=0 list_all=0 show_times=0 show_enc=0
+OPTIND=1
+while getopts ':ceflAsakitKVdCn' opt; do
+  case $opt in
+    k) mode=keytab ;;
+    s) silent=1 ;;
+    l) list_all=1 ;;
+    t) show_times=1 ;;
+    e) show_enc=1 ;;
+    V) printf 'Kerberos 5 version 1.21.1\n'; exit 0 ;;
+    \?)
+      printf "klist: invalid option -- '%s'\n" "$OPTARG" >&2
+      printf 'Usage: klist [-e] [-V] [[-c] [-l] [-A] [-d] [-f] [-s] [-a [-n]]] [-k [-t] [-K]] [name]\n' >&2
+      exit 2 ;;
+    *) ;;
+  esac
+done
+shift $((OPTIND - 1))
+name=${1:-}
+
+if [ "$mode" = keytab ]; then
+  kt_name=${name:-${KRB5_KTNAME:-FILE:/etc/krb5.keytab}}
+  case $kt_name in *:*) ;; *) kt_name=FILE:$kt_name ;; esac
+  kt_file=$(krb_keytab_file "$kt_name")
+  if [ ! -r "$kt_file" ]; then
+    printf "klist: Key table file '%s' not found while starting keytab scan\n" "${kt_name#*:}" >&2
+    exit 1
+  fi
+  printf 'Keytab name: %s\n' "$kt_name"
+  if [ "$show_times" = 1 ]; then
+    printf 'KVNO Timestamp           Principal\n'
+    printf -- '---- ------------------- ------------------------------------------------------\n'
+  else
+    printf 'KVNO Principal\n'
+    printf -- '---- --------------------------------------------------------------------------\n'
+  fi
+  while read -r kvno entry; do
+    [ -n "$entry" ] || continue
+    if [ "$show_times" = 1 ]; then
+      printf '%4s 01/01/2026 00:00:00 %s' "$kvno" "$entry"
+    else
+      printf '%4s %s' "$kvno" "$entry"
+    fi
+    if [ "$show_enc" = 1 ]; then
+      printf ' (aes256-cts-hmac-sha1-96) '
+    fi
+    printf '\n'
+  done <<KEYTAB
+$(krb_keytab_entries "$kt_file")
+KEYTAB
+  exit 0
+fi
+
+krb_resolve_cc "$name"
+if ! krb_read_cc; then
+  if [ "$silent" != 1 ]; then
+    if [ "$krb_cc_type" = FILE ]; then
+      printf 'klist: No credentials cache found (filename: %s)\n' "${krb_cc_name#FILE:}" >&2
+    else
+      printf 'klist: No credentials cache found (ticket cache %s)\n' "$krb_cc_name" >&2
+    fi
+  fi
+  exit 1
+fi
+now=$(date +%s)
+if [ "$silent" = 1 ]; then
+  if [ "${krb_expires:-0}" -gt "$now" ]; then
+    exit 0
+  fi
+  exit 1
+fi
+if [ "$list_all" = 1 ]; then
+  printf '%-30s %s\n' 'Principal name' 'Cache name'
+  printf '%-30s %s\n' '--------------' '----------'
+  printf '%-30s %s\n' "$krb_principal" "$krb_cc_name"
+  exit 0
+fi
+realm=${krb_principal##*@}
+printf 'Ticket cache: %s\nDefault principal: %s\n\n' "$krb_cc_name" "$krb_principal"
+printf 'Valid starting       Expires              Service principal\n'
+printf '%s  %s  krbtgt/%s@%s\n' "$(krb_fmt_time "${krb_issued:-0}")" "$(krb_fmt_time "${krb_expires:-0}")" "$realm" "$realm"
+exit 0

@@ -1,0 +1,78 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+# Fake id (recording shim). Contract: tests/fakes/README.md. Owner: stream E.
+# Identity: the fake fleet account (FAKE_FLEET_UID/USER/GID/GROUP, set by the fake ssh and
+# runuser), else SHIM_ID_UID/SHIM_ID_USER/SHIM_ID_GID/SHIM_ID_GROUP when either of the first two is
+# set (missing parts come from the real id), else the real id.
+SHIM_NAME=id
+SHIM_UNAME=ID
+case $0 in */*) _shim_here=${0%/*} ;; *) _shim_here=. ;; esac
+# shellcheck source=../lib/shim.sh
+. "$_shim_here/../lib/shim.sh"
+shim_begin "$@"
+
+if shim_in_fleet; then
+  user=${FAKE_FLEET_USER:-root} uid=${FAKE_FLEET_UID:-0}
+  gid=${FAKE_FLEET_GID:-$uid} group=${FAKE_FLEET_GROUP:-$user}
+elif [ -n "${SHIM_ID_UID:-}${SHIM_ID_USER:-}" ]; then
+  shim_find_real id || _shim_real=''
+  user=${SHIM_ID_USER:-}
+  uid=${SHIM_ID_UID:-}
+  if [ -z "$user" ] && [ -n "$_shim_real" ]; then user=$("$_shim_real" -un); fi
+  if [ -z "$uid" ] && [ -n "$_shim_real" ]; then uid=$("$_shim_real" -u); fi
+  gid=${SHIM_ID_GID:-$uid} group=${SHIM_ID_GROUP:-$user}
+else
+  shim_exec_real id "$@"
+fi
+
+want='' names=0 operand=''
+for arg in "$@"; do
+  case $arg in
+    --user) set_want=u ;;
+    --group) set_want=g ;;
+    --groups) set_want=G ;;
+    --name) names=1; continue ;;
+    --real|--zero|--) continue ;;
+    --*) shim_die 1 "id: unrecognized option '$arg'" ;;
+    -?*)
+      flags=${arg#-}
+      while [ -n "$flags" ]; do
+        flag=${flags%"${flags#?}"}
+        flags=${flags#?}
+        case $flag in
+          u|g|G)
+            if [ -n "$want" ] && [ "$want" != "$flag" ]; then
+              shim_die 1 'id: cannot print "only" of more than one choice'
+            fi
+            want=$flag ;;
+          n) names=1 ;;
+          r|z|a) ;;
+          *) shim_die 1 "id: invalid option -- '$flag'" ;;
+        esac
+      done
+      continue ;;
+    *) operand=$arg; continue ;;
+  esac
+  if [ -n "$want" ] && [ "$want" != "$set_want" ]; then
+    shim_die 1 'id: cannot print "only" of more than one choice'
+  fi
+  want=$set_want
+done
+
+if [ -n "$operand" ] && [ "$operand" != "$user" ] && [ "$operand" != "$uid" ]; then
+  if shim_in_fleet; then
+    shim_fleet id "$@"
+  fi
+  shim_die 1 "id: '$operand': no such user"
+fi
+
+case $want in
+  u) if [ "$names" = 1 ]; then printf '%s\n' "$user"; else printf '%s\n' "$uid"; fi ;;
+  g|G) if [ "$names" = 1 ]; then printf '%s\n' "$group"; else printf '%s\n' "$gid"; fi ;;
+  *)
+    if [ "$names" = 1 ]; then
+      shim_die 1 'id: cannot print only names or real IDs in default format'
+    fi
+    printf 'uid=%s(%s) gid=%s(%s) groups=%s(%s)\n' "$uid" "$user" "$gid" "$group" "$gid" "$group" ;;
+esac
+exit 0

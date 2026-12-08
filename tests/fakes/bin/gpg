@@ -1,0 +1,20 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+# Fake gpg (recording shim). Contract: tests/fakes/README.md. Owner: stream E.
+# --version prints a GnuPG 2.3 banner; everything else fails closed (rc 2), so code that verifies
+# signatures can never pass by accident. SHIM_GPG_PASSTHROUGH=1 records and runs the real gpg.
+SHIM_NAME=gpg
+SHIM_UNAME=GPG
+case $0 in */*) _shim_here=${0%/*} ;; *) _shim_here=. ;; esac
+# shellcheck source=../lib/shim.sh
+. "$_shim_here/../lib/shim.sh"
+shim_begin "$@"
+
+for arg in "$@"; do
+  case $arg in
+    --version)
+      printf 'gpg (GnuPG) 2.3.3\nlibgcrypt 1.9.3\nHome: %s/.gnupg\n' "${HOME:-}"
+      exit 0 ;;
+  esac
+done
+shim_die 2 "gpg: fake shim: no keyring in hermetic tests (set SHIM_GPG_PASSTHROUGH=1 for the real gpg)"

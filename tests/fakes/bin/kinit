@@ -1,0 +1,74 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+# Fake MIT kinit (recording shim). Contract: tests/fakes/README.md. Owner: stream E.
+# Default: keytab mode (-k [-t KT]) checks the fake keytab; any mode writes a FILE: cache
+# (-c, else $KRB5CCNAME, else FILE:/tmp/krb5cc_<uid>) holding the principal.
+SHIM_NAME=kinit
+SHIM_UNAME=KINIT
+case $0 in */*) _shim_here=${0%/*} ;; *) _shim_here=. ;; esac
+# shellcheck source=../lib/shim.sh
+. "$_shim_here/../lib/shim.sh"
+# shellcheck source=../lib/krb5.sh
+. "$SHIM_LIBDIR/krb5.sh"
+shim_begin "$@"
+
+use_keytab=0 keytab='' cache='' principal=''
+OPTIND=1
+while getopts ':Vl:s:r:pPfFaACEvRkit:c:nS:I:T:X:q' opt; do
+  case $opt in
+    k) use_keytab=1 ;;
+    t) keytab=$OPTARG ;;
+    c) cache=$OPTARG ;;
+    :) shim_die 1 "kinit: option requires an argument -- '$OPTARG'" ;;
+    \?) shim_die 1 "kinit: invalid option -- '$OPTARG'" ;;
+    *) ;;
+  esac
+done
+shift $((OPTIND - 1))
+if [ $# -gt 0 ]; then
+  principal=$1
+fi
+realm=${SHIM_KRB5_REALM:-FNAL.GOV}
+if [ -n "$principal" ]; then
+  case $principal in *@*) ;; *) principal=$principal@$realm ;; esac
+fi
+
+if [ "$use_keytab" = 1 ]; then
+  kt_name=${keytab:-${KRB5_KTNAME:-FILE:/etc/krb5.keytab}}
+  kt_file=$(krb_keytab_file "$kt_name")
+  if [ ! -r "$kt_file" ]; then
+    shim_die 1 "kinit: Key table file '${kt_name#*FILE:}' not found while getting initial credentials"
+  fi
+  found=
+  while read -r kvno entry; do
+    : "$kvno"
+    if [ -z "$principal" ] || [ "$entry" = "$principal" ]; then
+      found=$entry
+      break
+    fi
+  done <<KEYTAB
+$(krb_keytab_entries "$kt_file")
+KEYTAB
+  if [ -z "$found" ]; then
+    shim_die 1 "kinit: Keytab contains no suitable keys for ${principal:-the default principal} while getting initial credentials"
+  fi
+  principal=$found
+else
+  if [ -z "$principal" ]; then
+    principal=${USER:-unknown}@$realm
+  fi
+  if [ -n "${SHIM_KINIT_PASSWORD:-}" ]; then
+    password=
+    IFS= read -r password || :
+    if [ "$password" != "$SHIM_KINIT_PASSWORD" ]; then
+      shim_die 1 "kinit: Password incorrect while getting initial credentials"
+    fi
+  fi
+fi
+
+krb_resolve_cc "$cache"
+if [ "$krb_cc_type" = FILE ]; then
+  krb_write_cc "$principal" "${SHIM_KINIT_LIFETIME:-86400}" ||
+    shim_die 1 "kinit: Failed to store credentials: Internal credentials cache error while getting initial credentials"
+fi
+exit 0

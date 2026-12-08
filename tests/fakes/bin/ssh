@@ -1,0 +1,14 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+# Fake ssh (recording shim). Contract: tests/fakes/README.md. Owner: stream E.
+# With $FAKE_FLEET: connects through the fake fleet and runs the remote command locally in the
+# host's sandbox (HOME rewritten, stdin relayed, 'exec /bin/sh -s' works). -G, -V and -Q run the
+# real ssh. Without $FAKE_FLEET: 'Could not resolve hostname', rc 255.
+SHIM_NAME=ssh
+SHIM_UNAME=SSH
+case $0 in */*) _shim_here=${0%/*} ;; *) _shim_here=. ;; esac
+# shellcheck source=../lib/shim.sh
+. "$_shim_here/../lib/shim.sh"
+shim_begin "$@"
+
+shim_fleet ssh "$@"

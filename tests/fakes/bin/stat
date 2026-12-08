@@ -1,0 +1,16 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+# Fake stat (recording shim). Contract: tests/fakes/README.md. Owner: stream E.
+# Extra shim (not in INTERFACES 15): on a fake fleet host, GNU 'stat -c/--printf/-f' emulated in
+# Python with the fleet's owner and inode for account homes (also on macOS); else the real stat.
+SHIM_NAME=stat
+SHIM_UNAME=STAT
+case $0 in */*) _shim_here=${0%/*} ;; *) _shim_here=. ;; esac
+# shellcheck source=../lib/shim.sh
+. "$_shim_here/../lib/shim.sh"
+shim_begin "$@"
+
+if shim_in_fleet; then
+  shim_fleet stat "$@"
+fi
+shim_exec_real stat "$@"

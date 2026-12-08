@@ -1,0 +1,32 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+# Fake hostname (recording shim). Contract: tests/fakes/README.md. Owner: stream E.
+# Host name: the fake fleet host (FAKE_FLEET_HOST, an FQDN), else SHIM_HOSTNAME_FQDN, else
+# the real hostname. Plain 'hostname' prints the FQDN, as on the DAQ hosts; -s short, -d domain.
+SHIM_NAME=hostname
+SHIM_UNAME=HOSTNAME
+case $0 in */*) _shim_here=${0%/*} ;; *) _shim_here=. ;; esac
+# shellcheck source=../lib/shim.sh
+. "$_shim_here/../lib/shim.sh"
+shim_begin "$@"
+
+if shim_in_fleet; then
+  fqdn=$FAKE_FLEET_HOST
+elif [ -n "${SHIM_HOSTNAME_FQDN:-}" ]; then
+  fqdn=$SHIM_HOSTNAME_FQDN
+else
+  shim_exec_real hostname "$@"
+fi
+short=${fqdn%%.*}
+domain=''
+case $fqdn in *.*) domain=${fqdn#*.} ;; esac
+case ${1:-} in
+  '') printf '%s\n' "$fqdn" ;;
+  -s|--short) printf '%s\n' "$short" ;;
+  -f|--fqdn|--long|-A|--all-fqdns) printf '%s\n' "$fqdn" ;;
+  -d|--domain) printf '%s\n' "$domain" ;;
+  -i|--ip-address|-I|--all-ip-addresses) printf '%s\n' "${FAKE_FLEET_IP:-${SHIM_HOSTNAME_IP:-127.0.0.1}}" ;;
+  -V|--version) printf 'hostname 3.23 (mu2edaq fake)\n' ;;
+  *) shim_die 1 "hostname: you must be root to change the host name" ;;
+esac
+exit 0

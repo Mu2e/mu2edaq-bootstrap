@@ -1,0 +1,75 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+# Fake OpenBao CLI (recording shim). Contract: tests/fakes/README.md. Owner: stream E.
+# 'bao version' prints a version. 'bao kv get [-mount=M] [-field=F] [-format=json] PATH' reads
+# $SHIM_BAO_KV_DIR/M/PATH/F (one file per field) and needs BAO_TOKEN or VAULT_TOKEN. Everything
+# else, and kv without SHIM_BAO_KV_DIR, fails like an unreachable server (rc 2).
+SHIM_NAME=bao
+SHIM_UNAME=BAO
+case $0 in */*) _shim_here=${0%/*} ;; *) _shim_here=. ;; esac
+# shellcheck source=../lib/shim.sh
+. "$_shim_here/../lib/shim.sh"
+shim_begin "$@"
+
+addr=${BAO_ADDR:-${VAULT_ADDR:-https://127.0.0.1:8200}}
+unreachable() {
+  shim_die 2 "Get \"$addr/v1/$1\": dial tcp: connect: connection refused"
+}
+case ${1:-} in
+  version|-v|--version|-version) printf 'OpenBao v2.6.6 (mu2edaq fake), built 2026-01-01T00:00:00Z\n'; exit 0 ;;
+  kv) ;;
+  *) unreachable "sys/health" ;;
+esac
+[ "${2:-}" = get ] || unreachable "sys/internal/ui/mounts"
+shift 2
+mount='' field='' format=table path=''
+while [ $# -gt 0 ]; do
+  case $1 in
+    -mount=*|--mount=*) mount=${1#*=} ;;
+    -mount|--mount) shift; mount=${1:-} ;;
+    -field=*|--field=*) field=${1#*=} ;;
+    -field|--field) shift; field=${1:-} ;;
+    -format=*|--format=*) format=${1#*=} ;;
+    -format|--format) shift; format=${1:-} ;;
+    -*) ;;
+    *) path=$1 ;;
+  esac
+  if [ $# -gt 0 ]; then shift; fi
+done
+if [ -z "$mount" ]; then
+  mount=${path%%/*}
+  path=${path#*/}
+fi
+[ -n "${SHIM_BAO_KV_DIR:-}" ] || unreachable "sys/internal/ui/mounts/$mount/$path"
+if [ -z "${BAO_TOKEN:-}${VAULT_TOKEN:-}" ]; then
+  shim_die 2 "Error making API request.
+
+URL: GET $addr/v1/$mount/data/$path
+Code: 403. Errors:
+
+* permission denied"
+fi
+dir=$SHIM_BAO_KV_DIR/$mount/$path
+[ -d "$dir" ] || shim_die 2 "No value found at $mount/data/$path"
+if [ -n "$field" ]; then
+  [ -f "$dir/$field" ] || shim_die 1 "Field \"$field\" not present in secret"
+  cat -- "$dir/$field"
+  exit 0
+fi
+if [ "$format" = json ]; then
+  printf '{"data":{"data":{'
+  sep=''
+  for f in "$dir"/*; do
+    [ -f "$f" ] || continue
+    printf '%s"%s":"%s"' "$sep" "${f##*/}" "$(sed 's/\\/\\\\/g; s/"/\\"/g' "$f" | tr -d '\n')"
+    sep=,
+  done
+  printf '}}}\n'
+  exit 0
+fi
+printf '====== Data ======\nKey    Value\n---    -----\n'
+for f in "$dir"/*; do
+  [ -f "$f" ] || continue
+  printf '%-6s %s\n' "${f##*/}" "$(cat -- "$f")"
+done
+exit 0

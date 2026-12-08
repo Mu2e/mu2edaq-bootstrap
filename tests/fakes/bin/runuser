@@ -1,0 +1,17 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+# Fake runuser (recording shim). Contract: tests/fakes/README.md. Owner: stream E.
+# On a fake fleet host as root: switches the fake identity (HOME, USER, LOGNAME, FAKE_FLEET_USER)
+# and runs the command; 'env -i' commands keep the fakes on PATH and the fleet context.
+# Otherwise: 'runuser: may not be used by non-root users', rc 1.
+SHIM_NAME=runuser
+SHIM_UNAME=RUNUSER
+case $0 in */*) _shim_here=${0%/*} ;; *) _shim_here=. ;; esac
+# shellcheck source=../lib/shim.sh
+. "$_shim_here/../lib/shim.sh"
+shim_begin "$@"
+
+if shim_in_fleet; then
+  shim_fleet runuser "$@"
+fi
+shim_die 1 "runuser: may not be used by non-root users"
