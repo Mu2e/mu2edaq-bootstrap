@@ -11,7 +11,8 @@
 #
 #  1. Knobs (INTERFACES 5): environment > ~/.mu2edaq/dotfiles.env > generated/env.csh >
 #     lib/knobs.csh. dotfiles.env is applied in interactive shells only, before everything
-#     else, because csh can parse it only through the mu2edaq-dotenv helper (a fork).
+#     else, because csh can parse it only through the mu2edaq-dotenv helper (a fork). Helper
+#     output is evaluated through lib/evalcode.csh, which refuses anything but csh statements.
 #  2. ENV phase: csh.d/[01][0-9]-*.csh, then ~/.mu2edaq/local/env.csh.
 #  3. Interactive shells only: generated/config.csh and the remaining built-in knob defaults,
 #     INSTALLED.csh, csh.d/[2-8][0-9]-*.csh, then ~/.mu2edaq/local/interactive.csh.
@@ -35,7 +36,11 @@ if ($_mu2edaq_drv_i == 1) then
   if ($?home) then
     if (-r "$home/.mu2edaq/dotfiles.env") then
       if (-x "$_mu2edaq_rt/libexec/mu2edaq-dotenv") then
-        eval "`'$_mu2edaq_rt/libexec/mu2edaq-dotenv' --csh '$home/.mu2edaq/dotfiles.env' < /dev/null`"
+        if (-r "$_mu2edaq_rt/lib/evalcode.csh") then
+          set _mu2edaq_ev_who=mu2edaq-dotenv
+          set _mu2edaq_ev_o=("`'$_mu2edaq_rt/libexec/mu2edaq-dotenv' --csh '$home/.mu2edaq/dotfiles.env' < /dev/null`")
+          source "$_mu2edaq_rt/lib/evalcode.csh"
+        endif
       endif
     endif
   endif
