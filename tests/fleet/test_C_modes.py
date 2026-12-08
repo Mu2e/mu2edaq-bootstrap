@@ -114,7 +114,8 @@ def test_preflight_failures_exit_3_without_a_run(fleet):
     fleet.ticket(hours=8)
     result = fleet.deploy("install", "--yes", "--version", "v9.9.9", "--targets", "mu2etrk@mu2e-mgr-01")
     assert result.rc == 3 and "E_TAG_MISMATCH" in result.err
-    other = cfleet.make_release_repo(fleet.tmp / "other", versions=("0.9.0",))
+    other = cfleet.make_release_repo(fleet.tmp / "other", versions=("0.9.0",),  # same tag, another commit
+                                     mutate=lambda path, version: (path / "OTHER").write_text("other\n"))
     result = fleet.deploy("install", "--yes", "--version", "v0.9.0", "--targets", "mu2etrk@mu2e-mgr-01",
                           env={"MU2EDAQ_DOTFILES_REPO_URL": str(other)})
     assert result.rc == 3 and "E_TAG_MISMATCH" in result.err and "local checkout" in result.err
