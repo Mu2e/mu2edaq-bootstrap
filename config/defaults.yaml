@@ -1,0 +1,35 @@
+# Login-time knob defaults (docs/INTERFACES.md section 5). Rendered by tools/render-config.py
+# into runtime/generated/{env,config}.{sh,csh} as "only if unset" assignments.
+# Per-account overrides: ~/.mu2edaq/dotfiles.env ; per-shell: export MU2EDAQ_DOTFILES_<KNOB>=...
+env:                      # ENV phase (every shell, builtins only)
+  PATH_PREPEND: "$HOME/.local/bin"
+  PATH_APPEND: "$HOME/bin"
+  MANPATH_PREPEND: "$HOME/.local/share/man:$HOME/man"
+interactive:              # INTERACTIVE phase and helpers
+  SKIP: ""
+  TRACE: "0"
+  BANNER: login           # login | always | never
+  KRB: "on"
+  KRB_GROUP_KINIT: login  # login | always | never          (D22 default: legacy-equivalent)
+  KRB_PURGE_SHARED: always  # always | person | never        (D22 default: legacy-equivalent)
+  KRB_KEYTAB_DIR: "$HOME/.krb5"
+  KRB_FALLBACK_KEYTAB: mu2edaq.keytab
+  KRB_PRINCIPAL: ""
+  KRB_REALM: FNAL.GOV
+  KRB_TIMEOUT: "5"
+  IDENTITY_AUTO: "on"
+  IDENTITY_BIND: tty      # tty | off                       (D23 default)
+  VAULT_ADDR: "https://mu2e-mgr-01.fnal.gov:8200"
+  VAULT_KV_MOUNT: mu2edaq
+  VAULT_AUTH_PATH: auth/kerberos/login
+  VAULT_LOGIN: "off"      # placeholder until openbao Kerberos auth is configured (D13)
+  VAULT_SECRETS: "off"    # placeholder until secrets exist under mu2edaq/secrets/ (D13)
+  VAULT_TIMEOUT: "3"
+  UPDATE_MODE: prompt     # prompt | notify | off
+  UPDATE_REMOTE: "https://github.com/Mu2e/mu2edaq-bootstrap.git"
+  UPDATE_INTERVAL_H: "24"
+  UPDATE_RETRY_H: "4"
+  PROMPT_TIMEOUT: "15"
+  SNOOZE_H: "24"
+  INTEGRITY: "on"
+  SECRETS_FILE: "$HOME/.mu2edaq/secrets.env"

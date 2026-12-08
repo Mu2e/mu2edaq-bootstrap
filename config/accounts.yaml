@@ -1,0 +1,27 @@
+# Mu2e DAQ group accounts managed by mu2edaq-bootstrap (D10). Deploy/diagnose only where the
+# account exists on a host (getent). kind: expert|shifter|subsystem|console|batch|hwtest
+# expected_on: host classes where absence is a warning (empty list = info only).
+# keytab: identity whose keytab ~/.krb5/<keytab>.keytab feeds the group kinit ("" = account name,
+#         then the KRB_FALLBACK_KEYTAB fallback).
+accounts:
+  mu2edaq:    {kind: expert,    expected_on: [mgr, mc2, mc1-worker, mc1-gateway, gateway], keytab: ""}
+  mu2eshift:  {kind: shifter,   expected_on: [mgr, mc2, mc1-worker, mc1-console, mc1-gateway, gateway], keytab: ""}
+  mu2edcs:    {kind: subsystem, expected_on: [mgr, mc2], keytab: ""}
+  mu2ecrv:    {kind: subsystem, expected_on: [mgr], keytab: ""}
+  mu2edb:     {kind: subsystem, expected_on: [mgr], keytab: ""}
+  mu2eextmon: {kind: subsystem, expected_on: [mgr], keytab: ""}
+  mu2epro:    {kind: subsystem, expected_on: [], keytab: ""}
+  mu2eraw:    {kind: subsystem, expected_on: [mgr], keytab: ""}
+  mu2estm:    {kind: subsystem, expected_on: [mgr], keytab: ""}
+  mu2etrig:   {kind: subsystem, expected_on: [mgr], keytab: ""}
+  mu2etrk:    {kind: subsystem, expected_on: [mgr], keytab: ""}
+  mu2ecalo:   {kind: subsystem, expected_on: [mgr], keytab: ""}
+  mu2ecr01:   {kind: console,   expected_on: [mgr], keytab: ""}
+  mu2ecr02:   {kind: console,   expected_on: [mgr], keytab: ""}
+  mu2ecr03:   {kind: console,   expected_on: [mgr], keytab: ""}
+  mu2ecr04:   {kind: console,   expected_on: [mgr], keytab: ""}
+  mu2ecr05:   {kind: console,   expected_on: [mgr], keytab: ""}
+  mu2ecr06:   {kind: console,   expected_on: [mgr], keytab: ""}
+  mu2ebatch:  {kind: batch,     expected_on: [mc1-worker], keytab: ""}
+  mu2ehwdev:  {kind: hwtest,    expected_on: [], keytab: ""}
+  mu2etem:    {kind: hwtest,    expected_on: [], keytab: ""}

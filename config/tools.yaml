@@ -1,0 +1,19 @@
+# Supporting tools (D8). A system copy meeting min_version always wins. method:
+#   none    - detect/report only (system package, e.g. via Puppet)
+#   tarball - user-space install: download url, verify sha256, unpack to ~/.local/opt/<name>-<version>/,
+#             symlink <bin_relpath> into ~/.local/bin.   (x86_64 Linux URLs; filled in by stream A4)
+# Never installed at login; only by `mu2edaq-dotfiles install` (packages step).
+tools:
+  git:      {required: true,  min_version: "2.31", method: none}
+  gpg:      {required: true,  min_version: "2.2",  method: none}
+  curl:     {required: true,  min_version: "7.61", method: none}
+  python3:  {required: true,  min_version: "3.9",  method: none}
+  ssh:      {required: true,  min_version: "8.0",  method: none}
+  klist:    {required: true,  min_version: "",     method: none}
+  kinit:    {required: true,  min_version: "",     method: none}
+  sha256sum: {required: true, min_version: "",     method: none}
+  tmux:     {required: false, min_version: "",     method: none}
+  tcsh:     {required: false, min_version: "",     method: none}
+  gh:       {required: false, min_version: "2.40", method: tarball, version: TBD, url: TBD, sha256: TBD, bin_relpath: TBD}
+  bao:      {required: false, min_version: "2.0",  method: tarball, version: TBD, url: TBD, sha256: TBD, bin_relpath: TBD}
+  uv:       {required: false, min_version: "0.4",  method: tarball, version: TBD, url: TBD, sha256: TBD, bin_relpath: TBD}

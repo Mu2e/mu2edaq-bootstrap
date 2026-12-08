@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mu2edaq-bootstrap"
+dynamic = ["version"]
+description = "Mu2e DAQ group-account login environment: fleet deploy and diagnostics for the signed, hash-manifested dotfiles"
+readme = "README.md"
+license = {text = "MIT"}
+requires-python = ">=3.9"
+dependencies = ["PyYAML>=5.4"]
+
+[project.optional-dependencies]
+dev = ["pytest>=7"]
+
+[project.scripts]
+mu2edaq-dotfiles-deploy = "mu2edaq_bootstrap.deploy:main"
+mu2edaq-dotfiles-report = "mu2edaq_bootstrap.report.cli:main"
+
+[tool.setuptools.dynamic]
+version = {file = "VERSION"}
+
+[tool.setuptools.packages.find]
+where = ["src"]

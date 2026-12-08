@@ -1,0 +1,19 @@
+# Python / build
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+build/
+dist/
+# local configuration and secrets: never commit
+.env
+*.local.yaml
+# operator run state and reports (contain hostnames and access posture)
+runs/
+reports/
+# editor
+*~
+.#*
+.DS_Store

@@ -1,0 +1,4 @@
+# Pinned release-signer primary-key fingerprints (40 hex, one per line, # comments).
+# Trust anchor for first installs; installed copies pin their own list (state/trust-pinned).
+# RSA-4096 release key, expires 2030-04-09
+B94450DBD9531A10F22952440C158B13A02A4BF4

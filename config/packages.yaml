@@ -1,0 +1,15 @@
+# Supporting packages installed by `mu2edaq-dotfiles install` (INTERFACES section 12) into
+# ~/.mu2edaq/packages/<name>, checked out at ref, then install_cmd run from that directory.
+# refs are pinned to released tags; TBD until the corresponding stream releases.
+packages:
+  mu2edaq-cluster-tools:
+    repo: https://github.com/Mu2e/mu2edaq-cluster-tools.git
+    ref: TBD            # tag containing the MC1-gateway/proxy_user inventory fix (stream L)
+    install_cmd: "./install.sh"
+    post_install: "mkdir -p \"$HOME/.config/mu2edaq/cluster-tools\" && cp config/mu2e_daq.yaml \"$HOME/.config/mu2edaq/cluster-tools/mu2e_daq.yaml\""
+    status_cmd: "ssh-selector --version"
+  mu2edaq-shifter-tools:
+    repo: https://github.com/Mu2e/mu2edaq-shifter-tools.git
+    ref: TBD            # v1.2.0 (stream G1: install-commands.sh)
+    install_cmd: "./install-commands.sh --yes"
+    status_cmd: "./install-commands.sh --status"

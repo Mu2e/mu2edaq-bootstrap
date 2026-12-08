@@ -1,0 +1,11 @@
+# openbao on mu2e-mgr-01 (D6, D13, D19). Placeholders: login/secrets stay off until the server-side
+# setup in docs/OPENBAO.md (kv-v2 mount "mu2edaq", Kerberos auth) has been done and verified with
+# `mu2edaq-dotfiles doctor --vault`.
+vault:
+  addr: "https://mu2e-mgr-01.fnal.gov:8200"
+  kv_mount: mu2edaq
+  auth_path: auth/kerberos/login
+  kerberos_base_path: kerberos      # mu2edaq/kerberos/<identity>  {principal, keytab_b64}
+  secrets_base_path: secrets        # mu2edaq/secrets/<account>/<name>
+  login_at_session_start: false
+  secrets_enabled: false

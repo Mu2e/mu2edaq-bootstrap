@@ -1,0 +1,5 @@
+# Optional display name / commit email for mu2e-identity <user>. Public repo: keep entries minimal
+# and only with information the person already publishes in git history. Default when absent:
+# name = <user>, email = <user>@fnal.gov
+people:
+  edcallaghan: {name: edcallaghan, email: ejc3@lbl.gov}   # carried over from the legacy ejc() function

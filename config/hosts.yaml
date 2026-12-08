@@ -1,0 +1,15 @@
+# Host groups for per-group login fragments (runtime/host.d/group-<name>.{sh,csh}); shell globs on
+# the SHORT hostname. A host may be in several groups. Rendered to runtime/generated/hostgroups.*
+groups:
+  dcs:        [mu2e-dcs-*]
+  tracker:    [mu2e-trk-*]
+  calorimeter: [mu2e-calo-*]
+  crv:        [mu2e-crv-*]
+  stm:        [mu2e-stm-*]
+  timing:     [mu2e-cfo-*]
+  daq-control: [mu2e-dl-*, mu2e-mgr-*]
+  mc2-farm:   [mu2e-worker-*]
+  mc1-farm:   [mu2e-mc1-worker-*]
+  mc1-cr:     [mu2e-mc1-cr-*]
+  gateways:   [mu2egateway*, g2gateway*, mu2edaq-gateway*]
+  teststand:  ["mu2edaq[0-9]*"]

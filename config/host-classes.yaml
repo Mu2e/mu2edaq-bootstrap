@@ -1,0 +1,21 @@
+# Host class rules (first match wins; shell-style globs on the SHORT hostname). Used by the
+# fleet tools (inventory classification) and, rendered to runtime/generated/hostclass.tsv,
+# by the installer to pick ssh fragments (INTERFACES section 13).
+classes:
+  - {class: mgr,         patterns: [mu2e-mgr-*]}
+  - {class: mc1-worker,  patterns: [mu2e-mc1-worker-*]}
+  - {class: mc1-console, patterns: [mu2e-mc1-cr-*]}
+  - {class: mc1-gateway, patterns: [g2gateway*]}
+  - {class: gateway,     patterns: [mu2egateway*, mu2edaq-gateway*]}
+  - {class: teststand,   patterns: ["mu2edaq[0-9]*"]}
+  - {class: mc2,         patterns: [mu2e-dl-*, mu2e-cfo-*, mu2e-dcs-*, mu2e-trk-*, mu2e-calo-*, mu2e-crv-*, mu2e-stm-*, mu2e-worker-*]}
+default_class: mc2
+# ssh class per host class: mgr and mc2 share mgr-01's NFS home, so they must share one ssh config.
+ssh_class:
+  mgr: mc2
+  mc2: mc2
+  mc1-worker: mc1
+  mc1-console: mc1
+  mc1-gateway: mc1
+  gateway: gateway
+  teststand: teststand

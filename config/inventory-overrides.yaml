@@ -1,0 +1,6 @@
+# Layered over mu2edaq-cluster-tools/config/mu2e_daq.yaml (which lacks the MC-1 gateways).
+add_hosts:
+  - {hostname: g2gateway01.fnal.gov, group: MC1 Gateways}
+  - {hostname: g2gateway02.fnal.gov, group: MC1 Gateways}
+exclude_hosts: []
+host_hints: {}
