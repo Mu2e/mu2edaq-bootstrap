@@ -114,7 +114,7 @@ def _matrix(mat: Mapping[str, Any]) -> List[str]:
     for row in mat["rows"]:
         group = row["group"]
         if len(group) > width:
-            group = group[: width - 1] + "~"
+            group = group[: width - 1] + "+"  # "~" is a matrix symbol
         cells = [row["cells"].get(a, " ") for a in accounts]
         out.append(("  %-*s  " % (width, group)) + " ".join(cells).rstrip())
     return out

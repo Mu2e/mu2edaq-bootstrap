@@ -50,7 +50,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .. import __version__
+from ..access import access_order
 from ..accounts import AccountsError, load_accounts
+from ..executor import Limits
 from ..inventory import Host, Inventory, InventoryError, find_inventory, load_host_classes, load_inventory
 from ..selectors import SelectionError, add_arguments, select
 from ..settings import FLEET_DEFAULTS, Option, SettingsError, describe, load_settings, standard_paths
@@ -290,6 +292,12 @@ def _collect(ns: argparse.Namespace, settings: Any, run: RunInfo, accounts: Dict
         targets = [_new_target(host_info(t.host), t.account, accounts) for t in selected]
         root_mode = False
 
+    try:  # configuration mistakes are usage errors, found before any session starts
+        Limits.from_settings(settings)
+        for host in inv_hosts.values():
+            access_order(host, _LocalSettings(settings, run.access) if ns.local else settings)
+    except (TypeError, ValueError) as exc:
+        raise UsageError(str(exc))
     if not ns.skip_release_check:
         _releases(run, settings)
     else:

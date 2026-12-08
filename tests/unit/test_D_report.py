@@ -237,6 +237,7 @@ def test_checks_limit_the_report(env, tmp_path):
     (["--from-dir", "OFFLINE1", "--fail-on", "sometimes"], "invalid choice"),
     (["--from-dir", "OFFLINE1", "--run-id", "a b"], "--run-id"),
     (["--from-dir", "OFFLINE1", "--ssh-probe-dest", "-oProxyCommand=x"], "--ssh-probe-dest"),
+    (["--from-dir", "OFFLINE1", "--access", "sometimes"], "invalid choice"),
 ])
 def test_usage_errors_exit_64(env, args, message):
     args = [a.replace("OFFLINE1", str(OFFLINE / "run1")) for a in args]
@@ -244,6 +245,20 @@ def test_usage_errors_exit_64(env, args, message):
     assert rc == 64, (stdout, stderr)
     assert message in stderr
     assert stdout == ""
+
+
+def test_configuration_errors_exit_64_before_any_session(env, tmp_path):
+    inventory = d.write_inventory(tmp_path / "inv.yaml", [("mu2e-mgr-01.fnal.gov", "DAQ Control", None)])
+    base = ["--inventory", inventory, "--source", d.STUB_TREE, "--skip-release-check", "--hosts", "mu2e-mgr-01"]
+    for extra, message in ((["--per-jump", "9"], "per_jump must be at most 8"),
+                           (["--parallel", "0"], "Limits.total must be a positive integer")):
+        rc, stdout, stderr = report(env, *(base + extra))
+        assert rc == 64 and message in stderr, (extra, stderr)
+    (Path(env["HOME"]) / ".config" / "mu2edaq" / "bootstrap").mkdir(parents=True)
+    (Path(env["HOME"]) / ".config" / "mu2edaq" / "bootstrap" / "fleet.yaml").write_text(
+        "access_order:\n  mgr: [login, sudo]\n")
+    rc, stdout, stderr = report(env, *base)
+    assert rc == 64 and "unknown access mode 'sudo'" in stderr, stderr
 
 
 def test_version_and_help(env):
