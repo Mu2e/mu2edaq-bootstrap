@@ -1,0 +1,40 @@
+{
+  "absent": false,
+  "account": "mu2edaq",
+  "attempts": [
+    {
+      "login": "mu2edaq",
+      "mode": "login",
+      "rc": null,
+      "reach": "timeout",
+      "secs": 30.0
+    }
+  ],
+  "collected_at": null,
+  "collector": {
+    "mode": null,
+    "run": "fixture",
+    "via": "ssh"
+  },
+  "error": null,
+  "expected": false,
+  "facts": {},
+  "host": {
+    "class": "teststand",
+    "fqdn": "mu2edaq04.fnal.gov",
+    "groups": [
+      "Test Stand"
+    ],
+    "jump": null,
+    "jump_user": null,
+    "short": "mu2edaq04"
+  },
+  "key": "mu2edaq@mu2edaq04.fnal.gov",
+  "kind": null,
+  "payload_rc": null,
+  "reach": "timeout",
+  "schema": "mu2edaq-dotfiles/report-raw/1",
+  "status": null,
+  "status_rc": null,
+  "stderr": ""
+}

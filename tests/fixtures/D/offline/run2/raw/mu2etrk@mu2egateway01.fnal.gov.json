@@ -1,0 +1,269 @@
+{
+  "absent": false,
+  "account": "mu2etrk",
+  "attempts": [
+    {
+      "login": "mu2etrk",
+      "mode": "login",
+      "rc": 0,
+      "reach": "ok",
+      "secs": 1.0
+    }
+  ],
+  "collected_at": "2026-12-08T15:10:00Z",
+  "collector": {
+    "mode": "login",
+    "run": "fixture",
+    "via": "ssh"
+  },
+  "error": null,
+  "expected": false,
+  "facts": {},
+  "host": {
+    "class": "gateway",
+    "fqdn": "mu2egateway01.fnal.gov",
+    "groups": [
+      "Gateways"
+    ],
+    "jump": null,
+    "jump_user": null,
+    "short": "mu2egateway01"
+  },
+  "key": "mu2etrk@mu2egateway01.fnal.gov",
+  "kind": null,
+  "payload_rc": 0,
+  "reach": "ok",
+  "schema": "mu2edaq-dotfiles/report-raw/1",
+  "status": {
+    "account": "mu2etrk",
+    "backups": {
+      "bytes": 4096,
+      "count": 1,
+      "latest": "20261208T150405Z"
+    },
+    "clone": {
+      "detached": true,
+      "head": "2222222222222222222222222222222222222222",
+      "ok": true,
+      "origin": "https://github.com/Mu2e/mu2edaq-bootstrap.git",
+      "present": true,
+      "tag": "v0.9.1"
+    },
+    "collected_at": "2026-12-08T15:10:00Z",
+    "commit": "2222222222222222222222222222222222222222",
+    "exit_code": 0,
+    "git": {
+      "gh": {
+        "hosts_yml": false,
+        "present": true,
+        "version": "2.104.0"
+      },
+      "gitconfig_managed": true,
+      "use_config_only": true,
+      "user_block": false,
+      "version": "2.52.1"
+    },
+    "home": "/home/mu2etrk",
+    "home_id": null,
+    "home_stat": {
+      "exists": true,
+      "fs_source": "/dev/mapper/almalinux-home",
+      "fs_target": "/home",
+      "fs_type": "xfs",
+      "inode": 1342177403,
+      "mode": "0750",
+      "owner": "mu2etrk",
+      "owner_ok": true,
+      "owner_uid": 47001,
+      "writable": true
+    },
+    "host": "mu2egateway01.fnal.gov",
+    "host_class": "gateway",
+    "installed": true,
+    "installed_at": "2026-12-08T15:04:05Z",
+    "installed_by": "unknown@mu2egateway01",
+    "integrity": {
+      "manifest_sha256_ok": true,
+      "missing": [],
+      "modified": [],
+      "status": "clean",
+      "unexpected": []
+    },
+    "issues": [],
+    "kerberos": {
+      "ccache": {
+        "default": "FILE:/tmp/krb5cc_55438",
+        "private_count": 1,
+        "shared_has_person": false,
+        "shared_present": false,
+        "stale_count": 0
+      },
+      "k5login": {
+        "duplicates": 0,
+        "malformed": 0,
+        "mode": "0644",
+        "owner_ok": true,
+        "present": true,
+        "principals_count": 12
+      },
+      "keytab": {
+        "dir": "/home/mu2etrk/.krb5",
+        "expected": "mu2etrk.keytab",
+        "files": [
+          {
+            "mode": "0600",
+            "name": "mu2etrk.keytab",
+            "owner_ok": true,
+            "principals": [
+              "mu2etrk/mu2edaq/mu2e.fnal.gov@FNAL.GOV"
+            ],
+            "unknown": 0
+          }
+        ],
+        "present": true
+      }
+    },
+    "legacy": {
+      "controlroom_block": [],
+      "files": [],
+      "helpers": []
+    },
+    "lock": {
+      "check": {
+        "age_s": null,
+        "owner": null,
+        "state": "free"
+      },
+      "install": {
+        "age_s": null,
+        "owner": null,
+        "state": "free"
+      },
+      "staging": []
+    },
+    "packages": {
+      "packages": [
+        {
+          "name": "mu2edaq-shifter-tools",
+          "present": true,
+          "rc": 0,
+          "ref": "t01.02.00",
+          "status": "clean"
+        }
+      ],
+      "tools": [
+        {
+          "found": true,
+          "min_version": "2.30",
+          "name": "git",
+          "ok": true,
+          "path": "/usr/bin/git",
+          "required": true,
+          "version": "2.52.1"
+        },
+        {
+          "found": true,
+          "min_version": null,
+          "name": "gh",
+          "ok": true,
+          "path": "/usr/bin/gh",
+          "required": true,
+          "version": "2.104.0"
+        }
+      ]
+    },
+    "release_id": "v0.9.1-20261208T150405Z",
+    "safe_mode": {
+      "active": false,
+      "current": "ok",
+      "reason": null
+    },
+    "schema": "mu2edaq-dotfiles/status/1",
+    "secrets_scan": {
+      "files": [],
+      "files_scanned": 4,
+      "findings": 0,
+      "secrets_env": {
+        "keys": 0,
+        "mode": null,
+        "mode_ok": null,
+        "present": false
+      }
+    },
+    "shells": {
+      "available": {
+        "bash": "5.1.8",
+        "sh": "present",
+        "tcsh": null
+      },
+      "login": "/bin/bash",
+      "login_ok": true,
+      "syntax": [
+        {
+          "file": ".bashrc",
+          "ok": true,
+          "shell": "bash"
+        }
+      ],
+      "tcshrc": false
+    },
+    "short": "mu2egateway01",
+    "ssh": {
+      "config_managed": true,
+      "config_mode": "0600",
+      "config_ok": true,
+      "config_parse_ok": true,
+      "dir_mode": "0700",
+      "dir_ok": true,
+      "expectations": {
+        "checked": 4,
+        "failed": 0,
+        "failures": []
+      },
+      "keys": 2,
+      "keys_perms_bad": 0,
+      "selector": {
+        "config": "/home/mu2etrk/.config/mu2edaq/cluster-tools/mu2e_daq.yaml",
+        "ok": true,
+        "present": true
+      }
+    },
+    "stub_api": "1",
+    "trust": {
+      "pinned": [
+        "B94450DBD9531A10F22952440C158B13A02A4BF4"
+      ],
+      "release": [
+        "B94450DBD9531A10F22952440C158B13A02A4BF4"
+      ],
+      "signer_fpr": "B94450DBD9531A10F22952440C158B13A02A4BF4",
+      "signer_pinned": true
+    },
+    "uid": 47001,
+    "update": {
+      "available": false,
+      "check_failing": false,
+      "latest": {
+        "checked": 1796757766,
+        "commit": null,
+        "host": "mu2egateway01",
+        "status": "none",
+        "tag": null,
+        "tag_object": null
+      },
+      "mode": "prompt",
+      "snooze": null
+    },
+    "vault": {
+      "addr": "https://mu2e-mgr-01.fnal.gov:8200",
+      "bao": "2.6.6",
+      "login": "off",
+      "reachable": null,
+      "secrets": "off",
+      "token_file": false
+    },
+    "version": "v0.9.1"
+  },
+  "status_rc": 0,
+  "stderr": ""
+}

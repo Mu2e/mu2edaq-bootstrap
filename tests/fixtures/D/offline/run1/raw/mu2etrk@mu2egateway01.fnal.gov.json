@@ -1,0 +1,40 @@
+{
+  "absent": false,
+  "account": "mu2etrk",
+  "attempts": [
+    {
+      "login": "mu2etrk",
+      "mode": "login",
+      "rc": 0,
+      "reach": "ok",
+      "secs": 1.0
+    }
+  ],
+  "collected_at": null,
+  "collector": {
+    "mode": "login",
+    "run": "fixture",
+    "via": "ssh"
+  },
+  "error": "mu2edaq-dotfiles status printed invalid JSON (exit 2)",
+  "expected": false,
+  "facts": {},
+  "host": {
+    "class": "gateway",
+    "fqdn": "mu2egateway01.fnal.gov",
+    "groups": [
+      "Gateways"
+    ],
+    "jump": null,
+    "jump_user": null,
+    "short": "mu2egateway01"
+  },
+  "key": "mu2etrk@mu2egateway01.fnal.gov",
+  "kind": null,
+  "payload_rc": null,
+  "reach": "ok",
+  "schema": "mu2edaq-dotfiles/report-raw/1",
+  "status": null,
+  "status_rc": null,
+  "stderr": ""
+}

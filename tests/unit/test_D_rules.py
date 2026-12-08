@@ -1,0 +1,329 @@
+"""H-15 (rules part): the rules table of DESIGN C.2 and the issue derivation of report/rules.py.
+
+Every code the report can derive from a status document, from coverage or from operator-side knowledge has a
+case here; the golden file pins the issues of the run1 fixtures (MU2EDAQ_UPDATE_GOLDEN=1 rewrites it).
+"""
+
+import copy
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "tests" / "fixtures" / "D"))
+import d_helpers as d  # noqa: E402
+
+from mu2edaq_bootstrap.report import aggregate, rules  # noqa: E402
+from mu2edaq_bootstrap.report.model import Attempt, HostInfo, RunInfo, Target, target_from_raw  # noqa: E402
+
+GOLDEN = REPO / "tests" / "fixtures" / "D" / "golden" / "rules-run1.json"
+RUN1 = REPO / "tests" / "fixtures" / "D" / "offline" / "run1" / "raw"
+V091 = "v0.9.1"
+C091 = "2" * 40
+CTX = dict(releases={"v0.9.0": "1" * 40, V091: C091}, latest=V091)
+
+
+def target(status=None, account="mu2eshift", host="mu2e-mgr-01.fnal.gov", cls="mgr", **kw):
+    t = Target(host=HostInfo(fqdn=host, short=host.split(".")[0], host_class=cls, groups=("DAQ Control",),
+                             jump=kw.pop("jump", None), jump_user=kw.pop("jump_user", None)),
+               account=account, **kw)
+    t.status = status
+    if status is not None and "reach" not in kw:
+        t.reach = "ok"
+    return t
+
+
+def ctx(checks=rules.DEFAULT_CHECKS, **kw):
+    args = dict(CTX)
+    args.update(kw)
+    return rules.EvalContext(checks=tuple(checks), **args)
+
+
+def codes(t, context=None):
+    return [i.code for i in rules.evaluate(t, context or ctx())]
+
+
+def healthy():
+    return d.clean_status(version=V091, commit=C091)
+
+
+def test_rules_table_is_complete_and_sane():
+    assert len(rules.RULES) == 48
+    for code, rule in rules.RULES.items():
+        assert rule.code == code
+        assert rule.severity == {"E": "error", "W": "warn", "I": "info"}[code[0]]
+        assert rule.check in rules.CHECKS + ("core",)
+        assert len(rule.hint) > 20 and rule.hint.endswith("."), code
+        assert rule.title
+
+
+def test_make_issue_uses_the_table():
+    issue = rules.make_issue("W_DRIFT", "  .bashrc\n modified ")
+    assert issue.to_json() == {"code": "W_DRIFT", "severity": "warn", "detail": ".bashrc modified",
+                               "hint": rules.RULES["W_DRIFT"].hint}
+    with pytest.raises(KeyError):
+        rules.make_issue("W_NOPE", "x")
+
+
+def test_parse_checks():
+    assert rules.parse_checks(None) == rules.DEFAULT_CHECKS
+    assert rules.parse_checks(["all"]) == rules.DEFAULT_CHECKS
+    assert rules.parse_checks(["all,keytab-kinit"]) == rules.DEFAULT_CHECKS + ("keytab-kinit",)
+    assert rules.parse_checks(["ssh", "dotfiles,ssh"]) == ("dotfiles", "ssh")
+    assert "ssh-probe" not in rules.parse_checks(["all"])
+    with pytest.raises(ValueError):
+        rules.parse_checks(["dotfile"])
+
+
+def test_healthy_target_has_no_issue():
+    assert codes(target(healthy())) == []
+
+
+def mutate(path, value):
+    def apply(doc):
+        node = doc
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] = value
+        return doc
+    return apply
+
+
+def with_issues(*items):
+    return mutate(("issues",), list(items))
+
+
+CASES = [
+    # (description, mutation, expected code)
+    ("home missing, expected", mutate(("home_stat", "exists"), False), "E_HOME_MISSING"),
+    ("home not owned", mutate(("home_stat", "owner_ok"), False), "E_HOME_NOT_OWNED"),
+    ("home not writable", mutate(("home_stat", "writable"), False), "E_HOME_NOT_WRITABLE"),
+    ("nologin shell", mutate(("shells", "login_ok"), False), "E_SHELL_INVALID"),
+    ("git missing", mutate(("git", "version"), None), "E_GIT_MISSING"),
+    ("clone broken", mutate(("clone", "ok"), False), "E_CLONE_BROKEN"),
+    ("installed commit differs from the tag", mutate(("commit",), "3" * 40), "E_TAG_MISMATCH"),
+    ("clone HEAD differs from its tag", mutate(("clone", "head"), "4" * 40), "E_TAG_MISMATCH"),
+    ("manifest missing", mutate(("integrity", "status"), "manifest-missing"), "E_MANIFEST_CORRUPT"),
+    ("manifest sha mismatch", mutate(("integrity", "manifest_sha256_ok"), False), "E_MANIFEST_CORRUPT"),
+    ("rc syntax", mutate(("shells", "syntax"), [{"shell": "tcsh", "file": ".cshrc", "ok": False}]), "E_RC_SYNTAX"),
+    ("stale install lock", mutate(("lock", "install"), {"state": "stale", "owner": "x@h:1", "age_s": 4000}),
+     "E_LOCK_STALE"),
+    ("broken tool", mutate(("packages", "tools"), [{"name": "gh", "required": True, "found": True,
+                                                    "version": "1.0", "ok": False, "min_version": "2.0"}]),
+     "E_TOOL_BROKEN"),
+    ("package status failed", mutate(("packages", "packages"), [{"name": "p", "ref": "t1", "present": True,
+                                                                  "status": "error"}]), "E_TOOL_BROKEN"),
+    ("integrity check failed", mutate(("integrity", "status"), "error"), "E_TOOL_BROKEN"),
+    ("dangling current", mutate(("safe_mode", "current"), "dangling"), "E_INSTALL_FAILED"),
+    ("staging left", mutate(("lock", "staging"), [".mu2edaq/releases/v0.9.1-x.tmp"]), "E_INSTALL_FAILED"),
+    ("candidate rejected", mutate(("update", "latest"), {"status": "rejected:badsig", "tag": "v0.9.2",
+                                                          "commit": None, "checked": 1, "host": "h"}), "E_TRUST"),
+    ("signer not pinned", mutate(("trust", "signer_pinned"), False), "E_TRUST"),
+    ("no pinned list", mutate(("trust", "pinned"), []), "E_TRUST"),
+    ("not installed", lambda s: d.clean_status(installed=False), "W_NOT_INSTALLED"),
+    ("drift", mutate(("integrity", "modified"), [".bashrc"]), "W_DRIFT"),
+    ("package drift", mutate(("packages", "packages"), [{"name": "p", "ref": "t1", "present": True,
+                                                          "status": "drift"}]), "W_DRIFT"),
+    ("controlroom block", mutate(("legacy", "controlroom_block"), [".bash_profile"]), "W_LEGACY_BLOCK"),
+    ("hand-edited legacy", mutate(("legacy", "files"), [{"path": ".profile", "class": "hand-edited",
+                                                         "sha256": None}]), "W_LEGACY_FILES"),
+    ("leftover pristine legacy while installed", mutate(("legacy", "files"), [
+        {"path": ".aliases", "class": "pristine", "sha256": None}]), "W_LEGACY_FILES"),
+    ("stale helpers", mutate(("legacy", "helpers"), ["bin/get_krb_principal.sh"]), "W_LEGACY_FILES"),
+    ("keytab missing", mutate(("kerberos", "keytab", "present"), False), "W_KEYTAB_MISSING"),
+    ("keytab readable by group", mutate(("kerberos", "keytab", "files"), [
+        {"name": "x.keytab", "mode": "0640", "owner_ok": True, "principals": [], "unknown": 0}]), "W_KEYTAB_PERMS"),
+    ("unknown keytab principals", mutate(("kerberos", "keytab", "files"), [
+        {"name": "x.keytab", "mode": "0600", "owner_ok": True, "principals": [], "unknown": 2}]),
+     "W_KEYTAB_PRINCIPAL_UNKNOWN"),
+    ("k5login missing", mutate(("kerberos", "k5login"), {"present": False, "mode": None, "owner_ok": None,
+                                                          "principals_count": 0, "malformed": 0, "duplicates": 0}),
+     "W_K5LOGIN_MISSING"),
+    ("k5login group-writable", mutate(("kerberos", "k5login", "mode"), "0664"), "W_K5LOGIN_PERMS"),
+    ("k5login foreign owner", mutate(("kerberos", "k5login", "owner_ok"), False), "W_K5LOGIN_PERMS"),
+    ("k5login malformed", mutate(("kerberos", "k5login", "malformed"), 1), "W_K5LOGIN_MALFORMED"),
+    ("k5login duplicates", mutate(("kerberos", "k5login", "duplicates"), 3), "W_K5LOGIN_MALFORMED"),
+    ("ssh dir mode", mutate(("ssh", "dir_ok"), False), "W_SSH_PERMS"),
+    ("ssh keys mode", mutate(("ssh", "keys_perms_bad"), 1), "W_SSH_PERMS"),
+    ("ssh -G fails", mutate(("ssh", "config_parse_ok"), False), "W_SSH_CONFIG_PARSE"),
+    ("ssh expectation", mutate(("ssh", "expectations"), {"checked": 3, "failed": 1, "failures": [
+        {"dest": "mu2e-trk-01", "key": "gssapidelegatecredentials", "expected": "no", "actual": "yes"}]}),
+     "W_SSH_EXPECTATION"),
+    ("ssh-selector missing", mutate(("ssh", "selector"), {"present": False, "config": None}), "W_SSH_SELECTOR"),
+    ("ssh-selector config missing", mutate(("ssh", "selector"), {"present": True, "config": None}),
+     "W_SSH_SELECTOR"),
+    ("required tool missing", mutate(("packages", "tools"), [{"name": "gh", "required": True, "found": False,
+                                                              "version": None, "ok": None}]), "W_TOOL_MISSING"),
+    ("package not installed", mutate(("packages", "packages"), [{"name": "p", "ref": "t1", "present": False,
+                                                                  "status": "not-installed"}]), "W_TOOL_MISSING"),
+    ("secret in .profile", mutate(("secrets_scan",), {"files_scanned": 3, "findings": 1, "secrets_env": None,
+                                                      "files": [{"path": ".profile", "count": 1}]}),
+     "W_SECRET_IN_DOTFILE"),
+    ("open secrets.env", mutate(("secrets_scan", "secrets_env"), {"present": True, "mode": "0644", "keys": 1}),
+     "W_SECRET_IN_DOTFILE"),
+    ("vault token file", mutate(("vault", "token_file"), True), "W_SHARED_VAULT_TOKEN"),
+    ("vault unreachable", mutate(("vault", "reachable"), False), "W_VAULT_UNREACHABLE"),
+    ("update check failing", mutate(("update", "check_failing"), True), "W_UPDATE_CHECK_FAILING"),
+    ("backups large (bytes)", mutate(("backups", "bytes"), rules.BACKUPS_LARGE_BYTES + 1), "W_BACKUPS_LARGE"),
+    ("backups large (count)", mutate(("backups", "count"), rules.BACKUPS_LARGE_COUNT + 1), "W_BACKUPS_LARGE"),
+    ("home-id for another home", mutate(("home_id",), {"present": True, "valid": False,
+                                                       "uuid": "0f1e2d3c-4b5a-4968-8776-655443322110",
+                                                       "host": "mu2e-mgr-01", "path": "/home/other", "inode": 7,
+                                                       "created": "20261201T120000Z"}), "W_HOME_ID_CONFLICT"),
+    ("shared cache person", mutate(("kerberos", "ccache", "shared_has_person"), True), "W_CCACHE_SHARED"),
+    ("stale caches", mutate(("kerberos", "ccache", "stale_count"), 4), "W_STALE_CACHES"),
+    ("disabled", mutate(("safe_mode",), {"active": True, "reason": "file", "current": "ok"}), "W_DISABLED"),
+    ("disabled on this host", mutate(("safe_mode",), {"active": True, "reason": "host-file", "current": "ok"}),
+     "W_DISABLED"),
+    ("tcshrc", mutate(("shells", "tcshrc"), True), "W_TCSHRC_SHADOW"),
+    ("operator not listed", mutate(("kerberos", "k5login", "operator_listed"), False), "I_K5LOGIN_OPERATOR_ABSENT"),
+    ("reported by status", with_issues({"code": "W_TOOL_MISSING", "severity": "warn", "detail": "uv", "hint": ""}),
+     "W_TOOL_MISSING"),
+]
+
+
+@pytest.mark.parametrize("description,change,expected", CASES, ids=[c[0] for c in CASES])
+def test_status_derivations(description, change, expected):
+    doc = change(healthy())
+    found = codes(target(doc, expected=True))  # an account config/accounts.yaml expects on this host class
+    assert expected in found, (description, found)
+
+
+def test_update_available_from_the_repository_or_the_status():
+    old = d.clean_status(version="v0.9.0", commit="1" * 40)
+    assert codes(target(old)) == ["W_UPDATE_AVAILABLE"]
+    issue = rules.evaluate(target(old), ctx())[0]
+    assert issue.detail == "v0.9.0 installed, v0.9.1 released"
+    old["update"]["available"] = True
+    old["update"]["latest"]["tag"] = "v0.9.2"
+    issue = rules.evaluate(target(old), ctx(releases={}, latest=None))[0]
+    assert (issue.code, issue.detail) == ("W_UPDATE_AVAILABLE", "v0.9.0 installed, v0.9.2 released")
+    dev = d.clean_status(version="dev-0123abc")
+    assert "W_UPDATE_AVAILABLE" not in codes(target(dev))
+
+
+def test_home_missing_where_not_expected_is_info():
+    doc = healthy()
+    doc["home_stat"]["exists"] = False
+    assert codes(target(doc, expected=True)) == ["E_HOME_MISSING"]
+    assert codes(target(doc, expected=False)) == ["I_NO_HOME"]
+
+
+def test_coverage_issues():
+    absent = target(None, absent=True, expected=True, reach="ok")
+    issues = rules.evaluate(absent, ctx())
+    assert [i.code for i in issues] == ["I_ACCOUNT_ABSENT"]
+    assert "expects it on mgr hosts" in issues[0].detail
+    jump = target(None, reach="jump_down", jump="g2gateway01.fnal.gov", jump_user="mu2edaq")
+    issue = rules.evaluate(jump, ctx())[0]
+    assert issue.code == "E_UNREACHABLE" and "g2gateway01.fnal.gov" in issue.detail
+    denied = target(None, reach="auth_denied", attempts=[Attempt("login", "mu2eshift", "auth_denied", 255),
+                                                         Attempt("root", "root", "auth_denied", 255)])
+    assert codes(denied) == ["E_AUTH_DENIED"]
+    assert "login, root" in rules.evaluate(denied, ctx())[0].detail
+    broken = target(None, reach="ok", error="mu2edaq-dotfiles status printed invalid JSON (exit 2)")
+    issue = rules.evaluate(broken, ctx())[0]
+    assert (issue.code, issue.detail) == ("E_TOOL_BROKEN", "mu2edaq-dotfiles status printed invalid JSON (exit 2)")
+    for reach in ("timeout", "dns", "refused", "unreachable", "error", "skipped"):
+        assert codes(target(None, reach=reach)) == ["E_UNREACHABLE"], reach
+
+
+def test_root_path_used_after_a_denied_login():
+    t = target(healthy(), mode="root", attempts=[Attempt("login", "mu2eshift", "auth_denied", 255),
+                                                 Attempt("root", "root", "ok", 0)])
+    assert codes(t) == ["I_ROOT_PATH_USED"]
+
+
+def test_status_issues_are_normalised():
+    doc = healthy()
+    doc["issues"] = [{"code": "W_DRIFT", "severity": "error", "detail": "from status", "hint": ""},
+                     {"code": "W_MADE_UP", "severity": "warn", "detail": "x", "hint": "y"}]
+    context = ctx()
+    issues = rules.evaluate(target(doc), context)
+    assert [(i.code, i.severity, i.detail, i.hint) for i in issues] == [
+        ("W_DRIFT", "warn", "from status", rules.RULES["W_DRIFT"].hint)]
+    assert any("W_MADE_UP" in w for w in context.warnings)
+
+
+def test_status_detail_wins_over_derived_detail():
+    doc = healthy()
+    doc["integrity"]["modified"] = [".bashrc"]
+    doc["issues"] = [{"code": "W_DRIFT", "severity": "warn", "detail": "status says .bashrc", "hint": "h"}]
+    (issue,) = rules.evaluate(target(doc), ctx())
+    assert (issue.detail, issue.hint) == ("status says .bashrc", "h")
+
+
+def test_checks_filter_issues():
+    doc = healthy()
+    doc["kerberos"]["k5login"]["present"] = False
+    doc["integrity"]["modified"] = [".bashrc"]
+    doc["vault"]["token_file"] = True
+    assert codes(target(doc), ctx()) == ["W_DRIFT", "W_K5LOGIN_MISSING", "W_SHARED_VAULT_TOKEN"]
+    assert codes(target(doc), ctx(checks=("dotfiles",))) == ["W_DRIFT"]
+    assert codes(target(doc), ctx(checks=("kerberos", "vault"))) == ["W_K5LOGIN_MISSING", "W_SHARED_VAULT_TOKEN"]
+
+
+def test_opt_in_and_network_facts():
+    t = target(healthy(), facts={"kinit": "failed", "ssh_probe.mu2e-trk-01": "auth_denied", "sessions": "3"})
+    host_facts = {t.host.fqdn: {"os": "AlmaLinux 9.9", "vault.health": "unreachable",
+                                "vault.addr": "https://mu2e-mgr-01.fnal.gov:8200"}}
+    assert codes(t, ctx(host_facts=host_facts)) == ["W_VAULT_UNREACHABLE", "I_ACTIVE_SESSIONS"]
+    found = codes(t, ctx(checks=rules.DEFAULT_CHECKS + rules.OPT_IN_CHECKS, host_facts=host_facts))
+    assert found == ["W_KEYTAB_KINIT_FAILED", "W_SSH_EXPECTATION", "W_VAULT_UNREACHABLE", "I_ACTIVE_SESSIONS"]
+    no_net = codes(t, ctx(checks=tuple(c for c in rules.DEFAULT_CHECKS if c != "network"), host_facts=host_facts))
+    assert "W_VAULT_UNREACHABLE" not in no_net
+
+
+def test_issues_sorted_by_severity_then_table_order():
+    doc = healthy()
+    doc["shells"]["tcshrc"] = True
+    doc["clone"]["ok"] = False
+    doc["kerberos"]["k5login"]["operator_listed"] = False
+    assert codes(target(doc)) == ["E_CLONE_BROKEN", "W_TCSHRC_SHADOW", "I_K5LOGIN_OPERATOR_ABSENT"]
+
+
+def test_target_severity():
+    assert rules.target_severity([]) == "ok"
+    assert rules.target_severity([rules.make_issue("I_SHARED_HOME", "x"),
+                                  rules.make_issue("W_DRIFT", "y")]) == "warn"
+
+
+def evaluate_run1():
+    targets = []
+    for path in sorted(RUN1.glob("*@*.json")):
+        targets.append(target_from_raw(json.loads(path.read_text())))
+    run_doc = json.loads((RUN1 / "_run.json").read_text())
+    run = RunInfo(id="x", started_at="2026-12-08T15:00:00Z", repo=run_doc["repo"])
+    context = aggregate.build_context(targets, run, rules.DEFAULT_CHECKS)
+    aggregate.evaluate_all(targets, context)
+    return {t.key: {"symbol": t.symbol, "severity": t.severity,
+                    "issues": [[i.code, i.detail] for i in t.issues]} for t in targets}
+
+
+def test_golden_rules_on_the_run1_fixtures():
+    result = evaluate_run1()
+    if os.environ.get("MU2EDAQ_UPDATE_GOLDEN") == "1":
+        GOLDEN.parent.mkdir(parents=True, exist_ok=True)
+        GOLDEN.write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+    expected = json.loads(GOLDEN.read_text())
+    assert result == expected
+    symbols = {v["symbol"] for v in result.values()}
+    assert symbols == {".", "u", "d", "x", "~", "N", "-"}  # the fixtures exercise every matrix symbol
+
+
+def test_every_derivable_code_is_covered_by_a_case():
+    covered = {c[2] for c in CASES} | {"W_UPDATE_AVAILABLE", "I_NO_HOME", "I_ACCOUNT_ABSENT", "E_UNREACHABLE",
+                                       "E_AUTH_DENIED", "I_ROOT_PATH_USED", "W_KEYTAB_KINIT_FAILED",
+                                       "I_ACTIVE_SESSIONS", "I_SHARED_HOME"}
+    assert covered == set(rules.RULES), sorted(set(rules.RULES) - covered)
+
+
+def test_evaluate_does_not_modify_the_status():
+    doc = healthy()
+    doc["integrity"]["modified"] = [".bashrc"]
+    before = copy.deepcopy(doc)
+    rules.evaluate(target(doc), ctx())
+    assert doc == before

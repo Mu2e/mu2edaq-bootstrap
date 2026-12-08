@@ -1,0 +1,276 @@
+{
+  "mu2edaq@mu2e-calo-08.fnal.gov": {
+    "issues": [
+      [
+        "E_AUTH_DENIED",
+        "access denied (login)"
+      ]
+    ],
+    "severity": "error",
+    "symbol": "N"
+  },
+  "mu2edaq@mu2e-mc1-worker-05.fnal.gov": {
+    "issues": [
+      [
+        "E_UNREACHABLE",
+        "jump host g2gateway01.fnal.gov is down or refused the jump account mu2edaq"
+      ]
+    ],
+    "severity": "error",
+    "symbol": "~"
+  },
+  "mu2edaq@mu2e-mc1-worker-16.fnal.gov": {
+    "issues": [
+      [
+        "E_HOME_NOT_OWNED",
+        "/home/mu2edaq is owned by root, not mu2edaq"
+      ],
+      [
+        "I_ROOT_PATH_USED",
+        "login as mu2edaq was denied; collected through root/runuser"
+      ]
+    ],
+    "severity": "error",
+    "symbol": "x"
+  },
+  "mu2edaq@mu2e-mgr-01.fnal.gov": {
+    "issues": [
+      [
+        "W_DRIFT",
+        "1 modified, 1 unexpected: .bashrc, .mu2edaq/current/sh.d/99-local.sh"
+      ],
+      [
+        "I_SHARED_HOME",
+        "home shared with 1 other host(s): mu2e-trk-01 (domain nfs:mu2e-mgr-01.fnal.gov:1342177401)"
+      ]
+    ],
+    "severity": "warn",
+    "symbol": "d"
+  },
+  "mu2edaq@mu2e-trk-01.fnal.gov": {
+    "issues": [
+      [
+        "W_DRIFT",
+        "1 modified, 1 unexpected: .bashrc, .mu2edaq/current/sh.d/99-local.sh"
+      ],
+      [
+        "I_SHARED_HOME",
+        "home shared with 1 other host(s): mu2e-mgr-01 (domain nfs:mu2e-mgr-01.fnal.gov:1342177401)"
+      ]
+    ],
+    "severity": "warn",
+    "symbol": "d"
+  },
+  "mu2edaq@mu2edaq04.fnal.gov": {
+    "issues": [
+      [
+        "E_UNREACHABLE",
+        "connection timed out"
+      ]
+    ],
+    "severity": "error",
+    "symbol": "x"
+  },
+  "mu2edaq@mu2egateway01.fnal.gov": {
+    "issues": [
+      [
+        "W_K5LOGIN_MALFORMED",
+        "2 malformed, 0 duplicate line(s)"
+      ],
+      [
+        "W_SHARED_VAULT_TOKEN",
+        "~/.vault-token exists"
+      ]
+    ],
+    "severity": "warn",
+    "symbol": "."
+  },
+  "mu2eshift@mu2e-calo-08.fnal.gov": {
+    "issues": [
+      [
+        "E_AUTH_DENIED",
+        "access denied (login)"
+      ]
+    ],
+    "severity": "error",
+    "symbol": "N"
+  },
+  "mu2eshift@mu2e-mc1-worker-05.fnal.gov": {
+    "issues": [
+      [
+        "E_UNREACHABLE",
+        "jump host g2gateway01.fnal.gov is down or refused the jump account mu2edaq"
+      ]
+    ],
+    "severity": "error",
+    "symbol": "~"
+  },
+  "mu2eshift@mu2e-mc1-worker-16.fnal.gov": {
+    "issues": [
+      [
+        "I_ACCOUNT_ABSENT",
+        "no passwd entry for mu2eshift on mu2e-mc1-worker-16"
+      ]
+    ],
+    "severity": "info",
+    "symbol": "-"
+  },
+  "mu2eshift@mu2e-mgr-01.fnal.gov": {
+    "issues": [
+      [
+        "W_UPDATE_AVAILABLE",
+        "v0.9.0 installed, v0.9.1 released"
+      ],
+      [
+        "I_SHARED_HOME",
+        "home shared with 1 other host(s): mu2e-trk-01 (domain marker:0f1e2d3c-4b5a-4968-8776-655443322110)"
+      ]
+    ],
+    "severity": "warn",
+    "symbol": "u"
+  },
+  "mu2eshift@mu2e-trk-01.fnal.gov": {
+    "issues": [
+      [
+        "W_UPDATE_AVAILABLE",
+        "v0.9.0 installed, v0.9.1 released"
+      ],
+      [
+        "I_SHARED_HOME",
+        "home shared with 1 other host(s): mu2e-mgr-01 (domain marker:0f1e2d3c-4b5a-4968-8776-655443322110)"
+      ]
+    ],
+    "severity": "warn",
+    "symbol": "u"
+  },
+  "mu2eshift@mu2edaq04.fnal.gov": {
+    "issues": [
+      [
+        "E_UNREACHABLE",
+        "connection timed out"
+      ]
+    ],
+    "severity": "error",
+    "symbol": "x"
+  },
+  "mu2eshift@mu2egateway01.fnal.gov": {
+    "issues": [
+      [
+        "E_TAG_MISMATCH",
+        "installed v0.9.1 is commit 333333333333; the release tag points at 222222222222"
+      ]
+    ],
+    "severity": "error",
+    "symbol": "x"
+  },
+  "mu2etrk@mu2e-calo-08.fnal.gov": {
+    "issues": [
+      [
+        "E_AUTH_DENIED",
+        "access denied (login)"
+      ]
+    ],
+    "severity": "error",
+    "symbol": "N"
+  },
+  "mu2etrk@mu2e-mc1-worker-05.fnal.gov": {
+    "issues": [
+      [
+        "E_UNREACHABLE",
+        "jump host g2gateway01.fnal.gov is down or refused the jump account mu2edaq"
+      ]
+    ],
+    "severity": "error",
+    "symbol": "~"
+  },
+  "mu2etrk@mu2e-mc1-worker-16.fnal.gov": {
+    "issues": [
+      [
+        "I_ACCOUNT_ABSENT",
+        "no passwd entry for mu2etrk on mu2e-mc1-worker-16"
+      ]
+    ],
+    "severity": "info",
+    "symbol": "-"
+  },
+  "mu2etrk@mu2e-mgr-01.fnal.gov": {
+    "issues": [
+      [
+        "W_NOT_INSTALLED",
+        "no managed release in ~/.mu2edaq/current"
+      ],
+      [
+        "W_LEGACY_BLOCK",
+        "controlroom block in .bash_profile"
+      ],
+      [
+        "W_LEGACY_FILES",
+        "hand-edited: .profile"
+      ],
+      [
+        "W_KEYTAB_MISSING",
+        "no mu2etrk.keytab in /home/mu2etrk/.krb5"
+      ],
+      [
+        "W_SECRET_IN_DOTFILE",
+        "1 secret-like assignment(s): .profile (1)"
+      ],
+      [
+        "I_SHARED_HOME",
+        "home shared with 1 other host(s): mu2e-trk-01 (domain nfs:mu2e-mgr-01.fnal.gov:1342177403)"
+      ]
+    ],
+    "severity": "warn",
+    "symbol": "u"
+  },
+  "mu2etrk@mu2e-trk-01.fnal.gov": {
+    "issues": [
+      [
+        "W_NOT_INSTALLED",
+        "no managed release in ~/.mu2edaq/current"
+      ],
+      [
+        "W_LEGACY_BLOCK",
+        "controlroom block in .bash_profile"
+      ],
+      [
+        "W_LEGACY_FILES",
+        "hand-edited: .profile"
+      ],
+      [
+        "W_KEYTAB_MISSING",
+        "no mu2etrk.keytab in /home/mu2etrk/.krb5"
+      ],
+      [
+        "W_SECRET_IN_DOTFILE",
+        "1 secret-like assignment(s): .profile (1)"
+      ],
+      [
+        "I_SHARED_HOME",
+        "home shared with 1 other host(s): mu2e-mgr-01 (domain nfs:mu2e-mgr-01.fnal.gov:1342177403)"
+      ]
+    ],
+    "severity": "warn",
+    "symbol": "u"
+  },
+  "mu2etrk@mu2edaq04.fnal.gov": {
+    "issues": [
+      [
+        "E_UNREACHABLE",
+        "connection timed out"
+      ]
+    ],
+    "severity": "error",
+    "symbol": "x"
+  },
+  "mu2etrk@mu2egateway01.fnal.gov": {
+    "issues": [
+      [
+        "E_TOOL_BROKEN",
+        "mu2edaq-dotfiles status printed invalid JSON (exit 2)"
+      ]
+    ],
+    "severity": "error",
+    "symbol": "x"
+  }
+}

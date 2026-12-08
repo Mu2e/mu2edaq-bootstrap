@@ -1,0 +1,40 @@
+{
+  "absent": false,
+  "account": "mu2etrk",
+  "attempts": [
+    {
+      "login": "mu2edaq",
+      "mode": "login",
+      "rc": 255,
+      "reach": "jump_down",
+      "secs": 15.0
+    }
+  ],
+  "collected_at": null,
+  "collector": {
+    "mode": null,
+    "run": "fixture",
+    "via": "ssh"
+  },
+  "error": null,
+  "expected": false,
+  "facts": {},
+  "host": {
+    "class": "mc1-worker",
+    "fqdn": "mu2e-mc1-worker-05.fnal.gov",
+    "groups": [
+      "Farm MC1"
+    ],
+    "jump": "g2gateway01.fnal.gov",
+    "jump_user": "mu2edaq",
+    "short": "mu2e-mc1-worker-05"
+  },
+  "key": "mu2etrk@mu2e-mc1-worker-05.fnal.gov",
+  "kind": null,
+  "payload_rc": null,
+  "reach": "jump_down",
+  "schema": "mu2edaq-dotfiles/report-raw/1",
+  "status": null,
+  "status_rc": null,
+  "stderr": ""
+}

@@ -1,0 +1,314 @@
+#!/bin/sh
+# Stub of 'mu2edaq-dotfiles status --json' for the stream D tests (owner: stream D).
+#
+# The real status is stream A4's (runtime/bin/mu2edaq-dotfiles, INTERFACES 8 and 9.4). This stub follows the
+# contract: it accepts 'status --json --source DIR [--no-network] [--operator-principal P] [--home DIR]' and prints
+# one schema-valid mu2edaq-dotfiles/status/1 document (share/schema/status-v1.json), derived read-only from HOME:
+# install state from current/INSTALLED.sh, integrity from MANIFEST, home-id, legacy login files, .k5login counts,
+# keytab presence, ~/.ssh permissions, secret-looking exports, ~/.vault-token, ~/.tcshrc, locks and backups.
+#
+# Test hooks (files in HOME, so they work in login mode where the payload's env -i drops every variable):
+#   ~/.mu2edaq-stub/status.json   printed verbatim instead (canned or deliberately broken output)
+#   ~/.mu2edaq-stub/rc            exit status (default 0)
+#   ~/.mu2edaq-stub/stderr        printed on stderr
+#   ~/.mu2edaq-stub/sleep         seconds to sleep first (a hanging status)
+# It never writes anything. POSIX sh.
+
+case ${1:-} in
+  status) shift ;;
+  --version | version) echo "mu2edaq-dotfiles stub 0.9.0"; exit 0 ;;
+  *) echo "mu2edaq-dotfiles (stub): only 'status --json' is implemented" >&2; exit 2 ;;
+esac
+operator=
+while [ $# -gt 0 ]; do
+  case $1 in
+    --json | --no-network) shift ;;
+    --source | --home) shift; [ $# -gt 0 ] && shift ;;
+    --operator-principal) shift; operator=${1:-}; [ $# -gt 0 ] && shift ;;
+    *) echo "mu2edaq-dotfiles (stub): unknown option $1" >&2; exit 2 ;;
+  esac
+done
+
+H=${HOME:-/}
+hook=$H/.mu2edaq-stub
+if [ -f "$hook/sleep" ]; then
+  sleep "$(cat "$hook/sleep")"
+fi
+if [ -f "$hook/stderr" ]; then
+  cat "$hook/stderr" >&2
+fi
+if [ -f "$hook/status.json" ]; then
+  cat "$hook/status.json"
+  rc=0
+  [ -f "$hook/rc" ] && rc=$(cat "$hook/rc")
+  exit "$rc"
+fi
+
+# js VALUE: a JSON string literal (backslash and double quote escaped; control characters removed).
+js() {
+  printf '"%s"' "$(printf '%s' "$1" | tr -d '\000-\037' | sed 's/\\/\\\\/g; s/"/\\"/g')"
+}
+# jn VALUE: a JSON string literal, or null when VALUE is empty.
+jn() {
+  if [ -n "$1" ]; then js "$1"; else printf 'null'; fi
+}
+# jb TEST...: true or false.
+jb() {
+  if "$@"; then printf 'true'; else printf 'false'; fi
+}
+# jl ITEMS (newline separated): a JSON list of strings.
+jl() {
+  _first=1
+  printf '['
+  printf '%s\n' "$1" | while IFS= read -r _item; do
+    [ -n "$_item" ] || continue
+    if [ -n "$_first" ]; then _first=; else printf ','; fi
+    js "$_item"
+  done
+  printf ']'
+}
+sha() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    sha256sum "$1" | cut -d' ' -f1
+  else
+    shasum -a 256 "$1" | cut -d' ' -f1
+  fi
+}
+# inode_of PATH / perm PATH: ls, because stat options differ between GNU and BSD (macOS test runs).
+inode_of() {
+  # shellcheck disable=SC2012
+  ls -di "$1" 2>/dev/null | awk '{ print $1 }'
+}
+perm() {
+  # shellcheck disable=SC2012
+  ls -ld "$1" 2>/dev/null | cut -c1-10
+}
+
+host=${FAKE_FLEET_HOST:-$(hostname 2>/dev/null)}
+host=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
+[ -n "$host" ] || host=localhost
+short=${host%%.*}
+account=${USER:-unknown}
+uid=$(id -u 2>/dev/null)
+case $uid in '' | *[!0-9]*) uid=0 ;; esac
+now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+mu=$H/.mu2edaq
+header='# Managed by mu2edaq-bootstrap (stub API 1)'
+
+# ---- home ----------------------------------------------------------------------------------------------------
+exists=false
+[ -d "$H" ] && exists=true
+inode=$(inode_of "$H")
+case $inode in '' | *[!0-9]*) inode=null ;; esac
+fs=$(findmnt -no SOURCE,FSTYPE,TARGET -T "$H" 2>/dev/null | head -n 1)
+fs_source=$(printf '%s' "$fs" | awk '{ print $1 }')
+fs_type=$(printf '%s' "$fs" | awk '{ print $2 }')
+fs_target=$(printf '%s' "$fs" | awk '{ print $3 }')
+home_stat=$(printf '{"exists":%s,"owner":%s,"owner_ok":%s,"mode":null,"writable":%s,"inode":%s,"fs_source":%s,"fs_type":%s,"fs_target":%s}' \
+  "$exists" "$(js "$account")" "$(jb test -O "$H")" "$(jb test -w "$H")" "$inode" "$(jn "$fs_source")" \
+  "$(jn "$fs_type")" "$(jn "$fs_target")")
+
+home_id=null
+if [ -f "$mu/state/home-id" ]; then
+  hid_uuid=$(sed -n 's/^uuid=//p' "$mu/state/home-id" | head -n 1)
+  hid_host=$(sed -n 's/^host=//p' "$mu/state/home-id" | head -n 1)
+  hid_path=$(sed -n 's/^path=//p' "$mu/state/home-id" | head -n 1)
+  hid_inode=$(sed -n 's/^inode=//p' "$mu/state/home-id" | head -n 1)
+  hid_created=$(sed -n 's/^created=//p' "$mu/state/home-id" | head -n 1)
+  case $hid_inode in '' | *[!0-9]*) hid_inode=null ;; esac
+  valid=false
+  if [ "$hid_path" = "$H" ] && [ "$hid_inode" = "$inode" ]; then valid=true; fi
+  home_id=$(printf '{"present":true,"valid":%s,"uuid":%s,"host":%s,"path":%s,"inode":%s,"created":%s}' \
+    "$valid" "$(jn "$hid_uuid")" "$(jn "$hid_host")" "$(jn "$hid_path")" "$hid_inode" "$(jn "$hid_created")")
+fi
+
+# ---- install -------------------------------------------------------------------------------------------------
+installed=false
+current=missing
+if [ -L "$mu/current" ]; then
+  if [ -r "$mu/current/INSTALLED.sh" ]; then
+    current=ok
+    installed=true
+  else
+    current=dangling
+  fi
+fi
+ival() {
+  sed -n "s/^MU2EDAQ_DF_$1='\\(.*\\)'\$/\\1/p" "$mu/current/INSTALLED.sh" 2>/dev/null | head -n 1
+}
+version=
+commit=
+release_id=
+installed_at=
+installed_by=
+host_class=
+stub_api=
+if [ "$installed" = true ]; then
+  version=$(ival VERSION)
+  commit=$(ival COMMIT)
+  release_id=$(ival RELEASE_ID)
+  installed_at=$(ival INSTALLED_AT)
+  installed_by=$(ival INSTALLED_BY)
+  host_class=$(ival HOST_CLASS)
+  stub_api=$(ival STUB_API)
+fi
+safe_reason=
+[ "$current" = ok ] || safe_reason=no-runtime
+[ -e "$mu/disable.$short" ] && safe_reason='host-file'
+[ -e "$mu/disable" ] && safe_reason='file'
+safe_active=false
+[ -n "$safe_reason" ] && safe_active=true
+
+modified=
+missing=
+istatus=not-installed
+if [ "$installed" = true ]; then
+  if [ -r "$mu/current/MANIFEST" ]; then
+    istatus=clean
+    while read -r sum rel; do
+      [ -n "$rel" ] || continue
+      if [ ! -f "$H/$rel" ]; then
+        missing="$missing
+$rel"
+      elif [ "$(sha "$H/$rel")" != "$sum" ]; then
+        modified="$modified
+$rel"
+      fi
+    done <"$mu/current/MANIFEST"
+    if [ -n "$modified$missing" ]; then istatus=drift; fi
+  else
+    istatus=manifest-missing
+  fi
+fi
+
+# ---- legacy --------------------------------------------------------------------------------------------------
+legacy=
+blocks=
+for f in .bashrc .bash_profile .bash_logout .aliases .profile; do
+  [ -f "$H/$f" ] || continue
+  if head -n 1 "$H/$f" | grep -q "^$header"; then
+    continue
+  fi
+  [ -n "$legacy" ] && legacy="$legacy,"
+  legacy="$legacy$(printf '{"path":%s,"class":"hand-edited","sha256":%s}' "$(js "$f")" "$(js "$(sha "$H/$f")")")"
+  if grep -q '^# >>> mu2edaq-controlroom >>>' "$H/$f"; then
+    blocks="$blocks
+$f"
+  fi
+done
+
+# ---- state ---------------------------------------------------------------------------------------------------
+lock_install='{"state":"free","owner":null,"age_s":null}'
+[ -d "$mu/state/install.lock" ] && lock_install='{"state":"held","owner":"unknown@unknown:0","age_s":null}'
+staging=
+for d in "$mu"/releases/*.tmp; do
+  [ -d "$d" ] && staging="$staging
+${d#"$H"/}"
+done
+backups=0
+for d in "$mu"/backups/*; do
+  [ -d "$d" ] && backups=$((backups + 1))
+done
+pinned=
+[ -r "$mu/state/trust-pinned/signers.fpr" ] && pinned=$(grep -E '^[0-9A-Fa-f]{40}$' "$mu/state/trust-pinned/signers.fpr")
+
+# ---- kerberos ------------------------------------------------------------------------------------------------
+k5=$H/.k5login
+if [ -f "$k5" ]; then
+  k_count=$(grep -cE '^[^#[:space:]]+@[A-Z0-9.-]+[[:space:]]*$' "$k5")
+  k_bad=$(grep -vE '^[[:space:]]*(#.*)?$' "$k5" | grep -cvE '^[^#[:space:]]+@[A-Z0-9.-]+[[:space:]]*$')
+  k_dup=$(grep -E '^[^#[:space:]]+@' "$k5" | sort | uniq -d | wc -l | tr -d ' ')
+  k_owner=$(jb test -O "$k5")
+  k5json=$(printf '{"present":true,"mode":null,"owner_ok":%s,"principals_count":%s,"malformed":%s,"duplicates":%s' \
+    "$k_owner" "$k_count" "$k_bad" "$k_dup")
+  if [ -n "$operator" ]; then
+    k5json="$k5json,\"operator_listed\":$(jb grep -qxF "$operator" "$k5")"
+  fi
+  k5json="$k5json}"
+else
+  k5json='{"present":false,"mode":null,"owner_ok":null,"principals_count":0,"malformed":0,"duplicates":0}'
+fi
+kt_present=false
+if [ -f "$H/.krb5/$account.keytab" ] || [ -f "$H/.krb5/mu2edaq.keytab" ]; then kt_present=true; fi
+keytab=$(printf '{"dir":%s,"expected":%s,"present":%s,"files":[]}' "$(js "$H/.krb5")" "$(js "$account.keytab")" \
+  "$kt_present")
+
+# ---- ssh, git, vault, secrets --------------------------------------------------------------------------------
+ssh_dir_ok=null
+[ -d "$H/.ssh" ] && ssh_dir_ok=$(jb test "$(perm "$H/.ssh")" = drwx------)
+cfg_ok=null
+[ -f "$H/.ssh/config" ] && cfg_ok=$(jb test "$(perm "$H/.ssh/config")" = -rw-------)
+cfg_managed=false
+[ -f "$H/.ssh/config" ] && head -n 1 "$H/.ssh/config" | grep -q "^$header" && cfg_managed=true
+keys=0
+bad_keys=0
+for k in "$H"/.ssh/id_*; do
+  [ -f "$k" ] || continue
+  case $k in *.pub) continue ;; esac
+  keys=$((keys + 1))
+  [ "$(perm "$k")" = -rw------- ] || bad_keys=$((bad_keys + 1))
+done
+gitv=$(git --version 2>/dev/null | awk '{ print $3 }')
+git_managed=false
+[ -f "$H/.gitconfig" ] && head -n 1 "$H/.gitconfig" | grep -q "^$header" && git_managed=true
+user_block=false
+grep -qs '^\[user\]' "$H/.gitconfig" "$H/.gitconfig.local" && user_block=true
+scan_files=
+findings=0
+scanned=0
+for f in .profile .bashrc .bash_profile .cshrc .login .tcshrc; do
+  [ -f "$H/$f" ] || continue
+  scanned=$((scanned + 1))
+  n=$(grep -ciE '^[[:space:]]*(export[[:space:]]+|setenv[[:space:]]+)?[A-Za-z0-9_]*(KEY|TOKEN|SECRET|PASSWORD)[A-Za-z0-9_]*[=[:space:]]' "$H/$f")
+  if [ "$n" -gt 0 ]; then
+    findings=$((findings + n))
+    [ -n "$scan_files" ] && scan_files="$scan_files,"
+    scan_files="$scan_files$(printf '{"path":%s,"count":%s}' "$(js "$f")" "$n")"
+  fi
+done
+senv_present=false
+senv_keys=0
+if [ -f "$mu/secrets.env" ]; then
+  senv_present=true
+  senv_keys=$(grep -cE '^(export )?[A-Za-z_][A-Za-z0-9_]*=' "$mu/secrets.env")
+fi
+login_ok=false
+case ${SHELL:-} in
+  */nologin | */false | '') ;;
+  *) [ -x "$SHELL" ] && login_ok=true ;;
+esac
+
+printf '{"schema":"mu2edaq-dotfiles/status/1","collected_at":%s,"host":%s,"short":%s,"account":%s,"uid":%s,' \
+  "$(js "$now")" "$(js "$host")" "$(js "$short")" "$(js "$account")" "$uid"
+printf '"home":%s,"home_stat":%s,"home_id":%s,' "$(js "$H")" "$home_stat" "$home_id"
+printf '"installed":%s,"version":%s,"commit":%s,"release_id":%s,"installed_at":%s,"installed_by":%s,' \
+  "$installed" "$(jn "$version")" "$(jn "$commit")" "$(jn "$release_id")" "$(jn "$installed_at")" "$(jn "$installed_by")"
+printf '"host_class":%s,"stub_api":%s,' "$(jn "$host_class")" "$(jn "$stub_api")"
+printf '"safe_mode":{"active":%s,"reason":%s,"current":"%s"},' "$safe_active" "$(jn "$safe_reason")" "$current"
+printf '"integrity":{"status":"%s","modified":%s,"missing":%s,"unexpected":[]},' "$istatus" "$(jl "$modified")" \
+  "$(jl "$missing")"
+printf '"legacy":{"files":[%s],"controlroom_block":%s},' "$legacy" "$(jl "$blocks")"
+printf '"clone":{"present":%s,"ok":%s,"head":null,"tag":null},' "$(jb test -d "$mu/bootstrap")" \
+  "$(if [ -d "$mu/bootstrap" ]; then jb test -e "$mu/bootstrap/.git"; else printf null; fi)"
+printf '"update":{"available":null,"latest":null,"check_failing":false},'
+printf '"lock":{"install":%s,"check":{"state":"free","owner":null,"age_s":null},"staging":%s},' "$lock_install" \
+  "$(jl "$staging")"
+printf '"backups":{"count":%s,"bytes":null,"latest":null},' "$backups"
+printf '"trust":{"pinned":%s,"signer_fpr":null,"signer_pinned":null},' "$(jl "$pinned")"
+printf '"packages":{"tools":[],"packages":[]},'
+printf '"shells":{"login":%s,"login_ok":%s,"syntax":[],"tcshrc":%s},' "$(jn "${SHELL:-}")" "$login_ok" \
+  "$(jb test -e "$H/.tcshrc")"
+printf '"kerberos":{"k5login":%s,"keytab":%s,"ccache":{"default":null,"shared_present":null,"shared_has_person":null,"private_count":0,"stale_count":0}},' \
+  "$k5json" "$keytab"
+printf '"ssh":{"dir_ok":%s,"config_ok":%s,"config_managed":%s,"config_parse_ok":null,"keys":%s,"keys_perms_bad":%s,' \
+  "$ssh_dir_ok" "$cfg_ok" "$cfg_managed" "$keys" "$bad_keys"
+printf '"expectations":{"checked":0,"failed":0,"failures":[]},"selector":{"present":%s,"config":null}},' \
+  "$(jb test -x "$H/.local/bin/ssh-selector")"
+printf '"git":{"version":%s,"gitconfig_managed":%s,"user_block":%s,"use_config_only":null,' "$(jn "$gitv")" \
+  "$git_managed" "$user_block"
+printf '"gh":{"present":false,"version":null,"hosts_yml":%s}},' "$(jb test -f "$H/.config/gh/hosts.yml")"
+printf '"vault":{"addr":null,"reachable":null,"token_file":%s},' "$(jb test -e "$H/.vault-token")"
+printf '"secrets_scan":{"files_scanned":%s,"findings":%s,"files":[%s],"secrets_env":{"present":%s,"mode":null,"keys":%s}},' \
+  "$scanned" "$findings" "$scan_files" "$senv_present" "$senv_keys"
+printf '"issues":[],"exit_code":0}\n'
+exit 0

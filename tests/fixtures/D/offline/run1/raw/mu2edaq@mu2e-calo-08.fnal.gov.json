@@ -1,0 +1,40 @@
+{
+  "absent": false,
+  "account": "mu2edaq",
+  "attempts": [
+    {
+      "login": "mu2edaq",
+      "mode": "login",
+      "rc": 255,
+      "reach": "auth_denied",
+      "secs": 1.0
+    }
+  ],
+  "collected_at": null,
+  "collector": {
+    "mode": null,
+    "run": "fixture",
+    "via": "ssh"
+  },
+  "error": null,
+  "expected": false,
+  "facts": {},
+  "host": {
+    "class": "mc2",
+    "fqdn": "mu2e-calo-08.fnal.gov",
+    "groups": [
+      "Calorimeter"
+    ],
+    "jump": null,
+    "jump_user": null,
+    "short": "mu2e-calo-08"
+  },
+  "key": "mu2edaq@mu2e-calo-08.fnal.gov",
+  "kind": null,
+  "payload_rc": null,
+  "reach": "auth_denied",
+  "schema": "mu2edaq-dotfiles/report-raw/1",
+  "status": null,
+  "status_rc": null,
+  "stderr": ""
+}
