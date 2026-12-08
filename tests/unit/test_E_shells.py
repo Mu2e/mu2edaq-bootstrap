@@ -277,6 +277,15 @@ def test_pty_timeout_raises_with_transcript(tmp_home):
 
 
 @pytest.mark.pty
+def test_pty_large_send_to_a_busy_shell_cannot_hang(tmp_home):
+    start = time.monotonic()
+    with pytest.raises(PtyTimeout):
+        run_pty("sh", tmp_home, [(None, "echo READY-`expr 0 + 1`\n"), (r"READY-1", "sleep 30\n"),
+                                 (None, "x" * 200000), (r"never", None)], timeout=3)
+    assert time.monotonic() - start < 10
+
+
+@pytest.mark.pty
 def test_pty_shell_exit_before_expect(tmp_home):
     with pytest.raises(PtyTimeout) as err:
         run_pty("bash", tmp_home, [(None, "exit 0\n"), (r"never", None)], timeout=10)

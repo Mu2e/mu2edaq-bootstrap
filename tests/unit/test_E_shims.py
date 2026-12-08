@@ -186,6 +186,14 @@ def test_klist_without_cache(env):
     assert sh("klist -s", env) == (1, "", "")
 
 
+def test_default_cache_uses_the_real_uid_without_extra_records(env, shim_calls):
+    env = dict(env)
+    env.pop("SHIM_ID_UID")
+    rc, _, err = sh("klist", env)
+    assert rc == 1 and "/tmp/krb5cc_%d)" % os.getuid() in err
+    assert [c["cmd"] for c in shim_calls()] == ["klist"], "shims never record each other"
+
+
 def test_kinit_keytab_creates_cache_klist_shows_it_kdestroy_removes_it(env, keytab, tmp_path):
     cache = tmp_path / "krb" / "tmp" / "krb5cc_55438"
     rc, out, err = sh('kinit -k -t "%s" %s' % (keytab, KEYTAB_PRINCIPAL), env)

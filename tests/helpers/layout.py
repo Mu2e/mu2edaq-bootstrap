@@ -886,6 +886,7 @@ def run_pty(kind, home, script, env=None, timeout=20, login=False):
         os.close(slave)
         raise
     os.close(slave)
+    os.set_blocking(master, False)
     raw = bytearray()
     decoder = codecs.getincrementaldecoder("utf-8")("replace")
     text_parts = []  # type: List[str]
@@ -911,6 +912,8 @@ def run_pty(kind, home, script, env=None, timeout=20, login=False):
             return True
         try:
             chunk = os.read(master, 65536)
+        except BlockingIOError:
+            return True
         except OSError as exc:
             if exc.errno in (errno.EIO, errno.EBADF):
                 return False
@@ -919,6 +922,35 @@ def run_pty(kind, home, script, env=None, timeout=20, login=False):
             return False
         raw.extend(chunk)
         text_parts.append(decoder.decode(chunk))
+        return True
+
+    def write_all(index, payload):
+        # type: (int, bytes) -> bool
+        """Write ``payload`` before the deadline, draining output meanwhile (a shell that stops
+        reading must not block the harness); False when the shell has gone."""
+        view = memoryview(payload)
+        while len(view):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                t = transcript()
+                raise PtyTimeout("run_pty(%s) step %d: could not send %d more byte(s) within %.1fs\n"
+                                 "--- transcript (cleaned, tail) ---\n%s"
+                                 % (kind, index, len(view), timeout, str(t)[-3000:]), t)
+            try:
+                _, writable, _ = select.select([], [master], [], min(remaining, 0.25))
+            except InterruptedError:
+                continue
+            if not writable:
+                if not read_some(0):
+                    return False
+                continue
+            try:
+                view = view[os.write(master, view[:4096]):]
+            except BlockingIOError:
+                if not read_some(0):
+                    return False
+            except OSError:
+                return False
         return True
 
     try:
@@ -950,9 +982,7 @@ def run_pty(kind, home, script, env=None, timeout=20, login=False):
                         eof = True
             if send is not None and not eof:
                 payload = send.encode() if isinstance(send, str) else bytes(send)
-                try:
-                    os.write(master, payload)
-                except OSError:
+                if not write_all(index, payload):
                     eof = True
         while not eof:
             remaining = deadline - time.monotonic()

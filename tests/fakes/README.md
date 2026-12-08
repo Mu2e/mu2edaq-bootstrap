@@ -56,7 +56,7 @@ def test_session_kinit(installed_home, shim_env, shim_calls):
 | `findmnt` | On a fleet host: from the topology. Otherwise the real findmnt (rc 127 where there is none) |
 | `stat` | *Extension.* On a fleet host: GNU `stat -c/--format/--printf/-t/-f` emulated in Python (also on macOS), with fleet owners and inodes. Otherwise the real stat, unchanged |
 | `runuser` | On a fleet host as root: switches the fake identity (below). Otherwise `runuser: may not be used by non-root users`, rc 1 |
-| `hostname` | Fleet host's FQDN, else `SHIM_HOSTNAME_FQDN`, else the real hostname. Plain `hostname` prints the FQDN (as on the DAQ hosts); `-s`, `-f`, `-d`, `-i` |
+| `hostname` | Fleet host's FQDN, else `SHIM_HOSTNAME_FQDN`, else the real hostname. Plain `hostname` prints the FQDN (as on the DAQ hosts); `-s`, `-f`, `-d`, `-i`. A shell's own `$HOSTNAME` (bash) and `$HOST` (tcsh) come from the kernel, not from this shim |
 | `id` | Fleet account (`FAKE_FLEET_UID/USER/GID/GROUP`), else `SHIM_ID_UID`/`SHIM_ID_USER`/`SHIM_ID_GID`/`SHIM_ID_GROUP` when either of the first two is set (missing parts from the real id), else the real id. `-u -g -G -n`, a user operand |
 
 **Fake Kerberos files.** A cache is a text file (`fake-krb5-ccache 1`, `principal P`,

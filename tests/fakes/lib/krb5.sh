@@ -17,14 +17,17 @@
 # Keytabs: text files, one principal per line, optionally preceded by a KVNO; '#' comments.
 # Keytab paths are used as given (they live in homes, which are real or sandbox paths).
 
-# krb_default_uid: print the uid used for the default cache name.
+# krb_default_uid: print the uid used for the default cache name. The real id is called
+# directly, so a klist never shows up as an extra "id" record in $SHIM_LOG.
 krb_default_uid() {
   if [ -n "${FAKE_FLEET_UID:-}" ]; then
     printf '%s\n' "$FAKE_FLEET_UID"
   elif [ -n "${SHIM_ID_UID:-}" ]; then
     printf '%s\n' "$SHIM_ID_UID"
+  elif shim_find_real id; then
+    "${_shim_real:?}" -u
   else
-    id -u
+    printf '0\n'
   fi
 }
 
