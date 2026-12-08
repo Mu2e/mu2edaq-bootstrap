@@ -1,0 +1,291 @@
+"""Stream A3: runtime/lib/krb.sh functions (INTERFACES 6 and 10), run directly in every POSIX
+shell flavour (/bin/sh, dash, bash --posix), plus the hermeticity check of the whole A3 suite:
+helpers run with a fake uid never create /tmp/krb5cc_<uid>* in the real /tmp and never touch
+the real HOME.
+"""
+
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fixtures" / "A3"))
+import a3_helpers as h  # noqa: E402
+
+pytestmark = pytest.mark.shell
+
+
+def _shells():
+    shells = [("sh", ["/bin/sh"]), ("bash-posix", [h.find_bash()[0], "--posix"])]
+    if h.find_dash():
+        shells.append(("dash", [h.find_dash()]))
+    return shells
+
+
+SHELLS = _shells()
+
+
+@pytest.fixture(scope="module")
+def rt(tmp_path_factory):
+    return h.make_rt(tmp_path_factory.mktemp("a3rt"))
+
+
+def _lib(shell, rt, body, env, timeout=60):
+    script = ('. %s/lib/common.sh; . %s/lib/emit.sh; . %s/lib/krb.sh; DF_RT=%s; df_load_config\n%s'
+              % (h.sq(rt), h.sq(rt), h.sq(rt), h.sq(rt), body))
+    p = subprocess.run(shell + ["-c", script], env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                       stderr=subprocess.PIPE, timeout=timeout)
+    return p.returncode, p.stdout.decode(), p.stderr.decode()
+
+
+@pytest.fixture
+def env(tmp_path, shim_env):
+    home = h.make_home(tmp_path)
+    return h.base_env(tmp_path, home, shim_env["SHIM_LOG"])
+
+
+CLASS_CASES = [
+    ("", "shared"), ("KCM:", "shared"), ("FILE:/tmp/krb5cc_55438", "shared"), ("/tmp/krb5cc_55438", "shared"),
+    ("KCM:55438", "shared"), ("KEYRING:persistent:55438", "shared"),
+    ("FILE:/tmp/krb5cc_55438_AbC123", "delegated"), ("FILE:/tmp/krb5cc_55438_zzzzzz", "delegated"),
+    ("FILE:/tmp/krb5cc_55438_AbC12", "other"), ("FILE:/tmp/krb5cc_55438_AbC1234", "other"),
+    ("FILE:/tmp/krb5cc_55438_Ab_123", "other"), ("FILE:/tmp/krb5cc_55438_Ab-123", "other"),
+    ("/tmp/krb5cc_55438_AbC123", "other"),
+    ("FILE:/tmp/krb5cc_55438_mu2e_0123456789abcdef", "ours"), ("FILE:/tmp/krb5cc_55438_mu2e_", "ours"),
+    ("FILE:/tmp/krb5cc_55438_mu2e_x", "ours"), ("FILE:/tmp/krb5cc_1000_mu2e_0123456789abcdef", "other"),
+    ("FILE:/tmp/krb5cc_1000", "other"), ("FILE:/tmp/krb5cc_554380", "other"), ("KCM:554380", "other"),
+    ("KCM:55438:", "other"), ("KCM:55438:abc", "other"), ("KEYRING:persistent:55438:x", "other"),
+    ("KEYRING:session:55438", "other"), ("DIR:/run/user/55438/krb5cc", "other"), ("MEMORY:x", "other"),
+    ("FILE:/var/tmp/krb5cc_55438", "other"),
+]
+
+
+@pytest.mark.parametrize("shell", SHELLS, ids=[s[0] for s in SHELLS])
+def test_cc_class_table(shell, rt, env):
+    body = "".join('printf "%%s|%%s\\n" %s "$(df_cc_class %s 55438)"\n' % (h.sq(c), h.sq(c)) for c, _ in CLASS_CASES)
+    body += ('SSH_CONNECTION="1 2 3 4"; printf "ssh|%s\\n" "$(df_cc_class KCM:55438:abc 55438)"\n'
+             'printf "nouid|%s\\n" "$(df_cc_class FILE:/tmp/krb5cc_55438 "")"\n'
+             'printf "baduid|%s\\n" "$(df_cc_class FILE:/tmp/krb5cc_55438 5x)"\n')
+    rc, out, err = _lib(shell[1], rt, body, env)
+    assert rc == 0 and err == ""
+    got = dict(l.split("|", 1) for l in out.splitlines())
+    for cc, want in CLASS_CASES:
+        assert got[cc] == want == h.cc_class(cc), cc
+    assert got["ssh"] == "delegated" == h.cc_class("KCM:55438:abc", ssh_connection=True)
+    assert got["nouid"] == got["baduid"] == "other"
+
+
+@pytest.mark.parametrize("shell", SHELLS, ids=[s[0] for s in SHELLS])
+def test_cc_principal(shell, rt, env, tmp_path, shim_env):
+    krb = tmp_path / "krb"
+    h.write_cache(krb, h.DELEGATED, h.PERSON_P)
+    h.write_cache(krb, h.SHARED, h.GROUP_P)
+    heimdal = tmp_path / "heimdal.txt"
+    heimdal.write_text("Credentials cache: API:ABC\n        Principal: %s\n\n  Issued  Expires  Principal\n" % h.PERSON_P)
+    lines = [
+        'p=$(df_cc_principal %s); printf "1|%%s|%%s\\n" "$p" "$?"' % h.DELEGATED,
+        'printf "2|%s\\n" "$(df_cc_principal "")"',
+        'p=$(df_cc_principal FILE:/tmp/krb5cc_55438_nosuch); printf "3|%s|%s\\n" "$p" "$?"',
+        'printf "4|%%s\\n" "$(SHIM_KLIST_STDOUT_FILE=%s; export SHIM_KLIST_STDOUT_FILE; df_cc_principal KCM:)"'
+        % h.sq(heimdal),
+    ]
+    body = "\n".join(lines) + "\n"
+    rc, out, err = _lib(shell[1], rt, body, env)
+    assert rc == 0 and err == ""
+    lines = out.splitlines()
+    assert lines[0] == "1|%s|0" % h.PERSON_P
+    assert lines[1] == "2|%s" % h.GROUP_P          # "" is the default cache, reached with KRB5CCNAME unset
+    assert lines[2] == "3||1"
+    assert lines[3] == "4|%s" % h.PERSON_P         # Heimdal's listing
+    klists = h.calls(shim_env["SHIM_LOG"], "klist")
+    assert [c["env"]["KRB5CCNAME"] for c in klists[:3]] == [h.DELEGATED, None, "FILE:/tmp/krb5cc_55438_nosuch"]
+    assert all(c["argv"] == [] for c in klists)
+
+
+@pytest.mark.slow
+def test_cc_principal_is_bounded(rt, env):
+    env = dict(env, SHIM_KLIST_SLEEP="5", MU2EDAQ_DOTFILES_KRB_TIMEOUT="1")
+    import time
+    t0 = time.monotonic()
+    rc, out, err = _lib(["/bin/sh"], rt, 'df_cc_principal %s; echo "rc=$?"' % h.DELEGATED, env)
+    assert out == "rc=1\n" and err == ""
+    assert time.monotonic() - t0 < (1 if h.has_timeout1() else 5) + 4
+
+
+PERSON_CASES = [
+    ("testpersona@FNAL.GOV", True), ("a@FNAL.GOV", True), ("first.last-2@FNAL.GOV", True), ("_x@FNAL.GOV", True),
+    ("mu2eshift@FNAL.GOV", False), ("mu2edaq@FNAL.GOV", False), ("mu2ecr03@FNAL.GOV", False),
+    ("mu2eshift/mu2edaq/mu2e.fnal.gov@FNAL.GOV", False), ("host/x.fnal.gov@FNAL.GOV", False),
+    ("testpersona@fnal.gov", False), ("testpersona@OTHER.ORG", False), ("testpersona", False), ("", False),
+    ("@FNAL.GOV", False), ("-x@FNAL.GOV", False), (".x@FNAL.GOV", False), ("a b@FNAL.GOV", False),
+    ("a@b@FNAL.GOV", False), ("x" * 65 + "@FNAL.GOV", False),
+]
+
+
+@pytest.mark.parametrize("shell", SHELLS, ids=[s[0] for s in SHELLS])
+def test_is_person(shell, rt, env):
+    body = "".join('df_is_person %s && echo "yes" || echo "no"\n' % h.sq(p) for p, _ in PERSON_CASES)
+    body += 'MU2EDAQ_DOTFILES_KRB_REALM=EXAMPLE.ORG; df_is_person x@EXAMPLE.ORG && echo realm-yes\n'
+    rc, out, err = _lib(shell[1], rt, body, env)
+    assert rc == 0 and err == ""
+    assert out.splitlines() == ["yes" if want else "no" for _, want in PERSON_CASES] + ["realm-yes"]
+
+
+def test_is_person_fails_closed_without_accounts_table(tmp_path, env):
+    rt = h.make_rt(tmp_path / "x")
+    (rt / "generated" / "accounts.tsv").unlink()
+    rc, out, _ = _lib(["/bin/sh"], rt, 'df_is_person testpersona@FNAL.GOV && echo yes || echo no', env)
+    assert out == "no\n"
+
+
+@pytest.mark.parametrize("shell", SHELLS, ids=[s[0] for s in SHELLS])
+def test_keytab_for(shell, tmp_path, env):
+    home = Path(env["HOME"])
+    kt = home / ".krb5"
+    rt = h.make_rt(tmp_path / "x", accounts="mu2ecalo\tsubsystem\tmu2edaq\tmgr\nmu2eshift\tshifter\t-\tmgr\n")
+    h.write_keytab(kt / "mu2edaq.keytab", ["host/x.fnal.gov@OTHER.ORG", "mu2edaq/mu2edaq/mu2e.fnal.gov@FNAL.GOV"])
+    body = ("df_keytab_for mu2eshift; echo \"rc=$?\"\n"          # own keytab
+            "df_keytab_for mu2ecalo; echo \"rc=$?\"\n"           # accounts.tsv keytab column -> mu2edaq
+            "df_keytab_for mu2eother; echo \"rc=$?\"\n"          # no row, no own keytab -> fallback
+            "MU2EDAQ_DOTFILES_KRB_FALLBACK_KEYTAB=none; df_keytab_for mu2eother; echo \"rc=$? $_df_kt_why\"\n"
+            "MU2EDAQ_DOTFILES_KRB_FALLBACK_KEYTAB=%s; df_keytab_for mu2eother; echo \"rc=$?\"\n"
+            "MU2EDAQ_DOTFILES_KRB_PRINCIPAL=forced@FNAL.GOV; df_keytab_for mu2eshift; echo \"rc=$?\"\n"
+            "unset MU2EDAQ_DOTFILES_KRB_PRINCIPAL; MU2EDAQ_DOTFILES_KRB_REALM=NOWHERE.ORG; "
+            "df_keytab_for mu2eshift; echo \"rc=$? $_df_kt_why\"\n"
+            "df_keytab_for 'bad/name'; echo \"rc=$? $_df_kt_why\"\n" % h.sq(kt / "mu2edaq.keytab"))
+    rc, out, err = _lib(shell[1], rt, body, env)
+    assert rc == 0 and err == ""
+    assert out.splitlines() == [
+        str(kt / "mu2eshift.keytab"), h.GROUP_P, "rc=0",
+        str(kt / "mu2edaq.keytab"), "mu2edaq/mu2edaq/mu2e.fnal.gov@FNAL.GOV", "rc=0",
+        str(kt / "mu2edaq.keytab"), "mu2edaq/mu2edaq/mu2e.fnal.gov@FNAL.GOV", "rc=0",
+        "rc=1 no keytab %s/mu2eother.keytab (fallback disabled)" % kt,
+        str(kt / "mu2edaq.keytab"), "mu2edaq/mu2edaq/mu2e.fnal.gov@FNAL.GOV", "rc=0",
+        str(kt / "mu2eshift.keytab"), "forced@FNAL.GOV", "rc=0",
+        "rc=1 no principal @NOWHERE.ORG in keytab %s/mu2eshift.keytab" % kt,
+        "rc=1 invalid account name 'bad/name'",
+    ]
+
+
+@pytest.mark.parametrize("shell", SHELLS, ids=[s[0] for s in SHELLS])
+def test_new_private_cc(shell, rt, env):
+    rc, out, err = _lib(shell[1], rt, 'i=0; while [ $i -lt 20 ]; do df_new_private_cc 55438; i=$((i+1)); done\n'
+                                      'df_new_private_cc "" || echo bad1; df_new_private_cc 1x || echo bad2\n', env)
+    assert rc == 0 and err == ""
+    lines = out.splitlines()
+    names = lines[:20]
+    assert all(h.OURS_RE.match(n) for n in names), names
+    assert len(set(names)) == 20
+    assert lines[20:] == ["bad1", "bad2"]
+    assert h.tmp_krb5cc_leftovers() == []
+
+
+def test_new_private_cc_without_urandom_still_gives_16_hex(rt, env, tmp_path):
+    """No od (PATH without it): the pid/time fallback still yields a well-formed name."""
+    bindir = tmp_path / "noodbin"
+    bindir.mkdir()
+    for tool in ("date", "printf"):
+        src = "/bin/" + tool if os.path.exists("/bin/" + tool) else "/usr/bin/" + tool
+        if os.path.exists(src):
+            os.symlink(src, str(bindir / tool))
+    env = dict(env, PATH=str(bindir))
+    script = ". %s/lib/krb.sh; df_new_private_cc 55438" % h.sq(rt)
+    p = subprocess.run(["/bin/sh", "-c", script], env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    assert h.OURS_RE.match(p.stdout.decode().strip()), (p.stdout, p.stderr)
+
+
+@pytest.mark.parametrize("shell", SHELLS, ids=[s[0] for s in SHELLS])
+def test_identity_emit_and_tokens(shell, rt, env):
+    body = ("df_emit_init sh; df_identity_emit testpersona krb5-login /dev/pts/3; echo \"rc=$?\"\n"
+            "df_identity_emit 'bad name' x y; echo \"rc=$?\"\n"
+            "for t in s.abc hvs.CAES_x-y+z/w= '' '-x' 'a b' \"a'b\" 'a\"b' 'a\\b'; do\n"
+            "  df_valid_token \"$t\" && echo \"tok-yes\" || echo \"tok-no\"; done\n")
+    rc, out, err = _lib(shell[1], rt, body, env)
+    assert rc == 0 and err == ""
+    home = env["HOME"]
+    assert out.splitlines() == [
+        "export MU2EDAQ_PERSON='testpersona';", "export MU2EDAQ_PERSON_SRC='krb5-login';",
+        "export MU2EDAQ_PERSON_TTY='/dev/pts/3';", "export GIT_AUTHOR_NAME='Test Persona';",
+        "export GIT_AUTHOR_EMAIL='testpersona@example.org';", "export GIT_COMMITTER_NAME='Test Persona';",
+        "export GIT_COMMITTER_EMAIL='testpersona@example.org';",
+        "export GIT_SSH_COMMAND='ssh -i %s/.ssh/id_testpersona_ed25519 -o IdentitiesOnly=yes';" % home,
+        "rc=0", "rc=1", "tok-yes", "tok-yes", "tok-no", "tok-no", "tok-no", "tok-no", "tok-no", "tok-no"]
+
+
+def test_spnego_token_parsing(rt, env, tmp_path):
+    """client_token is taken from the login answer without any fork, and checked."""
+    cases = [
+        ('{"auth":{"client_token":"s.OK123","accessor":"x"}}', "ok s.OK123"),
+        ('{"auth": {"client_token" : "hvs.A-b_c+d/e=", "x": 1}}', "ok hvs.A-b_c+d/e="),
+        ('{\n  "auth": {\n    "client_token": "s.multi"\n  }\n}', "ok s.multi"),
+        ('{"auth":{"client_token":"bad token"}}', "fail"),
+        ('{"auth":{"client_token":"x\'y"}}', "fail"),
+        ('{"auth":{"client_token":""}}', "fail"),
+        ('{"auth":null,"errors":["permission denied"]}', "fail"),
+        ("not json", "fail"),
+    ]
+    for i, (body, want) in enumerate(cases):
+        f = tmp_path / ("ans%d.json" % i)
+        f.write_text(body + "\n")
+        urlmap = tmp_path / ("map%d" % i)
+        urlmap.write_text("https://v.test/v1/auth/kerberos/login\t%s\t0\n" % f)
+        e = dict(env, SHIM_CURL_URL_MAP=str(urlmap))
+        rc, out, err = _lib(["/bin/sh"], rt, 'if df_vault_spnego "" https://v.test/v1/auth/kerberos/login 3; '
+                                            'then echo "ok $df_vault_token"; else echo fail; echo "$df_vault_why" >&2; fi', e)
+        assert out.strip() == want, (body, out, err)
+    e = dict(env)
+    rc, out, err = _lib(["/bin/sh"], rt, 'df_vault_spnego "" ftp://x 3 || echo "$df_vault_why"', e)
+    assert out == "the Vault URL 'ftp://x' is not http(s)\n"
+
+
+def test_hermetic_nothing_in_the_real_tmp_or_home(tmp_path, shim_env):
+    """A mix of helper runs with a fake uid of its own leaves nothing in the real /tmp and
+    nothing in the real HOME (no ~/.vault-token, no ~/.mu2edaq change)."""
+    uid = "59871"
+    real_home = Path(os.path.expanduser("~"))
+    watched = [real_home / n for n in (".vault-token", ".mu2edaq", ".krb5", ".ssh", ".gitconfig", ".k5login")]
+
+    def snapshot():
+        out = {}
+        for p in watched:
+            try:
+                st = p.stat()
+                out[str(p)] = (st.st_mtime_ns, st.st_size)
+            except OSError:
+                out[str(p)] = None
+        return out
+
+    before_home = snapshot()
+    before_tmp = h.tmp_krb5cc_leftovers(uid)
+    rt = h.make_rt(tmp_path / "rt")
+    home = h.make_home(tmp_path)
+    f = home / ".mu2edaq" / "secrets.env"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text("A=1\n")
+    os.chmod(str(f), 0o600)
+    krb = tmp_path / "krb"
+    delegated = "FILE:/tmp/krb5cc_%s_AbC123" % uid
+    h.write_cache(krb, delegated, h.PERSON_P)
+    answer = tmp_path / "a.json"
+    answer.write_text('{"auth":{"client_token":"%s"}}\n' % h.TOKEN)
+    (tmp_path / "urlmap").write_text("%s/v1/auth/kerberos/login\t%s\t0\n" % (h.VAULT_ADDR, answer))
+    env = h.base_env(tmp_path, home, shim_env["SHIM_LOG"],
+                     {"SHIM_ID_UID": uid, "KRB5CCNAME": delegated, "MU2EDAQ_DOTFILES_VAULT_LOGIN": "on",
+                      "SHIM_CURL_URL_MAP": str(tmp_path / "urlmap")}, gkt=True)
+    r = h.run_helper("bash", rt, h.SESSION, ["--sh", "--login"], env, tmp_path / "w1")
+    assert r.rc == 0 and r.env["VAULT_TOKEN"] == h.TOKEN
+    env.update({k: r.env[k] for k in h.KRB_VARS + h.PERSON_VARS + ("VAULT_TOKEN", "BAO_TOKEN", "MU2EDAQ_VAULT_TTY")})
+    for args in (["--sh", "krb", "mu2edaq"], ["--sh", "krb", "--group"], ["--sh", "whoami"],
+                 ["--sh", "identity", h.PERSON_B], ["--sh", "identity", "--clear"]):
+        h.run_helper("dash", rt, h.IDENTITY, args, env, tmp_path / "w2")
+    h.run_helper("tcsh", rt, h.SECRETS, ["--csh"], env, tmp_path / "w3")
+    h.run_helper("bash", rt, h.DOTENV, ["--sh", str(home / ".mu2edaq" / "dotfiles.env")], env, tmp_path / "w4")
+    assert h.tmp_krb5cc_leftovers(uid) == before_tmp == []
+    assert snapshot() == before_home
+    assert not (home / ".vault-token").exists()
+    # every cache the helpers touched was under the private Kerberos root
+    made = sorted(p.name for p in (krb / "tmp").iterdir())
+    assert made and all(n.startswith("krb5cc_%s_mu2e_" % uid) for n in made), made
