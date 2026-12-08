@@ -47,14 +47,17 @@ def test_resourcing_three_times_changes_nothing(login, home, tmp_path):
 @pytest.mark.pty
 def test_three_nested_interactive_shells(home, tmp_path):
     """Each level snapshots, then starts the next interactive tcsh on the same terminal (typed
-    input waits in the terminal for the nested shell); four exits unwind the levels."""
+    input waits in the terminal for the nested shell). On the way back each exit is sent only
+    after the parent printed a marker: tcsh discards typeahead when it takes the terminal back
+    from a job (seen on EL)."""
     env = a2.stub_env(tmp_path)
     script = []
     for n in range(4):
-        line = SNAP % {"n": n} + "; echo A2-SNAP-`expr %d + 1`" % n + ("; tcsh\n" if n < 3 else "\n")
+        line = SNAP % {"n": n} + "; echo A2-SNAP-`expr %d + 1`" % n
+        line += "; tcsh; echo A2-BACK-`expr %d + 0`\n" % n if n < 3 else "\n"
         script.append((None if n == 0 else r"A2-SNAP-%d\b" % n, line))
     script.append((r"A2-SNAP-4\b", "exit\n"))
-    script += [(None, "exit\n")] * 3
+    script += [(r"A2-BACK-%d\b" % n, "exit\n") for n in (2, 1, 0)]
     run_pty("tcsh", home, script, env=env, timeout=40)
     first = _snap(home, 0)
     for n in (1, 2, 3):
@@ -83,6 +86,8 @@ def test_login_env_reapplication_is_a_no_op(home, tmp_path):
     cmd = ("printenv PATH; printenv MANPATH; source ~/.mu2edaq/current/init/login.csh; "
            "printenv PATH; printenv MANPATH")
     res = run_shell("tcsh", home, cmd, login=True, env=env)
+    base = run_shell("tcsh", a2.empty_home(tmp_path), "true", login=True, env=env)
     lines = res.out.splitlines()
-    assert res.err == "" and len(lines) == 4 and lines[:2] == lines[2:]
+    assert res.err == base.err, "nothing beyond what the system login files print (EL10 in a container)"
+    assert len(lines) == 4 and lines[:2] == lines[2:]
     assert re.match(r"^%s/\.local/bin:" % re.escape(str(home)), lines[0])

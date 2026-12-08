@@ -58,8 +58,11 @@ def _normalise(kind, home, environ, benv):
 
 
 def _names(kind, aliases, balias):
-    """Alias (and, for bash, function) names the runtime added: internal helpers excluded."""
-    names = set(aliases) - set(balias)
+    """Alias (and, for bash, function) names the runtime defines: the contract names that are
+    present (a system rc file may define the same alias with the same value, as EL's
+    colorls.csh does for ll), plus every name the baseline lacks; internal helpers excluded."""
+    known = {n for names in a2.EXPECTED_ALIASES.values() for n in names} | BASH_ONLY_NAMES
+    names = (set(aliases) & known) | (set(aliases) - set(balias))
     return {n for n in names if not n.startswith(("_", "df_"))}
 
 

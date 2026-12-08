@@ -75,11 +75,16 @@ def _safe_path(home, base):
 
 @pytest.mark.parametrize("name", sorted(SWITCHES))
 def test_safe_mode_non_interactive(name, tmp_path):
+    """Only the PATH differs from a home without rc files: no PAGER, MANPATH or alias of ours
+    (the system rc files may define aliases even here, as EL's profile.d does)."""
     home, env, _ = _setup(tmp_path, name)
-    res = run_shell("tcsh", home, "echo $PATH; printenv PAGER; printenv MANPATH; alias", env=env)
-    assert res.err == ""
-    lines = res.out.splitlines()
-    assert lines == [_safe_path(home, a2.layout.BASE_PATH.split(":"))], "PATH only; no PAGER, MANPATH or alias"
+    cmd = "echo $PATH; printenv PAGER; printenv MANPATH; alias"
+    res = run_shell("tcsh", home, cmd, env=env)
+    base = run_shell("tcsh", a2.empty_home(tmp_path), cmd, env=env)
+    assert res.err == base.err == ""
+    lines, blines = res.out.splitlines(), base.out.splitlines()
+    assert lines[0] == _safe_path(home, blines[0].split(":"))
+    assert lines[1:] == blines[1:]
     assert a2.stub_calls(env) == []
 
 

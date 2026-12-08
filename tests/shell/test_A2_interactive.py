@@ -91,11 +91,10 @@ def test_tail_runs_last_and_once(home, env, tmp_path):
 def test_session_and_tail_once_per_process(home, env):
     """Re-sourcing ~/.cshrc runs neither again; a nested interactive shell (a new process) runs
     both again (once per process, as in bash)."""
-    script = [(None, "source ~/.cshrc; source ~/.cshrc; echo A2-ONE-`expr 0 + 1`\n"),
-              (r"A2-ONE-1", "tcsh\n"),
-              (None, "echo A2-TWO-`expr 1 + 1`\n"),
+    script = [(None, "source ~/.cshrc; source ~/.cshrc; echo A2-ONE-`expr 0 + 1`; tcsh; "
+                     "echo A2-DONE-`expr 2 + 1`\n"),
+              (r"A2-ONE-1", "echo A2-TWO-`expr 1 + 1`\n"),
               (r"A2-TWO-2", "exit\n"),
-              (None, "echo A2-DONE-`expr 2 + 1`\n"),
               (r"A2-DONE-3", "exit\n")]
     run_pty("tcsh", home, script, env=env)
     assert len(a2.stub_calls(env, "session")) == 2
