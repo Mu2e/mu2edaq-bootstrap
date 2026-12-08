@@ -1,0 +1,295 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+# mu2edaq-update-check: background check for a newer signed release (stream A5).
+#
+#   mu2edaq-update-check [--force] [--home DIR]
+#
+# docs/INTERFACES.md sections 7, 9.3, 9.5 and 11; DESIGN B.10. The login tail starts it detached
+# (setsid, stdio on /dev/null) when a check is due. Sequence:
+#   1. Take state/check.lock without waiting (busy: exit 3, nothing written).
+#   2. Unless --force: return quietly if UPDATE_MODE=off or if a check is no longer due (the
+#      epochs come from the content of state/latest, never from mtimes).
+#   3. git ls-remote --tags $UPDATE_REMOTE 'refs/tags/v*', isolated (lib/trust.sh df_git) and
+#      bounded (DF_NET_TIMEOUT, default 30 s); keep strict vX.Y.Z tags with a peeled ^{} line
+#      (annotated) that are newer than the installed version (df_vercmp; a dev install counts as
+#      v0.0.0).
+#   4. If install.lock can be taken without waiting, fetch up to 3 of them, newest first, into the
+#      clone ~/.mu2edaq/bootstrap and verify each with df_verify_tag (pinned list
+#      state/trust-pinned/signers.fpr; keys from current/trust and trust-pinned). The first that
+#      verifies is the result. If install.lock is busy, the newest is recorded ok-unverified.
+#   5. Write state/latest atomically:
+#        <status> <tag|-> <tagobj|-> <commit|-> <checked-epoch> <checking-shorthost>
+#      status: none | ok-verified | ok-unverified | rejected:<reason> | error:<reason>.
+#      error reasons: bad-remote no-git ls-remote timeout fetch no-clone no-pinned state, and
+#      the environment reasons of df_verify_tag (lib/trust.sh df_trust_reason_is_env).
+# Exit: 0 done or nothing to do, 2 usage, 3 check.lock busy, 4 state directory unusable.
+# Messages go to stderr (errors always; progress with DF_VERBOSE). POSIX sh.
+# Environment: DF_NET_TIMEOUT (seconds for ls-remote and each fetch, default 30),
+# DF_TRUST_TIMEOUT (seconds per local git or gpg call, default 20), DF_VERBOSE, and the knobs
+# MU2EDAQ_DOTFILES_{UPDATE_MODE,UPDATE_REMOTE,UPDATE_INTERVAL_H,UPDATE_RETRY_H} (INTERFACES 5).
+
+_me=mu2edaq-update-check
+
+_usage() {
+  cat <<'USAGE'
+usage: mu2edaq-update-check [--force] [--home DIR]
+       mu2edaq-update-check -h|--help|--version
+
+Look for a newer signed mu2edaq-bootstrap release and record the result in
+~/.mu2edaq/state/latest (docs/INTERFACES.md section 9.3). The login tail runs it detached when
+a check is due (24 h after a success, 4 h after an error); it never prompts.
+
+Options:
+  --force      check even if no check is due, and even with UPDATE_MODE=off
+  --home DIR   act on this home instead of $HOME (its dotfiles.env, state and clone)
+  -h, --help   this text
+  --version    print the version
+
+Exit status: 0 done (or nothing to do), 2 usage, 3 another check holds check.lock,
+4 the state directory is unusable.
+Environment: DF_NET_TIMEOUT (default 30 s), DF_TRUST_TIMEOUT (default 20 s), DF_VERBOSE.
+USAGE
+}
+
+_die_usage() {
+  printf '%s: %s\n' "$_me" "$1" >&2
+  _usage >&2
+  exit 2
+}
+
+# A logout must not kill a check that the tail started without setsid.
+trap '' HUP
+
+case $0 in
+  */*) _here=${0%/*} ;;
+  *) _here=$(command -v -- "$0" 2>/dev/null) && _here=${_here%/*} || _here=. ;;
+esac
+_rt=${DF_RT:-$(cd -P "$_here/.." 2>/dev/null && pwd -P)}
+if [ -z "$_rt" ] || [ ! -r "$_rt/lib/common.sh" ] || [ ! -r "$_rt/lib/trust.sh" ]; then
+  printf '%s: cannot find lib/common.sh and lib/trust.sh next to %s\n' "$_me" "$0" >&2
+  exit 4
+fi
+# The release directory is fixed now: df_rt must not resolve a relative $0 after "cd /".
+DF_RT=$_rt
+export DF_RT
+# shellcheck source=../lib/common.sh
+. "$_rt/lib/common.sh"
+# shellcheck source=../lib/trust.sh
+. "$_rt/lib/trust.sh"
+
+_force=
+_home=
+while [ $# -gt 0 ]; do
+  case $1 in
+    -h | --help) _usage; exit 0 ;;
+    --version)
+      _v=$(df_installed_value "$_rt" VERSION 2>/dev/null) || _v=
+      if [ -z "$_v" ] && [ -r "$_rt/../VERSION" ]; then
+        IFS= read -r _v <"$_rt/../VERSION" || :
+        [ -z "$_v" ] || _v="v$_v (source tree)"
+      fi
+      printf '%s %s\n' "$_me" "${_v:-unknown}"
+      exit 0 ;;
+    --force) _force=1; shift ;;
+    --home)
+      [ $# -ge 2 ] || _die_usage "--home needs a directory"
+      _home=$2
+      shift 2 ;;
+    --home=*) _home=${1#--home=}; shift ;;
+    *) _die_usage "unknown argument '$1'" ;;
+  esac
+done
+if [ -n "$_home" ]; then
+  _home=$(cd -P "$_home" 2>/dev/null && pwd -P) || _die_usage "--home: no such directory"
+  HOME=$_home
+  export HOME
+fi
+case ${HOME:-} in /*) ;; *) printf '%s: HOME is not set\n' "$_me" >&2; exit 4 ;; esac
+DF_HOME=$HOME
+export DF_HOME
+cd / || exit 4
+
+df_load_config >/dev/null 2>&1 || {
+  printf '%s: cannot load the configuration from %s\n' "$_me" "$_rt" >&2
+  exit 4
+}
+LC_ALL=C
+export LC_ALL
+
+_state=$HOME/.mu2edaq/state
+_mu=$HOME/.mu2edaq
+_clone=$_mu/bootstrap
+_mode=${MU2EDAQ_DOTFILES_UPDATE_MODE:-prompt}
+if [ "$_mode" = off ] && [ -z "$_force" ]; then
+  df_log info "UPDATE_MODE=off: nothing to do"
+  exit 0
+fi
+case ${DF_NET_TIMEOUT:-} in
+  '' | *[!0-9]* | 0 | ?????*) _net=30 ;;
+  *) _net=$DF_NET_TIMEOUT ;;
+esac
+
+DF_LOCK_CMD=$_me
+DF_LOCK_VERSION=$(df_installed_value "$_mu/current" VERSION 2>/dev/null) || DF_LOCK_VERSION=-
+export DF_LOCK_CMD DF_LOCK_VERSION
+_held_check=
+_held_install=
+# shellcheck disable=SC2329 # invoked by the EXIT trap
+_release_locks() {
+  if [ -n "$_held_install" ]; then
+    df_lock_release install
+    _held_install=
+  fi
+  if [ -n "$_held_check" ]; then
+    df_lock_release check
+    _held_check=
+  fi
+}
+trap _release_locks EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+df_lock_acquire check 0
+case $? in
+  0) _held_check=1 ;;
+  3) df_log info "another check holds check.lock"; exit 3 ;;
+  *) printf '%s: cannot use the state directory %s\n' "$_me" "$_state" >&2; exit 4 ;;
+esac
+
+if [ -z "$_force" ] &&
+  ! df_check_due "$_state/latest" "${MU2EDAQ_DOTFILES_UPDATE_INTERVAL_H:-24}" \
+    "${MU2EDAQ_DOTFILES_UPDATE_RETRY_H:-4}"; then
+  df_log info "no check is due"
+  exit 0
+fi
+
+# _write STATUS TAG OBJ COMMIT: record the result in state/latest (atomic) and exit 0.
+_write() {
+  _w_now=$(df_now) || _w_now=0
+  _w_host=$(df_short_host) || _w_host=unknown
+  case $_w_host in '' | *[!A-Za-z0-9._-]*) _w_host=unknown ;; esac
+  _w_line="$1 ${2:--} ${3:--} ${4:--} $_w_now $_w_host"
+  if ! printf '%s\n' "$_w_line" | df_atomic_write "$_state/latest" 644; then
+    printf '%s: cannot write %s\n' "$_me" "$_state/latest" >&2
+    exit 4
+  fi
+  df_log info "state/latest: $_w_line"
+  exit 0
+}
+
+_installed=$(df_installed_value "$_mu/current" VERSION 2>/dev/null) || _installed=
+df_is_strict_vtag "$_installed" || _installed=v0.0.0
+_remote=${MU2EDAQ_DOTFILES_UPDATE_REMOTE:-}
+case $_remote in
+  '' | -* | *[[:space:]]*)
+    printf '%s: UPDATE_REMOTE %s is not usable\n' "$_me" "${_remote:-(empty)}" >&2
+    _write error:bad-remote ;;
+esac
+command -v git >/dev/null 2>&1 || _write error:no-git
+
+# Candidates: strict annotated tags newer than the installed version, newest first.
+_ls=$(df_git "$_net" ls-remote --tags "$_remote" 'refs/tags/v*' 2>/dev/null)
+case $? in
+  0) ;;
+  124) printf '%s: git ls-remote %s timed out after %ss\n' "$_me" "$_remote" "$_net" >&2
+    _write error:timeout ;;
+  *) printf '%s: git ls-remote %s failed\n' "$_me" "$_remote" >&2
+    _write error:ls-remote ;;
+esac
+_tab=$(printf '\t')
+_cands=$(printf '%s\n' "$_ls" | awk -F "$_tab" '
+  NF != 2 { next }
+  $1 !~ /^[0-9a-f]+$/ || (length($1) != 40 && length($1) != 64) { next }
+  index($2, "refs/tags/") != 1 { next }
+  {
+    name = substr($2, 11)
+    if (name ~ /\^\{\}$/) { peeled[substr(name, 1, length(name) - 3)] = $1; next }
+    obj[name] = $1
+  }
+  END {
+    for (n in obj)
+      if ((n in peeled) && n ~ /^v[0-9]+\.[0-9]+\.[0-9]+$/) print n " " obj[n] " " peeled[n]
+  }
+' | sort -t . -k1.2,1nr -k2,2nr -k3,3nr)
+_newer=
+_n=0
+_newest=
+while IFS=' ' read -r _c_tag _c_obj _c_commit; do
+  [ -n "$_c_tag" ] || continue
+  df_is_strict_vtag "$_c_tag" || continue
+  [ "$(df_vercmp "$_c_tag" "$_installed")" = 1 ] || continue
+  [ -n "$_newest" ] || _newest="$_c_tag $_c_obj $_c_commit"
+  _n=$((_n + 1))
+  [ "$_n" -le 3 ] || break
+  _newer="$_newer$_c_tag $_c_obj $_c_commit$_df_nl"
+done <<EOF
+$_cands
+EOF
+if [ -z "$_newest" ]; then
+  _write none
+fi
+# shellcheck disable=SC2086 # the newest candidate's three fields
+set -- $_newest
+
+if [ ! -d "$_clone/.git" ] && [ ! -f "$_clone/HEAD" ]; then
+  printf '%s: %s is missing; mu2edaq-dotfiles repair restores it\n' "$_me" "$_clone" >&2
+  _write error:no-clone "$1" "$2" "$3"
+fi
+_pinned=$_state/trust-pinned/signers.fpr
+if ! df_pinned_fprs "$_pinned" >/dev/null 2>&1; then
+  printf '%s: no pinned fingerprints in %s\n' "$_me" "$_pinned" >&2
+  _write error:no-pinned "$1" "$2" "$3"
+fi
+
+df_lock_acquire install 0
+case $? in
+  0) _held_install=1 ;;
+  3) df_log info "install.lock is busy: $1 recorded unverified"
+    _write ok-unverified "$1" "$2" "$3" ;;
+  *) printf '%s: cannot use the state directory %s\n' "$_me" "$_state" >&2
+    _write error:state "$1" "$2" "$3" ;;
+esac
+
+# Pre-verification, newest first. The first verified candidate wins; a rejection is remembered
+# (the newest one is reported if none verifies); an environment failure stops the check.
+_rej=
+while IFS=' ' read -r _c_tag _c_obj _c_commit; do
+  [ -n "$_c_tag" ] || continue
+  df_git "$_net" -C "$_clone" fetch --quiet --no-tags --no-recurse-submodules "$_remote" \
+    "+refs/tags/$_c_tag:refs/tags/$_c_tag" >/dev/null 2>&1
+  case $? in
+    0) ;;
+    124) printf '%s: fetching %s timed out after %ss\n' "$_me" "$_c_tag" "$_net" >&2
+      _write error:timeout "$_c_tag" "$_c_obj" "$_c_commit" ;;
+    *) printf '%s: fetching %s into %s failed\n' "$_me" "$_c_tag" "$_clone" >&2
+      _write error:fetch "$_c_tag" "$_c_obj" "$_c_commit" ;;
+  esac
+  # Record what was fetched and verified (the remote may have moved the tag since ls-remote).
+  _f_obj=$(df_git 20 -C "$_clone" rev-parse -q --verify "refs/tags/$_c_tag" 2>/dev/null) || _f_obj=$_c_obj
+  _f_commit=$(df_git 20 -C "$_clone" rev-parse -q --verify "refs/tags/$_c_tag^{commit}" 2>/dev/null) ||
+    _f_commit=$_c_commit
+  _verdict=$(df_verify_tag "$_clone" "$_c_tag" "$_pinned" "$_mu/current/trust/release-signers.asc" \
+    "$_state/trust-pinned/release-signers.asc")
+  case $_verdict in
+    'ok '*)
+      df_log info "$_c_tag verified (${_verdict#ok })"
+      _write ok-verified "$_c_tag" "$_f_obj" "$_f_commit" ;;
+    'reject '*)
+      _why=${_verdict#reject }
+      if df_trust_reason_is_env "$_why"; then
+        printf '%s: cannot verify %s: %s\n' "$_me" "$_c_tag" "$_why" >&2
+        _write "error:$_why" "$_c_tag" "$_f_obj" "$_f_commit"
+      fi
+      printf '%s: %s rejected: %s\n' "$_me" "$_c_tag" "$_why" >&2
+      [ -n "$_rej" ] || _rej="rejected:$_why $_c_tag $_f_obj $_f_commit"
+      ;;
+    *)
+      _write error:verify "$_c_tag" "$_f_obj" "$_f_commit" ;;
+  esac
+done <<EOF
+$_newer
+EOF
+[ -n "$_rej" ] || _write error:verify "$1" "$2" "$3"
+# shellcheck disable=SC2086 # status and the three fields of the newest rejected candidate
+set -- $_rej
+_write "$1" "$2" "$3" "$4"
