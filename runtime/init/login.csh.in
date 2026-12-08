@@ -17,7 +17,7 @@ set _mu2edaq_drv_nm=$?nonomatch
 set _mu2edaq_drv_ng=$?noglob
 set nonomatch
 unset noglob
-set _mu2edaq_drv_l=("$_mu2edaq_rt"/csh.d/[01][0-9]-*.csh)
+set _mu2edaq_drv_l=("$_mu2edaq_rt"/csh.d/[01][0123456789]-*.csh)
 if ($_mu2edaq_drv_ng == 1) set noglob
 if ($_mu2edaq_drv_nm == 0) unset nonomatch
 if (-r "$_mu2edaq_rt/lib/frag.csh") then

@@ -138,3 +138,15 @@ def test_eval_of_backquoted_helper_with_spaces_in_paths(tmp_path):
     rc, out, err = script(tmp_path, body)
     assert err == ""
     assert out.startswith("[one  two] [") and out.endswith("/x y]\n"), out
+
+
+def test_explicit_digit_sets_select_the_fragments(tmp_path):
+    """tcsh 6.21 (macOS) matches the bracket range [2-8] against "1" (6.22 and 6.24 do not), so
+    the drivers spell their sets out; those select exactly the ENV and INTERACTIVE names on
+    every version."""
+    for name in ("10-a.csh", "12-b.csh", "1x-c.csh", "20-d.csh", "85-e.csh", "90-f.csh"):
+        a2.write(tmp_path / "d" / name, "")
+    body = ("set e=(d/[01][0123456789]-*.csh)\nset i=(d/[2345678][0123456789]-*.csh)\n"
+            "echo $e:gt\necho $i:gt")
+    rc, out, err = script(tmp_path, body)
+    assert (out, err) == ("10-a.csh 12-b.csh\n20-d.csh 85-e.csh\n", "")

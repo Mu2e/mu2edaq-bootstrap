@@ -20,7 +20,7 @@
 #     only. Login shells run it from init/login.csh, which ~/.login sources after this file.
 # Each fragment goes through lib/frag.csh (readable regular file, SKIP, TRACE). The fragment
 # globs are expanded with nonomatch set and noglob unset, and both are restored before any
-# fragment runs.
+# fragment runs. They spell their digit sets out: tcsh 6.21 matches [2-8] against "1".
 # tcsh has no error containment: an error in any sourced file unwinds every enclosing "source"
 # up to the startup reader, so the rest of ~/.cshrc and all of ~/.login are skipped (silently in a
 # non-interactive shell, whose command still runs). The managed fragments are written and tested
@@ -53,7 +53,7 @@ set _mu2edaq_drv_nm=$?nonomatch
 set _mu2edaq_drv_ng=$?noglob
 set nonomatch
 unset noglob
-set _mu2edaq_drv_l=("$_mu2edaq_rt"/csh.d/[01][0-9]-*.csh)
+set _mu2edaq_drv_l=("$_mu2edaq_rt"/csh.d/[01][0123456789]-*.csh)
 if ($_mu2edaq_drv_ng == 1) set noglob
 if ($_mu2edaq_drv_nm == 0) unset nonomatch
 if ($?home) then
@@ -76,7 +76,7 @@ if ($_mu2edaq_drv_i == 1) then
   set _mu2edaq_drv_ng=$?noglob
   set nonomatch
   unset noglob
-  set _mu2edaq_drv_l=("$_mu2edaq_rt"/csh.d/[2-8][0-9]-*.csh)
+  set _mu2edaq_drv_l=("$_mu2edaq_rt"/csh.d/[2345678][0123456789]-*.csh)
   if ($_mu2edaq_drv_ng == 1) set noglob
   if ($_mu2edaq_drv_nm == 0) unset nonomatch
   if ($?home) then

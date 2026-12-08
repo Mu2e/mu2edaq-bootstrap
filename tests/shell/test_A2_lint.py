@@ -68,6 +68,14 @@ def test_no_history_hazard(path):
     assert a2.history_hazards(path.read_text()) == []
 
 
+@pytest.mark.parametrize("path", CSH_FILES, ids=IDS)
+def test_no_bracket_ranges(path):
+    """tcsh 6.21 matches [2-8] against "1" (test_A2_tcsh_facts): glob and case patterns spell
+    their character sets out."""
+    for n, line in a2.code_lines(path.read_text()):
+        assert not re.search(r"\[\^?[^\]\s]*\w-\w[^\]]*\]", line), "%s:%d %s" % (path.name, n, line)
+
+
 def test_history_checker_finds_hazards():
     assert a2.history_hazards('echo "a!b"\n') == ['1: echo "a!b"']
     assert a2.history_hazards('if (! $?x) echo\nif ($a != 1) echo\nalias x "y \\!*"\n') == []

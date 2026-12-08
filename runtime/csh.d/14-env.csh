@@ -28,7 +28,7 @@ if ($_mu2edaq_env_set == 1) then
     endif
     if ($#_mu2edaq_env_j != 1) set _mu2edaq_env_j=1
     switch ($_mu2edaq_env_j:q)
-      case *[^0-9]*:
+      case *[^0123456789]*:
       case 0*:
       case "":
         setenv CETPKG_J 1
