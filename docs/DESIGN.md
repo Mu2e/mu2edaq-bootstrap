@@ -191,17 +191,17 @@ fi
 
 ### B.4 Driver sketch (`runtime/init/bash.sh.in`)
 ```bash
-_mu2edaq_rt='@RT@'
+_mu2edaq_rt='@RT@'                                 # must be set before df_cfg_load (A0 hand-off 1.1)
 . "$_mu2edaq_rt/lib/core.sh" || return 0
 df_cfg_load env
 _mu2edaq_guard_on                                  # bash: exit()/logout() shadows; remember $- and $PWD
 for _mu2edaq_f in "$_mu2edaq_rt"/sh.d/[01][0-9]-*.sh "$HOME/.mu2edaq/local/env.sh"; do
-  df_frag_pick "$_mu2edaq_f" || continue; . "$_mu2edaq_f"; _mu2edaq_after
+  df_frag_pick "$_mu2edaq_f" || continue; . "$_df_frag"; _mu2edaq_after   # _df_frag = chosen file (.bash twin)
 done
 case $- in *i*) ;; *) _mu2edaq_guard_off; return 0 ;; esac
 df_cfg_load all; _mu2edaq_login=0; shopt -q login_shell && _mu2edaq_login=1
 for _mu2edaq_f in "$_mu2edaq_rt"/sh.d/[2-8][0-9]-*.sh "$HOME/.mu2edaq/local/interactive.sh"; do
-  df_frag_pick "$_mu2edaq_f" || continue; . "$_mu2edaq_f"; _mu2edaq_after
+  df_frag_pick "$_mu2edaq_f" || continue; . "$_df_frag"; _mu2edaq_after
 done
 _mu2edaq_guard_off
 [ -n "${_mu2edaq_tail_done:-}" ] || { _mu2edaq_tail_done=1

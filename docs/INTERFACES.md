@@ -4,7 +4,7 @@ This file defines the boundaries between the components and the parallel work st
 When `docs/DESIGN.md` and this file disagree, **this file wins**. Change it only through the merge captain,
 and update every consumer named in the affected section in the same change.
 
-Contract version: **1** (the 0.9.x/1.x series). "Stub API 1" (§3) stays frozen for the whole 1.x major series.
+Contract version: **1.1** (the 0.9.x/1.x series; 1.1 folds in the Phase-1 hand-offs, see §16). "Stub API 1" (§3) stays frozen for the whole 1.x major series.
 
 ---------------------------------------------------------------------------------------------------------
 
@@ -16,8 +16,8 @@ Contract version: **1** (the 0.9.x/1.x series). "Stub API 1" (§3) stays frozen 
     They must run under dash and under `bash --posix`.
   - `*.bash` files are bash. Supported versions: 4.2 to 5.2. The reference is EL9 bash 5.1 and EL10 bash 5.2.
     bash 3.2 (macOS) must not produce errors; features that need bash 4 or later degrade silently.
-  - `*.csh` files and the `home/` stubs `cshrc`, `login` and `logout` are tcsh. Reference tcsh is 6.22 (EL);
-    tests also run 6.21 (macOS).
+  - `*.csh` files and the `home/` stubs `cshrc`, `login` and `logout` are tcsh. Reference tcsh is 6.22 (EL9) and
+    6.24 (EL10); tests also run 6.21 (macOS).
   - `runtime/libexec/mu2edaq-tail` is bash (it needs `read -t`).
 - **Python.** Only the operator tools under `src/`, and `tools/`, may use Python. Python 3.9 compatible; standard
   library plus PyYAML >= 5.4 and nothing else. **Nothing that runs on a target host needs Python**; the one
@@ -40,8 +40,9 @@ request into `docs/rollout/handoff/<stream>.md`; the merge captain applies or de
 | Path | Owner |
 |---|---|
 | `docs/INTERFACES.md`, `docs/DESIGN.md`, `docs/REQUIREMENTS.md`, `VERSION`, `keys/*`, `config/release-signers.fpr` | captain |
-| `config/{defaults,accounts,hosts,host-classes,people,vault,secrets,tools,packages}.yaml` | captain (initial); A0 may extend |
-| `tools/render-config.py`, `runtime/generated/*` (rendered and committed, D24), `runtime/lib/{core.sh,common.sh,emit.sh}` | **A0 foundation** (phase 1; A1–A6 consume and request changes via handoff) |
+| `config/{defaults,accounts,hosts,host-classes,people,vault,secrets,tools,packages}.yaml` | captain; phase 2: A6 adds `ssh_fragments` to `host-classes.yaml`, A4 fills `tools.yaml` pins |
+| `runtime/lib/{core.sh,common.sh,emit.sh}` | A0 (done; captain maintains) |
+| `tools/render-config.py`, `runtime/generated/*` (rendered and committed, D24), `tests/unit/test_A0_render_config.py`, `tests/fixtures/A0/*` | A0 in phase 1; **A6 in phase 2** (additive: `ssh-classes.tsv`, `legacy-fingerprints.tsv`, §12, §13) |
 | `home/{bashrc,bash_profile,bash_logout,profile}` | A1 |
 | `runtime/init/{bash.sh.in,sh.sh.in,shrc.sh,bash_logout.sh}` | A1 |
 | `runtime/sh.d/*`, `runtime/functions.d/*.sh`, `runtime/host.d/*.sh`, `runtime/account.d/*.sh` | A1 |
@@ -56,7 +57,8 @@ request into `docs/rollout/handoff/<stream>.md`; the merge captain applies or de
 | `src/mu2edaq_bootstrap/report/*`, `share/report/*`, `share/schema/*` | D |
 | `tests/conftest.py`, `tests/helpers/*`, `tests/fakes/*`, `tests/container/*`, `.github/workflows/*`, `pytest.ini` | E |
 | `README.md`, `INSTALL.md`, `CHANGELOG.md`, `CLAUDE.md`, `CMakeLists.txt`, `bootstrap.sh`, `.env.example`, `requirements*.txt`, `docs/{ARCHITECTURE,OPERATIONS,TESTING,OPENBAO}.md`, `docs/package.yaml`, `man/**` | F (`pyproject.toml` is shared: the captain made the initial version; B adds entry points) |
-| `docs/rollout/*`, `tools/render-tracker.py`, `tools/gen-legacy-fingerprints.py`, `share/legacy-fingerprints.json` | T |
+| `docs/rollout/{tracker.yaml,ROLLOUT-TRACKER.html,compat-matrix.md}`, `tools/render-tracker.py`, `tools/gen-legacy-fingerprints.py`, `share/legacy-fingerprints.json` | T (captain updates statuses at each merge) |
+| `docs/rollout/handoff/<stream>.md` | that stream |
 
 ## 2. Installed layout (one per account; `H=$HOME`)
 
@@ -191,7 +193,7 @@ Helpers re-resolve the same way through `lib/common.sh` (`df_load_config`).
 | `KRB_GROUP_KINIT` | `login` | `login`: kinit the group keytab in login shells, and in any shell where a delegated person ticket was just destroyed. `always`: every interactive shell that creates a new private cache. `never` |
 | `KRB_PURGE_SHARED` | `always` | `always`: the shared uid cache is always purged (the legacy behaviour). `person`: purged only when it holds a person principal. `never` |
 | `KRB_KEYTAB_DIR` | `$HOME/.krb5` | |
-| `KRB_FALLBACK_KEYTAB` | `mu2edaq.keytab` | empty disables the fallback |
+| `KRB_FALLBACK_KEYTAB` | `mu2edaq.keytab` | the value `none` disables the fallback (an empty value counts as unset, so it would bring the default back) |
 | `KRB_PRINCIPAL` | `""` | overrides the group principal taken from the keytab |
 | `KRB_REALM` | `FNAL.GOV` | |
 | `KRB_TIMEOUT` | `5` | seconds for each Kerberos call |
@@ -216,7 +218,9 @@ Helpers re-resolve the same way through `lib/common.sh` (`df_load_config`).
 
 Each library is POSIX sh. All functions are prefixed `df_` and return 0 on success.
 
-- **`lib/core.sh` (A0):** only in-shell helpers, builtins only.
+- **`lib/core.sh` (A0):** only in-shell helpers, builtins only. `df_frag_pick FILE` returns the file to source in
+  `_df_frag` (the `.bash` twin under non-posix bash): drivers must source `"$_df_frag"`, never the loop variable.
+  Set `_mu2edaq_rt` before `df_cfg_load`. Details: `docs/rollout/handoff/A0.md` §1.
   - `df_path_prepend VAR DIR...`, `df_path_append VAR DIR...`, `df_path_dedup VAR`
   - `df_cfg_load {env|all}`: applies the knob resolution from §5 using builtins; `dotfiles.env` is parsed with `read`.
   - `df_frag_pick FILE`: returns 0 if the fragment should be sourced (readable, not in `SKIP`, `.bash` override chosen).
@@ -227,17 +231,19 @@ Each library is POSIX sh. All functions are prefixed `df_` and return 0 on succe
   - `df_now`: epoch.
   - `df_utc`: compact UTC.
   - `df_short_host`, `df_fqdn`.
-  - `df_lock_acquire NAME TIMEOUT_S`: exit status 0 means acquired, 3 means busy. `df_lock_release NAME`. `df_lock_state NAME`: prints `free`, `held <owner> <age_s>` or `stale <owner> <age_s>`. Semantics in §9.5.
+  - `df_lock_acquire NAME TIMEOUT_S`: exit status 0 means acquired, 3 busy, 2 usage, 4 state directory unusable. `df_lock_release NAME`. `df_lock_state NAME`: prints `free`, `held <owner> <age_s>` or `stale <owner> <age_s>`. Semantics in §9.5.
   - `df_atomic_write DEST MODE`: content comes on stdin; written to a temp file in the same directory, then renamed.
   - `df_sha256 FILE`: uses `sha256sum`, falling back to `shasum -a 256`.
   - `df_vercmp A B`: prints `-1`, `0` or `1` for strict `vX.Y.Z` (never `$(( ))` arithmetic on leading zeros).
   - `df_is_strict_vtag TAG`.
-  - `df_json_str STRING`: prints a JSON-escaped string.
+  - `df_json_str STRING`: prints a complete JSON string literal, **quotes included**.
   - `df_log LEVEL MSG`: writes to stderr only if `DF_VERBOSE` is set or LEVEL is `error`.
   - `df_timeout SECS CMD...`: wraps `timeout -k 2`. Where `timeout` is unavailable it falls back to a background
-    kill timer.
+    kill timer. CMD must be an external command; SECS 0 means no limit; returns CMD's status, 124 on timeout,
+    125 on usage. **Never wrap a command that prompts on the terminal** (GNU timeout moves CMD to its own
+    process group, so a tty read stops it with SIGTTIN).
 - **`lib/emit.sh` (A0; used by A3):** builds code for the caller to `eval`.
-  - `df_emit_init {sh|csh}`.
+  - `df_emit_init {sh|csh} [FD]` (FD defaults to 1; after `exec 3>&1 1>&2` use `df_emit_init sh 3`).
   - `df_emit_export NAME VALUE` (sh: `export NAME='v';`; csh: `setenv NAME 'v';`).
   - `df_emit_unset NAME`.
   - `df_emit_var NAME VALUE` (a non-exported variable).
@@ -323,9 +329,10 @@ install from a tree with no verified tag requires `--trust-fingerprint` to be ab
 ## 9. Formats
 
 ### 9.1 MANIFEST
-Each line is `<sha256 hex>  <path relative to $HOME>` (two spaces), sorted with `LC_ALL=C`, using only the §0 charset.
+Each line is `<sha256 hex>  <path relative to $HOME>` (two spaces), **sorted by path** in byte order (`LC_ALL=C`),
+using only the §0 charset.
 - **Covered:** every stub, `.gitconfig`, `.ssh/config`, and every regular file in the release directory except
-  `MANIFEST` itself.
+  `MANIFEST` itself and `INSTALLED.json` (so `INSTALLED.sh` and `INSTALLED.csh`, which are sourced, are covered).
 - **Integrity reports:**
   - `missing`: the file is absent or unreadable;
   - `modified`: the hash differs;
@@ -335,8 +342,13 @@ Each line is `<sha256 hex>  <path relative to $HOME>` (two spaces), sorted with 
 ### 9.2 INSTALLED.sh / INSTALLED.csh / INSTALLED.json
 The `.sh` file uses single-quoted shell assignments with the `MU2EDAQ_DF_` prefix; the `.csh` file uses `set`; the
 `.json` file has the same keys, lower-cased, with no prefix:
-`VERSION COMMIT RELEASE_ID INSTALLED_AT INSTALLED_BY ACCOUNT HOST_CLASS STUB_API MANIFEST_SHA256 SIGNER_FPR DEPLOY_RUN`.
-JSON also carries `"schema":"mu2edaq-dotfiles/installed/1"`.
+`VERSION COMMIT RELEASE_ID INSTALLED_AT INSTALLED_BY ACCOUNT HOST_CLASS STUB_API SIGNER_FPR DEPLOY_RUN`.
+JSON also carries `"schema":"mu2edaq-dotfiles/installed/1"` and `"manifest_sha256"`: the sha256 of the complete
+`MANIFEST` file (no circularity: `INSTALLED.json` is not covered by MANIFEST, and the `.sh`/`.csh` files carry no hash).
+Values: `VERSION` is the tag (`v0.9.0`) or `dev-<sha7>`; `INSTALLED_AT` is ISO-8601 UTC (`2026-12-08T15:04:05Z`);
+`INSTALLED_BY` is `<person|unknown>@<shorthost>`; empty `SIGNER_FPR`/`DEPLOY_RUN` are `''` (JSON `null`).
+The release's `home/` holds the rendered stubs under the repo names without `.in` (`bashrc`, …, `gitconfig`,
+`ssh_config`); `init/*.in` are rendered to `init/*` and the `.in` files are not kept.
 
 ### 9.3 state files
 - **`latest`:** one line, `<status> <tag|-> <tagobj|-> <commit|-> <checked-epoch> <checking-shorthost>`.
@@ -367,7 +379,9 @@ Every issue has the form `{"code","severity":"error|warn|info","detail","hint"}`
 - **If the directory already exists:** if our own owner file is in it, NFS lost the reply and we hold the lock.
 - **Stale:** the lock is stale if its host is this host and the pid is dead, or its age is more than 1800 s
   (`install`) or 600 s (`check`).
-- **Break a stale lock:** `mv` it to `state/<name>.lock.stale.<me>`, then `rm -rf` that, then retry once.
+- **Break a stale lock:** move its **owner file(s)** (not the directory) to `state/<name>.lock.stale.<host>.<pid>`,
+  `rm -rf` that, `rmdir` the lock directory, then retry once; after claiming, the new owner checks that its owner
+  file is the only one. (Moving the directory lets two breakers delete a lock a third process has just taken.)
 - **Login code never takes a lock**; it only reads lock state.
 
 ### 9.6 dotfiles.env
@@ -381,7 +395,7 @@ Every issue has the form `{"code","severity":"error|warn|info","detail","hint"}`
   - VALUE may be wrapped in `'…'` or `"…"`, which are stripped; there is no expansion and no escape processing.
   - Mode 0600 is expected; anything wider produces a warning, and the file is still read.
 - **Vault map:** the source is `config/secrets.yaml`, rendered to `generated/secrets.tsv` with the tab-separated
-  columns `ENV name field`. Each entry is read with `timeout VAULT_TIMEOUT bao kv get -mount=$VAULT_KV_MOUNT
+  columns `ENV name field accounts` (`accounts` comma-separated, `-` = every account). Each entry is read with `timeout VAULT_TIMEOUT bao kv get -mount=$VAULT_KV_MOUNT
   -field=<field> secrets/<account>/<name>`; without bao, curl is used with the token on stdin through `-K -`.
   The token is never placed in argv.
 
@@ -458,15 +472,27 @@ No keyboxd. gpg never runs at login.
 
 `config/tools.yaml` and `config/packages.yaml` are rendered to `generated/tools.tsv` and `generated/packages.tsv`.
 
-- **Tools** (`name required min_version check method url sha256 bin_relpath`), installed by the `method` column:
+- **Tools** (`generated/tools.tsv`: `name required min_version method version url sha256 bin_relpath`; `required` is
+  `1`/`0`; `-` marks an empty or TBD field), installed by the `method` column:
   - `none`: report only;
   - `tarball`: download, verify sha256, extract to `~/.local/opt/<name>-<ver>/`, symlink into `~/.local/bin`.
   - A system copy that meets `min_version` always wins.
-- **Packages** (`name repo ref install_cmd status_cmd`): clone or fetch into `~/.mu2edaq/packages/<name>`, check out
-  `ref`, and run `install_cmd` from there.
+- **Packages** (`generated/packages.tsv`: `name repo ref install_cmd post_install status_cmd`; a `ref` of `-` means
+  not released yet: skip the package): clone or fetch into `~/.mu2edaq/packages/<name>`, check out `ref` (the
+  package's own tag scheme: shifter-tools and cluster-tools use `tMM.mm.pp`), run `install_cmd`, then `post_install`,
+  from there.
   - mu2edaq-cluster-tools: `./install.sh` (ssh-selector), then copy `config/mu2e_daq.yaml` to `~/.config/mu2edaq/cluster-tools/`.
-  - mu2edaq-shifter-tools: `./install-commands.sh --yes` (commands to `~/bin`; it sets `MU2EDAQ_ROOT` in `~/.mu2edaq/env` by key).
+  - mu2edaq-shifter-tools (`t01.02.00`): `./install-commands.sh --yes` (commands to `~/bin`; it sets `MU2EDAQ_ROOT` in
+    `~/.mu2edaq/env` by key). `--status` exits 0 clean, 1 drift, 3 not installed; `--status --json` has schema
+    `mu2edaq-shifter-tools/install-commands-status/1`. Its manifest `~/.mu2edaq/manifests/mu2edaq-shifter-tools.manifest`
+    uses the §9.1 line format preceded by `# key=value` header lines: readers skip lines starting with `#`.
+  - mu2edaq-cluster-tools is pinned at `t01.01.01` (MC1 gateways, `proxy_user: mu2eshift` on Farm MC1).
 - The packages step **never runs at login**. If one package fails, the install still succeeds with a warning (exit 1).
+- **Legacy classification** (T-2): `share/legacy-fingerprints.json` is rendered to `generated/legacy-fingerprints.tsv`
+  (`sha256 installed_as source path commit date`, sorted, `LC_ALL=C`). A replaced `.bashrc`, `.bash_profile`,
+  `.bash_logout`, `.aliases` or `.profile` is **pristine legacy** if its sha256 is in the table with a matching
+  `installed_as`, else **hand-edited** (listed for manual review). Both are backed up. `status`/report expose this as
+  `legacy.files`.
 - **Adoption of legacy material** (install step 7):
   - `export` lines in a replaced `.profile`, `.bashrc` or `.bash_profile` whose name matches `*KEY*`, `*TOKEN*`, `*SECRET*` or `*PASSWORD*` are appended to `secrets.env` (0600). They are reported by name only.
   - The `# >>> mu2edaq-controlroom >>>` block is moved to `local/env.sh`.
@@ -481,8 +507,9 @@ No keyboxd. gpg never runs at login.
 4. `Include ~/.mu2edaq/current/ssh/config`.
 
 `current/ssh/config` is the concatenation of `ssh/config.d/NN-*.conf` files selected by **ssh class**. The class
-comes from `generated/hostclass.tsv` (`pattern class`) and the selection from `generated/ssh-classes.tsv`
-(`class fragment...`). Host classes are `mgr mc2 mc1-worker mc1-console gateway mc1-gateway teststand`; `mgr` and
+comes from `generated/hostclass.tsv` (`pattern class sshclass`, first match wins, final `*` row = default class) and
+the selection from `generated/ssh-classes.tsv` (`sshclass<TAB>frag,frag,...`, fragment basenames without `.conf`),
+rendered from an `ssh_fragments: {<sshclass>: [<fragment>, ...]}` map in `config/host-classes.yaml` (A6 defines it). Host classes are `mgr mc2 mc1-worker mc1-console gateway mc1-gateway teststand`; `mgr` and
 `mc2` share one ssh class because they share the NFS home.
 
 **The first release must reproduce the live mgr-01 options verbatim:**
@@ -493,7 +520,10 @@ comes from `generated/hostclass.tsv` (`pattern class`) and the selection from `g
 
 **Jumps added inside the cluster:**
 - direct within MC-2;
-- `mu2e-mc1-worker-*` and `mu2e-mc1-cr-*` through `g2gateway01.fnal.gov` as `mu2eshift`, from non-MC-1 classes only;
+- `mu2e-mc1-worker-*` through `g2gateway01.fnal.gov` as `mu2eshift`, from non-MC-1 classes only (the cluster-tools
+  inventory now says the same: Farm MC1 `proxy_user: mu2eshift`);
+- `mu2e-mc1-cr-*`: the surveyed laptop route is via `mu2egateway01` as mu2eshift (VNC-Connection-Guide §6.4); from
+  inside MC-2 the route is **unverified** — A6 picks direct-or-gateway with a comment, and S-01/S-04 confirm it live;
 - IERC test stands through `mu2edaq-gateway.fnal.gov`.
 
 `config/ssh-expectations.yaml` lists `{class, dest, expect:{user?, hostname?, proxyjump?, gssapidelegatecredentials?, warnweakcrypto?}}`. Install smoke tests and `status` both use it, through `ssh -G`.
@@ -552,8 +582,21 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   - each account runs as `runuser -u <acct> -- env -i HOME=<home> USER=<acct> LOGNAME=<acct> SHELL=<shell> PATH=/usr/bin:/bin /bin/sh <script>`;
   - no rc file is read;
   - the payload's temporary directory comes from `mktemp -d`, with mode 0755 and files 0644.
-- **Output framing:** each account's output sits between `__MU2EDAQ_BEGIN__ <nonce> <acct>` and
-  `__MU2EDAQ_END__ <nonce> <acct> rc=<N>`. Bytes outside the markers are discarded.
+- **Output framing:** each account's frame is `__MU2EDAQ_BEGIN__ <nonce> <acct>`, stdout,
+  `__MU2EDAQ_STDERR__ <nonce> <acct>`, stderr, `__MU2EDAQ_END__ <nonce> <acct> rc=<N>` (a newline precedes BEGIN;
+  `parse_output` strips the framing newlines, so `body` and `stderr` are byte-exact; frames without a STDERR section
+  parse with `stderr=""`). Bytes outside frames are discarded.
+- **Transport:** the program travels base64-encoded inside one here-document and is `eval`ed only after it decoded
+  completely, so a truncated or stdin-eating session runs all of it or none (payload exit 4 = undecodable).
+- **Reserved per-account codes:** 100 account absent, 101 logged in as another account, 103 `runuser` missing,
+  104 root mode without uid 0, 105 payload setup failed. Payload exit: 0 all frames printed, 3 setup failed, 4 not
+  decoded. Account scripts must not use 100–105.
+- **Environment** of the account script (both modes): the `env -i` list above plus `LC_ALL=C` and
+  `MU2EDAQ_PAYLOAD_{DIR,TREE,KIND,MODE,ACCOUNT}`; cwd `/`, stdin `/dev/null`. Staged tools are run as
+  `/bin/sh "$MU2EDAQ_PAYLOAD_TREE/runtime/bin/mu2edaq-dotfiles" …` (the tree may sit on a `noexec` `/tmp`).
+- **Per-run ssh_config** additionally sets `ControlMaster no` (jump hosts: `auto`), `RequestTTY no` and `LogLevel INFO`
+  (INFO is required: OpenSSH reports a dead jump only as `Connection closed by UNKNOWN port 65535` at INFO).
+  `ControlPath` is absolute; its directory may be at most 45 (macOS) / 49 (Linux) characters. `per_jump > 8` is refused.
 - **Payload kinds:**
   - `probe`: discovery facts (OS, tools, accounts, homes, filesystems, home-id) as JSON;
   - `status`: a staged `mu2edaq-dotfiles status --json --source <staged>`;
@@ -568,11 +611,14 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
     MANIFEST and the `current` symlink. It is independent of A4, so the runtime streams can test before the installer lands.
   - `run_shell(kind, home, cmd=None, interactive=False, login=False, env=None, stdin=b"", timeout=10) -> Result(rc, out, err, secs)`,
     where `kind` is one of `bash`, `sh`, `posix`, `dash`, `tcsh`.
-  - `run_pty(kind, home, script: list[(expect, send)], env, timeout) -> transcript`.
+  - `run_pty(kind, home, script, env, timeout, *, login=False)`; a step is `(expect, send)` or
+    `(expect, send, step_timeout)`; returns a `Transcript` (str) with `.raw`, `.rc`, `.secs`.
 - **`tests/fakes/bin/`:** recording shims for `kinit`, `klist`, `kdestroy`, `curl`, `gpg`, `bao`, `ssh`, `getent`, `findmnt`,
   `runuser`, `hostname` and `id`.
   - Each appends a JSON line to `$SHIM_LOG`.
-  - Behaviour is controlled by `SHIM_<NAME>_RC`, `SHIM_<NAME>_STDOUT_FILE` and `SHIM_<NAME>_SLEEP`.
+  - Behaviour is controlled by `SHIM_<NAME>_RC`, `SHIM_<NAME>_STDOUT_FILE`, `SHIM_<NAME>_STDERR_FILE`,
+    `SHIM_<NAME>_SLEEP` and `SHIM_<NAME>_PASSTHROUGH=1`; also `SHIM_RECORD_ENV`, `SHIM_KRB5_ROOT` (relocates
+    `/tmp/krb5cc*`), `SHIM_ID_UID`/`SHIM_ID_USER`. A 13th shim, `stat`, emulates GNU `stat` on fake-fleet hosts.
   - `ssh`/`getent`/`findmnt` read the fake fleet topology from `$FAKE_FLEET` (YAML).
 - **pytest markers:**
   - `shell`, `csh`, `pty`, `slow`;
@@ -580,5 +626,23 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   - `live`: only when `MU2EDAQ_LIVE=1`;
   - `needs_bash5`: skipped on macOS bash 3.2.
 - **Container images:** almalinux:9 and almalinux:10, with `bash tcsh python3 python3-pyyaml python3-pytest
-  krb5-workstation gnupg2 git openssh-clients util-linux coreutils procps-ng diffutils findutils`. `shellcheck`
-  is taken from EPEL when available, otherwise from the host.
+  krb5-workstation gnupg2 git openssh-clients util-linux coreutils procps-ng diffutils findutils dnf-plugins-core
+  epel-release hostname tar gawk sed grep file`, plus `dash ShellCheck mandoc` from EPEL. Builds behind a
+  TLS-inspecting proxy need `MU2EDAQ_TEST_CA_FILE` (see `tests/helpers/README.md`).
+
+## 16. Revision log
+
+- **1.1 (2026-12-08, after Phase 1).** Folded in the Phase-1 hand-offs (`docs/rollout/handoff/{A0,B,E,T}.md`):
+  - §0 tcsh versions; §1 ownership (A6 owns the renderer in phase 2; T narrowed; captain maintains the A0 libs).
+  - §5 `KRB_FALLBACK_KEYTAB=none` sentinel (empty = unset = default).
+  - §6 `df_frag_pick`→`_df_frag`, `df_emit_init MODE [FD]`, `df_json_str` prints quotes, `df_lock_acquire` 2/4,
+    `df_timeout` rules (fallback timer is killed with KILL since 63f9167).
+  - §9.1 sort by path; MANIFEST excludes `INSTALLED.json`; §9.2 `manifest_sha256` only in JSON, value formats,
+    release `home/` and `init/` rendering; §9.5 stale-lock break moves owner files; §9.7 `accounts` column.
+  - §12 TSV column orders, `post_install`, `-` refs, package refs and status semantics, legacy classification.
+  - §13 `hostclass.tsv` sshclass column and `*` row, `ssh-classes.tsv` from `ssh_fragments`, corrected MC-1 routes.
+  - §14.3 framing with stderr, base64 here-document transport, reserved codes 100–105, script environment,
+    ssh_config additions. B's additive API (keyword args with defaults, `JumpLedger`, `may_fall_back_to_root`,
+    `settings.describe`, …) is documented in the module docstrings and `docs/rollout/handoff/B.md`.
+  - §15 harness extensions and container package list.
+  - Account `kind` ∈ `expert shifter subsystem console batch hwtest`; host-group names match `[a-z0-9][a-z0-9-]*`.
