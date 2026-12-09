@@ -344,6 +344,13 @@ df_lock_acquire() {
       # this process took the lock before. It is ours if it is the only owner file.
       _df_lock_owned && return 0
       _df_la_state=retry
+    elif [ -d "$_df_ld" ] && { _df_lock_owners; [ "$_df_lo_n" -eq 0 ]; }; then
+      # A lock directory without any owner file: our own mkdir whose reply NFS lost (the
+      # retransmission got EEXIST), a holder between its rm and rmdir, or another process
+      # between its mkdir and its claim. Claim it: the only-owner check of _df_lock_claim
+      # settles any contention (the second claimant always sees two owner files and withdraws).
+      _df_lock_claim && return 0
+      _df_la_state=retry
     else
       _df_lock_inspect
       _df_la_state=$_df_li_state

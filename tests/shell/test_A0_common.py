@@ -191,18 +191,42 @@ df_lock_acquire install 0; echo "acq=$?"; ls "$L"
 
 @lock_shells
 def test_lock_without_owner_file_is_aged_by_mtime(tmp_path, shell):
+    """df_lock_state ages an ownerless lock directory by its mtime (what the TAIL and status
+    show); df_lock_acquire claims it at once (contract 1.4, review installer-trust-7: a lost
+    mkdir reply left one that blocked every host for 30 minutes)."""
     home, env = _env(tmp_path)
     d = home / ".mu2edaq" / "state" / "install.lock"
     d.mkdir(parents=True)
-    res = _common(shell, "df_lock_state install; df_lock_acquire install 0; echo \"acq=$?\"", env)
-    lines = res.stdout.splitlines()
-    assert lines[0].split()[:2] == ["held", "unknown"] and lines[1] == "acq=3"
+    res = _common(shell, "df_lock_state install", env)
+    assert res.stdout.split()[:2] == ["held", "unknown"]
     old = time.time() - 4000
     os.utime(str(d), (old, old))
     res = _common(shell, "df_lock_state install; df_lock_acquire install 0; echo \"acq=$?\"", env)
     lines = res.stdout.splitlines()
     assert lines[0].split()[:2] == ["stale", "unknown"] and lines[1] == "acq=0"
     assert res.stderr == ""
+
+
+@lock_shells
+def test_lock_lost_mkdir_reply_is_claimed(tmp_path, shell):
+    """The NFS server made the directory but the reply was lost; the retransmission got EEXIST
+    (a mkdir that creates the directory and then fails stands in for it)."""
+    home, env = _env(tmp_path)
+    fake = tmp_path / "fakebin"
+    fake.mkdir()
+    (fake / "mkdir").write_text('#!/bin/sh\nfor a do last=$a; done\ncase $last in\n'
+                                '  *.lock) /bin/mkdir "$last" && echo "mkdir: $last: File exists" >&2; exit 1 ;;\n'
+                                'esac\nexec /bin/mkdir "$@"\n')
+    os.chmod(str(fake / "mkdir"), 0o755)
+    env = dict(env, PATH="%s:%s" % (fake, env["PATH"]))
+    body = r"""
+df_lock_acquire install 0; echo "acq=$?"; ls -A "$HOME/.mu2edaq/state/install.lock" | sed 's/[.][0-9]*$//'
+df_lock_release install; echo "rel=$?"; df_lock_state install
+"""
+    res = _common(shell, body, env)
+    host = _common(shell, "df_short_host", env).stdout.strip()
+    assert (res.returncode, res.stderr) == (0, ""), res
+    assert res.stdout.splitlines() == ["acq=0", "owner.%s" % host, "rel=0", "free"], res.stdout
 
 
 @lock_shells
