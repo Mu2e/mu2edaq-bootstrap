@@ -126,7 +126,9 @@ def test_repair_fixes_a_dangling_current(tmp_path, a4repo):
     os.symlink("releases/v9.9.9-20991231T000000Z", str(link))
     st = h.run_df(home, ["status", "--json", "--no-network"], tmp_path)
     assert st.json["installed"] is False and st.json["safe_mode"]["reason"] == "no-runtime"
-    assert "E_MANIFEST_CORRUPT" in {i["code"] for i in st.json["issues"]}
+    assert st.json["safe_mode"]["current"] == "dangling"
+    codes = {i["code"] for i in st.json["issues"]}
+    assert "E_INSTALL_FAILED" in codes and "W_NOT_INSTALLED" not in codes
     r = h.run_df(home, ["repair", "--yes"], tmp_path)
     assert r.rc == 0, r
     assert h.current_id(home) == rid and h.run_df(home, ["verify"], tmp_path).rc == 0
@@ -218,15 +220,23 @@ def test_disable_and_enable(tmp_path, a4repo):
     r = h.run_df(home, ["disable"], tmp_path)
     assert r.rc == 0 and (h.mu(home) / "disable").exists(), r
     st = h.run_df(home, ["status", "--json", "--no-network"], tmp_path)
-    assert st.json["safe_mode"] == {"active": True, "reason": "file", "files": [".mu2edaq/disable"]}
+    assert st.json["safe_mode"] == {"active": True, "reason": "file", "current": "ok", "files": [".mu2edaq/disable"]}
     assert "W_DISABLED" in {i["code"] for i in st.json["issues"]}
     assert h.run_df(home, ["disable", "--host"], tmp_path).rc == 0
     assert (h.mu(home) / "disable.mu2e-trk-01").exists()
+    # The first kill switch of INTERFACES 3 wins: env, then disable, then disable.<host>.
     st = h.run_df(home, ["status", "--json", "--no-network"], tmp_path)
-    assert st.json["safe_mode"]["reason"] == "host-file"
+    assert st.json["safe_mode"]["reason"] == "file"
+    assert st.json["safe_mode"]["files"] == [".mu2edaq/disable", ".mu2edaq/disable.mu2e-trk-01"]
+    st = h.run_df(home, ["status", "--json", "--no-network"], tmp_path, env={"MU2EDAQ_DOTFILES_DISABLE": "1"})
+    assert st.json["safe_mode"]["reason"] == "env"
     assert h.run_df(home, ["enable"], tmp_path).rc == 0 and not (h.mu(home) / "disable").exists()
+    st = h.run_df(home, ["status", "--json", "--no-network"], tmp_path)
+    assert st.json["safe_mode"]["reason"] == "host-file" and st.json["safe_mode"]["active"] is True
     assert h.run_df(home, ["enable", "--host"], tmp_path).rc == 0
     assert not (h.mu(home) / "disable.mu2e-trk-01").exists()
+    st = h.run_df(home, ["status", "--json", "--no-network"], tmp_path)
+    assert st.json["safe_mode"] == {"active": False, "reason": None, "current": "ok", "files": []}
     actions = [line[1] for line in _history(home)]
     assert actions[-4:] == ["disable", "disable", "enable", "enable"]
     # The kill switch works while an install holds the lock.

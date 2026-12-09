@@ -152,9 +152,16 @@ def test_packages_step_installs_tools_and_packages(tmp_path, world):
     assert (home / "pkgA.installs").read_text() == "run\n"
     st = h.run_df(home, ["status", "--json", "--no-network"], tmp_path, env=env)
     sp = _by_name(st.json["packages"]["packages"])
-    assert sp["pkgA"]["at_ref"] is True and sp["pkgA"]["status_rc"] == 0 and sp["pkgA"]["installed_commit"] == tag_commit
+    assert sp["pkgA"]["at_ref"] is True and sp["pkgA"]["rc"] == 0 and sp["pkgA"]["installed_commit"] == tag_commit
+    assert sp["pkgA"]["status"] == "clean" and sp["pkgA"]["present"] is True
+    assert sp["pkgB"]["status"] == "not-installed" and sp["pkgC"]["status"] == "not-released"
+    assert sp["pkgC"]["ref"] is None
     st_tools = _by_name(st.json["packages"]["tools"])
     assert st_tools["fakegh"]["managed"] is True and st_tools["fakegh"]["ok"] is True
+    assert st_tools["fakegh"]["found"] is True and st_tools["nosuchtool-a4"]["found"] is False
+    assert st_tools["nosuchtool-a4"]["ok"] is None
+    codes = {i["code"] for i in st.json["issues"]}
+    assert "W_TOOL_MISSING" in codes  # pkgB has a ref but no checkout
 
 
 def test_packages_step_without_network_and_on_other_platforms(tmp_path, world):

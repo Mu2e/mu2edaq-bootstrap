@@ -227,6 +227,9 @@ def base_env(tmp_path, real_home=None, extra=None):
     if real_home is None:
         real_home = tmp_path / "realhome"
     Path(real_home).mkdir(parents=True, exist_ok=True)
+    # Private Kerberos caches (status, doctor) are looked for here, never in the real /tmp.
+    ccache = tmp_path / "ccache"
+    ccache.mkdir(exist_ok=True)
     env = {
         "PATH": "%s:%s" % (FAKES_BIN, BASE_PATH),
         "HOME": str(real_home),
@@ -238,6 +241,7 @@ def base_env(tmp_path, real_home=None, extra=None):
         "SHIM_ID_UID": str(os.getuid()),
         "SHIM_HOSTNAME_FQDN": "mu2e-trk-01.fnal.gov",
         "SHIM_KRB5_ROOT": str(tmp_path / "krb5root"),
+        "DF_CCACHE_DIR": str(ccache),
         "MU2EDAQ_DOTFILES_UPDATE_REMOTE": "file://" + str(tmp_path / "no-such-remote"),
     }
     for key, val in (extra or {}).items():

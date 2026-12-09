@@ -12,6 +12,7 @@ import json
 import os
 import re
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
@@ -295,7 +296,7 @@ def test_adoption_of_legacy_material(tmp_path, a4repo, mode):
         j = r.json
         assert j["adopted"] == {"secrets": ["LITELLM_API_KEY", "DB_PASSWORD", "MY_SECRET_THING"],
                                 "secrets_not_adopted": ["GH_TOKEN"], "secrets_already_present": [],
-                                "controlroom_block": True}
+                                "controlroom_block": True, "safe_directory": [], "gitconfig_review": []}
         classes = {e["path"]: e["class"] for e in j["legacy"]}
         assert classes == {".bashrc": "pristine", ".profile": "hand-edited", ".bash_profile": "hand-edited",
                            ".aliases": "hand-edited"}
@@ -366,6 +367,125 @@ def test_skip_smoke_installs_with_a_warning(tmp_path):
     r = h.install(home, tmp_path, extra_args=["--skip-smoke"])
     assert r.rc == 1 and r.json["smoke"]["ran"] is False, r
     assert any("skipped" in w for w in r.json["warnings"]) and h.current_id(home)
+
+
+def test_smoke_test_checks_the_ssh_expectations(tmp_path):
+    """A6 hand-off 1.2 item 3: every dest of the class in generated/ssh-expectations.tsv must
+    give exit 0, an empty stderr and the expected values; otherwise nothing is activated."""
+    repo = h.Repo(tmp_path / "repo")
+    repo.release("0.9.0")
+    rows = (h.TREE / "runtime" / "generated" / "ssh-expectations.tsv").read_text()
+    repo.release("0.9.1", edits={"runtime/generated/ssh-expectations.tsv": rows + "mc2\tcalo-02\thostname\tmu2e-calo-02\n"})
+    repo.release("0.9.2", edits={"ssh/config.d/10-mc2.conf": "Host calo-01\n    HostName mu2e-calo-01\n    NoSuchOptionA4 yes\n"})
+    home = _home_with_clone(tmp_path, repo)
+    r = h.install(home, tmp_path)
+    assert r.rc == 0 and r.json["smoke"]["ok"] is True, r
+    rid = h.current_id(home)
+    r = h.install(home, tmp_path, version="v0.9.1")
+    assert r.rc == 7, r
+    assert r.json["smoke"]["failures"] == [{"check": "ssh -G calo-02",
+                                            "detail": "hostname: expected mu2e-calo-02, got calo-02"}]
+    r = h.install(home, tmp_path, version="v0.9.2")
+    assert r.rc == 7, r
+    failures = r.json["smoke"]["failures"]
+    assert sorted(f["check"] for f in failures) == ["ssh -G calo-01", "ssh -G mu2e-trk-02.fnal.gov"]
+    assert all(f["detail"].startswith("exit 255: ") and "nosuchoptiona4" in f["detail"].lower() for f in failures)
+    assert h.current_id(home) == rid and h.release_dirs(home) == [rid]
+
+
+# ---------------------------------------------------------------------------------------------
+# ssh configuration (A6 hand-off 1.2 items 1-2) and git adoption (item 6)
+# ---------------------------------------------------------------------------------------------
+def test_release_ssh_config_follows_the_table_and_is_0644_whatever_the_umask(tmp_path):
+    """The fragments are concatenated byte for byte in the order generated/ssh-classes.tsv lists
+    them (here deliberately not sorted), and the release's ssh/config is 0644 (directories 0755)
+    even under umask 002: ssh refuses a group-writable included file, which would fail every ssh
+    of the account with "Bad owner or permissions"."""
+    repo = h.Repo(tmp_path / "repo")
+    repo.release("0.9.0", edits={"runtime/generated/ssh-classes.tsv": "mc1\t00-base\nmc2\t10-mc2,00-base.conf\n"})
+    home = _home_with_clone(tmp_path, repo)
+    umask002 = ["/bin/sh", "-c", 'umask 002 && exec /bin/sh "$@"', "umask002"]
+    r = h.run_df(home, ["install", "--version", "v0.9.0", "--trust-fingerprint", h.TEST_FPR, "--json", "--no-packages"],
+                 tmp_path, shell=umask002)
+    assert r.rc == 0, r
+    rel = _release(home)
+    frags = h.TREE / "ssh" / "config.d"
+    assert (rel / "ssh" / "config").read_bytes() == (frags / "10-mc2.conf").read_bytes() + \
+        (frags / "00-base.conf").read_bytes()
+    assert r.json["ssh_fragments"] == ["10-mc2", "00-base"]
+    assert h.mode(rel / "ssh" / "config") == 0o644 and h.mode(rel) == 0o755
+    for dirpath, dirnames, filenames in os.walk(str(rel)):
+        for name in dirnames:
+            assert h.mode(Path(dirpath) / name) == 0o755, os.path.join(dirpath, name)
+        for name in filenames:
+            assert h.mode(Path(dirpath) / name) in (0o644, 0o755), os.path.join(dirpath, name)
+    assert h.mode(home / ".ssh") == 0o700 and h.mode(home / ".ssh" / "config") == 0o600
+    # ssh itself reads ~/.ssh/config, its includes and the release's file without a word.
+    res = subprocess.run(["ssh", "-G", "-T", "-F", str(home / ".ssh" / "config"), "calo-01", "true"],
+                         env={"PATH": "/usr/bin:/bin", "HOME": str(home), "LC_ALL": "C"},
+                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
+    assert res.returncode == 0 and res.stderr == b"", res.stderr
+    assert b"\nhostname mu2e-calo-01\n" in b"\n" + res.stdout
+
+
+def _git_global(home, *args):
+    env = dict(h.git_env(), HOME=str(home))
+    env.pop("GIT_CONFIG_GLOBAL")
+    return subprocess.run(["git", "config", "--global"] + list(args), env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, timeout=30)
+
+
+LEGACY_GITCONFIG = ("[user]\n\tname = Some Body A4\n\temail = sb@example.invalid\n"
+                    "[safe]\n\tdirectory = /data/one\n\tdirectory = /data/two\n"
+                    "[core]\n\tpager = less\n"
+                    "[credential \"https://github.com\"]\n\thelper = !/usr/bin/gh auth git-credential\n"
+                    "[url \"https://a4user:tok-a4-secret@github.com/\"]\n\tinsteadOf = gh:\n"
+                    "[merge]\n\ttool = vimdiff\n")
+
+
+def test_legacy_gitconfig_safe_directories_are_kept(tmp_path, a4repo):
+    """A6 hand-off 1.2 item 6: the safe.directory values of a legacy ~/.gitconfig move to
+    ~/.gitconfig.local (global scope through the managed file's include); user.name/email, the
+    old gh helper and core.pager are dropped; other keys are listed by name only, with any URL
+    credential stripped from the name."""
+    home = _home_with_clone(tmp_path, a4repo)
+    (home / ".gitconfig").write_text(LEGACY_GITCONFIG)
+    (home / ".gitconfig.local").write_text("[safe]\n\tdirectory = /data/two\n")
+    original = (home / ".gitconfig").read_bytes()
+    dry = h.install(home, tmp_path, extra_args=["--dry-run"])
+    assert dry.rc == 0 and dry.json["adopted"]["safe_directory"] == ["/data/one"], dry
+    assert (home / ".gitconfig.local").read_text() == "[safe]\n\tdirectory = /data/two\n"
+    r = h.install(home, tmp_path)
+    assert r.rc == 0, r
+    assert r.json["adopted"]["safe_directory"] == ["/data/one"]
+    assert r.json["adopted"]["gitconfig_review"] == ["url.https://github.com/.insteadof", "merge.tool"]
+    for word in ("tok-a4-secret", "a4user", "Some Body A4", "sb@example.invalid"):
+        assert word not in r.out and word not in r.err, word
+    local = (home / ".gitconfig.local").read_text()
+    assert "Some Body" not in local and "sb@example" not in local
+    got = _git_global(home, "--includes", "--get-all", "safe.directory")
+    assert got.returncode == 0 and got.stdout.decode().split() == ["/data/two", "/data/one"], got
+    assert _git_global(home, "--includes", "--get", "user.name").returncode == 1
+    (bk,) = h.backups(home)
+    assert (h.mu(home) / "backups" / bk / ".gitconfig").read_bytes() == original
+    again = h.install(home, tmp_path)
+    assert again.rc == 0 and again.json["changed"] is False
+    assert (home / ".gitconfig.local").read_text().count("/data/one") == 1
+
+
+def test_safe_directory_added_to_the_managed_gitconfig_survives_repair(tmp_path, a4repo):
+    """"git config --global --add safe.directory" edits the managed ~/.gitconfig (drift); repair
+    puts the managed file back and keeps the value in ~/.gitconfig.local."""
+    home = _home_with_clone(tmp_path, a4repo)
+    assert h.install(home, tmp_path).rc == 0
+    assert _git_global(home, "--add", "safe.directory", "/data/three").returncode == 0
+    v = h.run_df(home, ["verify", "--json"], tmp_path)
+    assert v.rc == 1 and v.json["modified"] == [".gitconfig"], v
+    r = h.run_df(home, ["repair", "--yes", "--json"], tmp_path)
+    assert r.rc == 0 and ".gitconfig" in r.json["restored"], r
+    assert (home / ".gitconfig").read_bytes() == (_release(home) / "home" / "gitconfig").read_bytes()
+    assert _git_global(home, "--includes", "--get-all", "safe.directory").stdout.decode().split() == ["/data/three"]
+    assert h.run_df(home, ["verify"], tmp_path).rc == 0
 
 
 # ---------------------------------------------------------------------------------------------
