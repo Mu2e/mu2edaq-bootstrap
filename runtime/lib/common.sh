@@ -155,7 +155,12 @@ _df_lock_paths() {
     _df_lsd=$_df_lsd/.mu2edaq/state
   fi
   _df_ld=$_df_lsd/$1.lock
-  _df_lhost=$(df_short_host) || _df_lhost=
+  # A caller that resolved the short host already (the TAIL) passes it in _df_short_host_cache.
+  if [ -n "${_df_short_host_cache:-}" ]; then
+    _df_lhost=$_df_short_host_cache
+  else
+    _df_lhost=$(df_short_host) || _df_lhost=
+  fi
   case $_df_lhost in '' | *[!A-Za-z0-9_-]*) _df_lhost=unknown ;; esac
   _df_lme=$_df_lhost.$$
   case $1 in

@@ -56,6 +56,12 @@ _tail_clean() {
   printf '%s' "${s//[^[:print:]]/?}"
 }
 
+# _tail_clean_v VAR STRING: the same into VAR, without a command-substitution fork.
+_tail_clean_v() {
+  local s=$2
+  printf -v "$1" '%s' "${s//[^[:print:]]/?}"
+}
+
 _tail_rt() {
   if [ -n "${DF_RT:-}" ]; then
     printf '%s\n' "$DF_RT"
@@ -69,35 +75,36 @@ _tail_rt() {
   (cd -P "${p%/*}/.." 2>/dev/null && pwd -P)
 }
 
+# _tail_krb_principal: set KRB_PRINC to the default principal of the shell's cache, or none.
 _tail_krb_principal() {
   local out line
-  out=$(df_timeout 2 klist </dev/null 2>/dev/null) || {
-    printf 'none'
-    return 0
-  }
+  KRB_PRINC=none
+  out=$(df_timeout 2 klist </dev/null 2>/dev/null) || return 0
   while IFS= read -r line; do
     case $line in
-      'Default principal: '*) _tail_clean "${line#Default principal: }"; return 0 ;;
-      'Principal: '*) _tail_clean "${line#Principal: }"; return 0 ;;
+      'Default principal: '*) _tail_clean_v KRB_PRINC "${line#Default principal: }"; return 0 ;;
+      'Principal: '*) _tail_clean_v KRB_PRINC "${line#Principal: }"; return 0 ;;
     esac
   done <<<"$out"
-  printf 'none'
 }
 
 _tail_banner() {
-  local ver acct person krb vault
+  local ver acct person krb vault p src
   ver=$(df_installed_value "$RT" VERSION 2>/dev/null) || ver=unknown
   acct=${USER:-${LOGNAME:-}}
   [ -n "$acct" ] || acct=$(id -un 2>/dev/null) || acct=unknown
   if [ -n "${MU2EDAQ_PERSON:-}" ]; then
-    person="person $(_tail_clean "$MU2EDAQ_PERSON") ($(_tail_clean "${MU2EDAQ_PERSON_SRC:-unknown}"))"
+    _tail_clean_v p "$MU2EDAQ_PERSON"
+    _tail_clean_v src "${MU2EDAQ_PERSON_SRC:-unknown}"
+    person="person $p ($src)"
   else
     person="person none"
   fi
   if [ "${MU2EDAQ_DOTFILES_KRB:-on}" = off ]; then
     krb="krb5 off"
   else
-    krb="krb5 $(_tail_krb_principal)"
+    _tail_krb_principal
+    krb="krb5 $KRB_PRINC"
   fi
   if [ -n "${VAULT_TOKEN:-}${BAO_TOKEN:-}" ]; then
     vault="vault token"
@@ -106,8 +113,10 @@ _tail_banner() {
   else
     vault="vault off"
   fi
-  printf 'mu2edaq-dotfiles %s | %s@%s | %s | %s | %s\n' "$(_tail_clean "$ver")" \
-    "$(_tail_clean "$acct")" "$HOST_SHORT" "$person" "$krb" "$vault" >&2
+  _tail_clean_v ver "$ver"
+  _tail_clean_v acct "$acct"
+  printf 'mu2edaq-dotfiles %s | %s@%s | %s | %s | %s\n' "$ver" "$acct" "$HOST_SHORT" "$person" "$krb" \
+    "$vault" >&2
 }
 
 # _tail_lock_cmd OWNER: the cmd= line of the install lock's owner file (OWNER is
@@ -208,18 +217,28 @@ _tail_can_prompt() {
   return 0
 }
 
-_tail_snooze() {
-  local tag=$1 hours who until
-  hours=${MU2EDAQ_DOTFILES_SNOOZE_H:-24}
-  case $hours in '' | *[!0-9]* | ??????*) hours=24 ;; esac
-  hours=$((10#$hours))
-  until=$((NOW + hours * 3600))
+# _tail_snooze_write TAG: record the snooze of TAG (state/update-snooze); its status is the
+# write's. SNOOZE_HOURS is set for the message.
+_tail_snooze_write() {
+  local tag=$1 who until
+  SNOOZE_HOURS=${MU2EDAQ_DOTFILES_SNOOZE_H:-24}
+  case $SNOOZE_HOURS in '' | *[!0-9]* | ??????*) SNOOZE_HOURS=24 ;; esac
+  SNOOZE_HOURS=$((10#$SNOOZE_HOURS))
+  until=$((NOW + SNOOZE_HOURS * 3600))
   who=${MU2EDAQ_PERSON:-${USER:-${LOGNAME:-unknown}}}
   who=${who//[^A-Za-z0-9._-]/-}
   (umask 027 && mkdir -p "$STATE") 2>/dev/null
   printf '%s %s %s@%s\n' "$tag" "$until" "$who" "$HOST_SHORT" |
     df_atomic_write "$STATE/update-snooze" 644 2>/dev/null
-  _tail_say "not now; asking again in ${hours} h (mu2edaq-dotfiles update --to $tag installs it)"
+}
+
+_tail_snooze() {
+  local tag=$1
+  if _tail_snooze_write "$tag"; then
+    _tail_say "not now; asking again in ${SNOOZE_HOURS} h (mu2edaq-dotfiles update --to $tag installs it)"
+  else
+    _tail_say "not now; the snooze could not be recorded (~/.mu2edaq/state is not writable): mu2edaq-dotfiles update --to $tag installs it"
+  fi
 }
 
 # _tail_interrupted: the INT trap while the prompt is open: snooze, then end the tail (the
@@ -269,7 +288,9 @@ _tail_prompt() {
   trap ':' INT
   trap - QUIT TSTP
   if [ "$rc" -eq 2 ]; then
-    # the question could not be shown: nothing was asked, nothing is snoozed
+    # the question could not be shown: nothing was asked, nothing is snoozed (the provisional
+    # snooze written before asking goes again)
+    rm -f "$STATE/update-snooze" 2>/dev/null
     trap - INT
     return 0
   fi
@@ -282,6 +303,7 @@ _tail_prompt() {
   fi
   case ${ans#A} in
     y | Y | yes | Yes | YES)
+      rm -f "$STATE/update-snooze" 2>/dev/null
       df=$HOME/.mu2edaq/current/bin/mu2edaq-dotfiles
       if [ -x "$df" ]; then
         # A Ctrl-C during the update reaches the update (default disposition there); this
@@ -340,9 +362,16 @@ _tail_main() {
   DF_RT=$RT
   df_load_config >/dev/null 2>&1 || return 0
   STATE=$HOME/.mu2edaq/state
-  NOW=$(df_now) || NOW=0
+  # The clock without a fork where bash has %(...)T (4.2 and later).
+  NOW=
+  if [ "${BASH_VERSINFO[0]:-0}" -gt 4 ] || { [ "${BASH_VERSINFO[0]:-0}" -eq 4 ] && [ "${BASH_VERSINFO[1]:-0}" -ge 2 ]; }; then
+    printf -v NOW '%(%s)T' -1 2>/dev/null || NOW=
+  fi
+  case $NOW in '' | *[!0-9]*) NOW=$(df_now) || NOW=0 ;; esac
   HOST_SHORT=$(df_short_host 2>/dev/null) || HOST_SHORT=unknown
   case $HOST_SHORT in '' | *[!A-Za-z0-9._-]*) HOST_SHORT=unknown ;; esac
+  # df_lock_state below reuses it instead of running hostname again.
+  _df_short_host_cache=$HOST_SHORT
   MODE=${MU2EDAQ_DOTFILES_UPDATE_MODE:-prompt}
   LOCK_BUSY=
   N_MODIFIED=0
@@ -400,8 +429,13 @@ _tail_main() {
             _tail_say "$tag is available, but the clone ~/.mu2edaq/bootstrap is missing: run mu2edaq-dotfiles repair"
           elif [ "$_df_latest_status" != ok-verified ]; then
             : # the clone is back: the next check verifies the candidate
-          elif _tail_can_prompt; then
+          elif _tail_can_prompt && _tail_snooze_write "$tag"; then
+            # A provisional snooze is recorded before asking: a shell whose state cannot be
+            # written must never block on a question whose "no" it cannot remember (every new
+            # shell would wait PROMPT_TIMEOUT again). Answering "y" removes it.
             want_prompt=$tag
+          elif _tail_can_prompt; then
+            _tail_say "$tag is available (signature verified): mu2edaq-dotfiles update --to $tag (not asked: ~/.mu2edaq/state is not writable)"
           else
             _tail_say "$tag is available (signature verified): mu2edaq-dotfiles update --to $tag"
           fi
