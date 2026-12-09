@@ -469,6 +469,84 @@ df_ssh_fragments() {
   return 2
 }
 
+# df_ssh_expect CONFIG TSV CLASS...: check "ssh -G -T -F CONFIG <dest> true" against the rows of
+# generated/ssh-expectations.tsv (A6: "sshclass<TAB>dest<TAB>keyword<TAB>value") whose class is
+# one of CLASS..., running ssh -G once per dest. A6 hand-off 1.2: yes/no also match true/false;
+# "proxyjump none" means neither a proxyjump nor a proxycommand line; a keyword that ssh -G does
+# not print is unknown to this OpenSSH build and is skipped. -T and the trailing command keep
+# OpenSSH >= 9.9 from writing "Pseudo-terminal will not be allocated ..." on stderr.
+# Sets df_sx_dests (dests checked, one per line), df_sx_checked (rows compared; skipped keywords
+# are not counted) and df_sx_failed (rows; every row of a dest whose ssh -G failed counts as
+# checked and failed) and df_sx_fail, lines "dest<TAB>keyword<TAB>expected<TAB>actual" (keyword
+# "ssh-G" for an ssh -G that exited non-zero or wrote to stderr: actual is "exit N: <first stderr
+# line>"). Status 1 without ssh or TSV.
+df_ssh_expect() {
+  df_sx_dests=
+  df_sx_checked=0
+  df_sx_failed=0
+  df_sx_fail=
+  _df_sx_cfg=$1
+  _df_sx_tsv=$2
+  shift 2
+  [ -r "$_df_sx_tsv" ] || return 1
+  command -v ssh >/dev/null 2>&1 || return 1
+  _df_sx_rows=$df_tmp/sshx.rows
+  # A dest becomes an ssh argument: it must start with a letter or digit (never an option).
+  LC_ALL=C awk -F '\t' -v classes=" $* " 'NF >= 4 && $1 != "" && index(classes, " " $1 " ") &&
+    $2 ~ /^[A-Za-z0-9][A-Za-z0-9._@-]*$/ && $3 ~ /^[a-z]+$/ { print $2 "\t" $3 "\t" $4 }' \
+    "$_df_sx_tsv" >"$_df_sx_rows" || return 1
+  df_sx_dests=$(awk -F '\t' '!seen[$1]++ { print $1 }' "$_df_sx_rows")
+  for _df_sx_d in $df_sx_dests; do
+    _df_sx_rc=0
+    df_timeout 15 ssh -G -T -F "$_df_sx_cfg" "$_df_sx_d" true </dev/null >"$df_tmp/sshx.out" \
+      2>"$df_tmp/sshx.err" 3>&- || _df_sx_rc=$?
+    if [ "$_df_sx_rc" -ne 0 ] || [ -s "$df_tmp/sshx.err" ]; then
+      _df_sx_n=$(awk -F '\t' -v d="$_df_sx_d" '$1 == d { n++ } END { print n + 0 }' "$_df_sx_rows")
+      df_sx_checked=$((df_sx_checked + _df_sx_n))
+      df_sx_failed=$((df_sx_failed + _df_sx_n))
+      _df_sx_e=$(head -n 1 "$df_tmp/sshx.err" 2>/dev/null | tr '\t' ' ')
+      df_sx_fail="$df_sx_fail$_df_sx_d${df_tab}ssh-G${df_tab}exit 0, empty stderr${df_tab}exit $_df_sx_rc${_df_sx_e:+: $_df_sx_e}$df_nl"
+      continue
+    fi
+    # One line per failing row ("F<TAB>dest<TAB>keyword<TAB>expected<TAB>actual"), then
+    # "N<TAB><rows compared>".
+    _df_sx_res=$(LC_ALL=C awk -v d="$_df_sx_d" '
+      FILENAME == ARGV[1] {
+        sp = index($0, " ")
+        if (sp == 0) { k = $0; v = "" } else { k = substr($0, 1, sp - 1); v = substr($0, sp + 1) }
+        if (!(k in got)) got[k] = v
+        next
+      }
+      {
+        split($0, f, "\t")
+        if (f[1] != d) next
+        key = f[2]; want = f[3]
+        if (key == "proxyjump") {
+          n++
+          have = ("proxyjump" in got) ? got["proxyjump"] : "none"
+          if (want == "none" && ("proxycommand" in got)) print "F\t" d "\t" key "\t" want "\tproxycommand " got["proxycommand"]
+          else if (have != want) print "F\t" d "\t" key "\t" want "\t" have
+          next
+        }
+        if (!(key in got)) next
+        n++
+        have = got[key]
+        if (have == "true") have = "yes"
+        else if (have == "false") have = "no"
+        if (have != want) print "F\t" d "\t" key "\t" want "\t" got[key]
+      }
+      END { print "N\t" n + 0 }' "$df_tmp/sshx.out" "$_df_sx_rows")
+    _df_sx_n=$(printf '%s\n' "$_df_sx_res" | awk -F '\t' '$1 == "N" { print $2 }')
+    df_sx_checked=$((df_sx_checked + ${_df_sx_n:-0}))
+    _df_sx_bad=$(printf '%s\n' "$_df_sx_res" | awk '/^F\t/ { print substr($0, 3) }')
+    if [ -n "$_df_sx_bad" ]; then
+      df_sx_fail=$df_sx_fail$_df_sx_bad$df_nl
+      df_sx_failed=$((df_sx_failed + $(printf '%s\n' "$_df_sx_bad" | wc -l)))
+    fi
+  done
+  return 0
+}
+
 # ---------------------------------------------------------------------------------------------
 # Step 2: source and trust
 # ---------------------------------------------------------------------------------------------
@@ -809,8 +887,10 @@ df_write_installed() {
     for _df_wi_k in $df_installed_keys; do
       eval "_df_wi_v=\$df_iv_$_df_wi_k"
       _df_wi_lk=$(printf '%s' "$_df_wi_k" | tr 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' 'abcdefghijklmnopqrstuvwxyz')
+      # Empty values are JSON null (INTERFACES 9.2: SIGNER_FPR, DEPLOY_RUN; COMMIT is empty only
+      # for a dev install from a plain tree, which has no commit).
       case $_df_wi_k in
-        SIGNER_FPR | DEPLOY_RUN) printf ',"%s":%s' "$_df_wi_lk" "$(df_jsn "$_df_wi_v")" ;;
+        SIGNER_FPR | DEPLOY_RUN | COMMIT) printf ',"%s":%s' "$_df_wi_lk" "$(df_jsn "$_df_wi_v")" ;;
         *) printf ',"%s":%s' "$_df_wi_lk" "$(df_json_str "$_df_wi_v")" ;;
       esac
     done
@@ -997,8 +1077,11 @@ df_smoke() {
       _df_smoke_exec "tcsh source init/csh.csh" "" "" "$_df_sm_tcsh" -f -c 'source "$home/.mu2edaq/current/init/csh.csh"'
     fi
   }
-  # 3. ssh: the managed ~/.ssh/config as ssh reads it (stub without its Include lines, then the
-  # selected fragments), for the expectation hosts of this class or localhost.
+  # 3. ssh: the managed ~/.ssh/config as ssh reads it (the stub without its Include lines, then
+  # the release's ssh/config, i.e. the selected fragments), never ~/.ssh/config: current still
+  # points to the old release here. Every dest of this class in generated/ssh-expectations.tsv
+  # must give exit 0, an empty stderr and the expected values (A6 hand-off 1.2); without rows
+  # for the class, localhost must give exit 0 and an empty stderr.
   if [ -f "$_df_sm_rt/ssh/config" ] || [ -f "$_df_sm_rt/home/ssh_config" ]; then
     if command -v ssh >/dev/null 2>&1; then
       _df_sm_cfg=$df_sm/ssh_config.smoke
@@ -1007,22 +1090,36 @@ df_smoke() {
         grep -v -i '^[[:space:]]*include[[:space:]]' "$_df_sm_rt/home/ssh_config" >>"$_df_sm_cfg"
       fi
       [ -f "$_df_sm_rt/ssh/config" ] && cat "$_df_sm_rt/ssh/config" >>"$_df_sm_cfg"
-      _df_sm_dests=
-      if [ -r "$_df_sm_rt/generated/ssh-expectations.tsv" ]; then
-        _df_sm_dests=$(awk -F '\t' -v c="$df_host_class_v" -v s="$df_ssh_class" \
-          '($1 == c || $1 == s) && $2 ~ /^[A-Za-z0-9._@-]+$/ { print $2 }' \
-          "$_df_sm_rt/generated/ssh-expectations.tsv" | head -n 40)
-      fi
-      [ -n "$_df_sm_dests" ] || _df_sm_dests=localhost
-      for _df_sm_dest in $_df_sm_dests; do
+      # The expectations describe the fragments: without them (no ssh-classes.tsv row, a
+      # tolerated case) only the parse is checked.
+      # shellcheck disable=SC2086  # the two classes: one word each, dropped when empty
+      if [ -f "$_df_sm_rt/ssh/config" ] &&
+        df_ssh_expect "$_df_sm_cfg" "$_df_sm_rt/generated/ssh-expectations.tsv" $df_ssh_class $df_host_class_v &&
+        [ -n "$df_sx_dests" ]; then
+        df_smoke_n=$((df_smoke_n + $(printf '%s\n' "$df_sx_dests" | wc -l)))
+        _df_sm_rest=$df_sx_fail
+        while [ -n "$_df_sm_rest" ]; do
+          _df_sm_l=${_df_sm_rest%%"$df_nl"*}
+          _df_sm_rest=${_df_sm_rest#*"$df_nl"}
+          _df_sm_dest=${_df_sm_l%%"$df_tab"*}
+          _df_sm_x=${_df_sm_l#*"$df_tab"}
+          _df_sm_k=${_df_sm_x%%"$df_tab"*}
+          _df_sm_x=${_df_sm_x#*"$df_tab"}
+          if [ "$_df_sm_k" = ssh-G ]; then
+            _df_smoke_fail "ssh -G $_df_sm_dest" "${_df_sm_x#*"$df_tab"}"
+          else
+            _df_smoke_fail "ssh -G $_df_sm_dest" "$_df_sm_k: expected ${_df_sm_x%%"$df_tab"*}, got ${_df_sm_x#*"$df_tab"}"
+          fi
+        done
+      else
         df_smoke_n=$((df_smoke_n + 1))
         _df_sm_rc=0
-        df_timeout 15 ssh -G -T -F "$_df_sm_cfg" "$_df_sm_dest" </dev/null >/dev/null \
+        df_timeout 15 ssh -G -T -F "$_df_sm_cfg" localhost true </dev/null >/dev/null \
           2>"$df_sm/out/ssh.err" 3>&- || _df_sm_rc=$?
         if [ "$_df_sm_rc" -ne 0 ] || [ -s "$df_sm/out/ssh.err" ]; then
-          _df_smoke_fail "ssh -G $_df_sm_dest" "exit $_df_sm_rc: $(head -n 1 "$df_sm/out/ssh.err" 2>/dev/null)"
+          _df_smoke_fail "ssh -G localhost" "exit $_df_sm_rc: $(head -n 1 "$df_sm/out/ssh.err" 2>/dev/null)"
         fi
-      done
+      fi
     else
       df_note "ssh is not installed: the ssh configuration was not smoke-tested"
     fi
@@ -1231,10 +1328,70 @@ df_adopt_block() {
   return 0
 }
 
+# df_adopt_gitconfig FILE [dry]: a legacy ~/.gitconfig (A6 hand-off 1.2 item 6). Its
+# safe.directory values are appended to ~/.gitconfig.local (git config --add, each value once;
+# they keep their global scope through the managed file's include), so a checkout owned by
+# another user keeps working. user.name/user.email are dropped (the identity is per shell, D5),
+# as are the old gh credential helpers and core.pager (the managed file has the equivalents).
+# Every other key is listed by NAME in df_git_review (URL credentials stripped from the name;
+# values are never printed). With "dry", nothing is written. Sets df_git_safe_added.
+df_adopt_gitconfig() {
+  [ -f "$1" ] || return 0
+  if ! command -v git >/dev/null 2>&1; then
+    df_note "git is missing: ~/.gitconfig settings were not carried over (see the backup)"
+    return 0
+  fi
+  _df_ag_vals=$(df_git config --file "$1" --get-all safe.directory 2>/dev/null) || _df_ag_vals=
+  _df_ag_local=$df_h/.gitconfig.local
+  _df_ag_new=$df_tmp/gitconfig.local.new
+  rm -f "$_df_ag_new"
+  if [ -f "$_df_ag_local" ]; then
+    cp "$_df_ag_local" "$_df_ag_new" || return 1
+  else
+    : >"$_df_ag_new" || return 1
+  fi
+  _df_ag_have=$(df_git config --file "$_df_ag_new" --get-all safe.directory 2>/dev/null) || _df_ag_have=
+  _df_ag_rest=$_df_ag_vals
+  [ -z "$_df_ag_rest" ] || _df_ag_rest=$_df_ag_rest$df_nl
+  while [ -n "$_df_ag_rest" ]; do
+    _df_ag_v=${_df_ag_rest%%"$df_nl"*}
+    _df_ag_rest=${_df_ag_rest#*"$df_nl"}
+    [ -n "$_df_ag_v" ] || continue
+    case "$df_nl$_df_ag_have$df_nl" in *"$df_nl$_df_ag_v$df_nl"*) continue ;; esac
+    df_git config --file "$_df_ag_new" --add safe.directory "$_df_ag_v" || return 1
+    _df_ag_have=$_df_ag_have$df_nl$_df_ag_v
+    df_git_safe_added=$df_git_safe_added$_df_ag_v$df_nl
+  done
+  if [ -n "$df_git_safe_added" ] && [ "${2:-}" != dry ]; then
+    _df_ag_mode=644
+    if [ -f "$_df_ag_local" ]; then
+      _df_ag_um=$(stat -c '%a' "$_df_ag_local" 2>/dev/null || stat -f '%Lp' "$_df_ag_local" 2>/dev/null) || _df_ag_um=
+      case $_df_ag_um in [0-7][0-7][0-7] | [0-7][0-7][0-7][0-7]) _df_ag_mode=$_df_ag_um ;; esac
+    fi
+    df_atomic_write "$_df_ag_local" "$_df_ag_mode" <"$_df_ag_new" || df_die 4 "cannot write ~/.gitconfig.local"
+    df_say "kept $(printf '%s' "$df_git_safe_added" | wc -l | tr -d ' ') safe.directory value(s) of the old ~/.gitconfig in ~/.gitconfig.local"
+  fi
+  rm -f "$_df_ag_new"
+  # Keys the managed ~/.gitconfig replaces or that must not be carried over; the rest is listed.
+  df_git_review=$(df_git config --file "$1" --list --name-only 2>/dev/null | LC_ALL=C awk '
+    { k = tolower($0) }
+    k == "user.name" || k == "user.email" || k == "user.useconfigonly" || k == "safe.directory" { next }
+    k == "core.pager" || k == "push.default" || k == "include.path" { next }
+    k == "alias.co" || k == "alias.b" || k == "alias.s" || k == "alias.f" || k == "alias.c" { next }
+    k ~ /^credential\..*helper$/ || k == "credential.helper" { next }
+    { sub("://[^/@]*@", "://"); if (!seen[$0]++) print }')
+  if [ -n "$df_git_review" ]; then
+    df_note "~/.gitconfig settings not carried over (in the backup; local ones belong in ~/.gitconfig.local):$(printf '%s' "$df_git_review" | tr '\n' ' ' | sed 's/^/ /')"
+  fi
+  return 0
+}
+
 # df_backup_and_adopt: step 7 after the rename.
 df_backup_and_adopt() {
   df_backed=
   df_adopted=
+  df_git_safe_added=
+  df_git_review=
   df_secret_lines=
   df_secret_skipped=
   df_secret_present=
@@ -1260,12 +1417,17 @@ df_backup_and_adopt() {
             df_adopt_secrets "$df_h/$_df_ba_d" "$_df_ba_d"
             df_adopt_block "$df_h/$_df_ba_d" "$_df_ba_d"
             ;;
+          .gitconfig) df_adopt_gitconfig "$df_h/.gitconfig" || df_die 4 "cannot carry ~/.gitconfig settings over" ;;
         esac
         ;;
       drift)
         [ "$opt_on_drift" = keep ] && continue
         df_backup_begin "$df_action"
         df_backup_file "$_df_ba_d" drift - || df_die 4 "cannot back up ~/$_df_ba_d"
+        # "git config --global --add safe.directory" edits the managed file: keep those values.
+        if [ "$_df_ba_d" = .gitconfig ]; then
+          df_adopt_gitconfig "$df_h/.gitconfig" || df_die 4 "cannot carry ~/.gitconfig settings over"
+        fi
         ;;
     esac
   done
@@ -1493,6 +1655,8 @@ df_install_reset() {
   df_secret_skipped=
   df_secret_present=
   df_block_moved=0
+  df_git_safe_added=
+  df_git_review=
   df_smoke_ran=0
   df_smoke_n=0
   df_smoke_fail=
@@ -1556,9 +1720,10 @@ df_install_result() {
   printf '"on_drift":%s,"drift":%s,"kept":%s,"backup":%s,"backed_up":[%s],"legacy":[%s],"review":%s,' \
     "$(df_jsn "${opt_on_drift:-}")" "$(df_jarr "$df_drift")" "$(df_jarr "$df_kept")" "$(df_jsn "$df_bk_id")" \
     "$_df_ir_backed" "$_df_ir_legacy" "$(df_jarr "$df_review")"
-  printf '"adopted":{"secrets":%s,"secrets_not_adopted":%s,"secrets_already_present":%s,"controlroom_block":%s},' \
+  printf '"adopted":{"secrets":%s,"secrets_not_adopted":%s,"secrets_already_present":%s,"controlroom_block":%s,' \
     "$(df_jarr "$df_adopted")" "$(df_jarr "$df_secret_skipped")" "$(df_jarr "$df_secret_present")" \
     "$(df_jbool "$df_block_moved")"
+  printf '"safe_directory":%s,"gitconfig_review":%s},' "$(df_jarr "$df_git_safe_added")" "$(df_jarr "$df_git_review")"
   printf '"smoke":{"ran":%s,"ok":%s,"checks":%s,"failures":[%s]},' "$(df_jbool "$df_smoke_ran")" \
     "$(df_jbool "$([ -z "$df_smoke_fail" ] && echo 1)")" "${df_smoke_n:-0}" "$_df_ir_fail"
   printf '"gc_removed":%s,"packages":%s,"deploy_run":%s,"warnings":%s,"notes":%s}\n' \
@@ -1582,6 +1747,8 @@ df_install_text() {
   [ -z "$df_adopted" ] || printf '  secrets moved to ~/.mu2edaq/secrets.env (names only):%s\n' \
     "$(printf '%s' "$df_adopted" | tr '\n' ' ' | sed 's/^/ /')"
   [ "$df_block_moved" = 0 ] || printf '  mu2edaq-controlroom block moved to ~/.mu2edaq/local/env.sh\n'
+  [ -z "$df_git_safe_added" ] || printf '  safe.directory entries kept in ~/.gitconfig.local:%s\n' \
+    "$(printf '%s' "$df_git_safe_added" | tr '\n' ' ' | sed 's/^/ /')"
   [ -z "$df_review" ] || printf '  review (hand-edited legacy content, now in the backup; put changes in ~/.mu2edaq/local/):%s\n' \
     "$(printf '%s' "$df_review" | tr '\n' ' ' | sed 's/^/ /')"
   [ -z "$df_kept" ] || printf '  kept locally modified (now reported as drift):%s\n' "$(printf '%s' "$df_kept" | tr '\n' ' ' | sed 's/^/ /')"
@@ -1704,6 +1871,7 @@ df_install_run() {
         ;;
       esac
     done
+    case "$df_nl$df_legacy_list" in *"$df_nl.gitconfig$df_tab"*) df_adopt_gitconfig "$df_h/.gitconfig" dry || : ;; esac
     [ -z "$df_block_text" ] || df_block_moved=1
     df_secret_lines=
     return 0
@@ -1945,6 +2113,10 @@ df_restore_managed() {
       if [ -L "$_df_rm_f" ] || [ -z "$_df_rm_h" ] || [ "$(df_sha256 "$_df_rm_f" 2>/dev/null)" != "$_df_rm_h" ]; then
         df_backup_begin "$df_action"
         df_backup_file "$_df_rm_d" drift - || df_die 4 "cannot back up ~/$_df_rm_d"
+        # "git config --global --add safe.directory" edits the managed file: keep those values.
+        if [ "$_df_rm_d" = .gitconfig ]; then
+          df_adopt_gitconfig "$_df_rm_f" || df_die 4 "cannot carry ~/.gitconfig settings over"
+        fi
       fi
     fi
     _df_rm_mode=644
