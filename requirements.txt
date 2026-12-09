@@ -1,0 +1,4 @@
+# Runtime dependencies of the mu2edaq-bootstrap fleet tools (operator side only;
+# nothing that runs on a DAQ account needs Python). Same as pyproject.toml [project] dependencies.
+#   python3 -m pip install -r requirements.txt
+PyYAML>=5.4

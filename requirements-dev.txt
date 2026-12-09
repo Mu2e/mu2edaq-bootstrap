@@ -1,0 +1,6 @@
+# Development and test dependencies: requirements.txt plus pytest (pyproject.toml extra "dev").
+# ./bootstrap.sh installs the same set with pip install -e '.[dev]'.
+# The EL9 system pytest (python3-pytest 6.2) also runs the suite (see pytest.ini).
+#   python3 -m pip install -r requirements-dev.txt
+-r requirements.txt
+pytest>=7
