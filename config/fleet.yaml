@@ -15,7 +15,15 @@ access_order:                     # per host class; root fallback only on auth_d
   mc1-gateway: [login]
   gateway: [login]
   teststand: [login]
-limits: {total: 12, per_jump: 4, per_host: 2, per_domain: 1}
+limits:
+  total: 12
+  per_jump: 4
+  per_host: 2
+  per_domain: 1
+  connect_rate_per_host: 3        # new ssh connections to one host per window (0 = no pacing)
+  connect_rate_window_s: 60       # pacing window, seconds
+  throttle_backoff_s: 65          # a refused session on a host that accepted one before waits this long
+  throttle_retries: 2             # retries of a throttled session before it is unreachable
 timeouts: {connect: 15, probe: 60, install: 900, verify: 60}
 min_ticket_minutes: 60
 transport: auto                   # auto | git | bundle

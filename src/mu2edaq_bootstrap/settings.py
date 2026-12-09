@@ -135,6 +135,16 @@ FLEET_DEFAULTS: Dict[str, Option] = {
     "per_jump": Option(4, yaml="limits.per_jump", help="maximum concurrent sessions through one jump host (1-8)"),
     "per_host": Option(2, yaml="limits.per_host", help="maximum concurrent sessions to one host"),
     "per_domain": Option(1, yaml="limits.per_domain", help="maximum concurrent sessions per home domain"),
+    # Pacing of new ssh connections per target host and throttle retries (contract 1.6; executor.Pacing): a host
+    # may rate-limit new connections per source address (mu2e-mgr-01 through the shared gateway, 2026-12-09).
+    "connect_rate_per_host": Option(3, yaml="limits.connect_rate_per_host",
+                                    help="new ssh connections to one host per connect_rate_window_s (0 = no pacing)"),
+    "connect_rate_window_s": Option(60.0, kind="float", yaml="limits.connect_rate_window_s",
+                                    help="length of the pacing window in seconds"),
+    "throttle_backoff_s": Option(65.0, kind="float", yaml="limits.throttle_backoff_s",
+                                 help="seconds before a throttled session is tried again"),
+    "throttle_retries": Option(2, yaml="limits.throttle_retries",
+                               help="retries of a throttled session before its target is unreachable"),
     "connect_timeout": Option(15, yaml="timeouts.connect", help="ssh ConnectTimeout in seconds"),
     "probe_timeout": Option(60, yaml="timeouts.probe", help="seconds allowed for a discovery session"),
     "install_timeout": Option(900, yaml="timeouts.install", help="seconds allowed for an install session"),

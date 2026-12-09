@@ -32,11 +32,37 @@ every running process group, waits for the workers, marks unstarted tasks ``canc
 :class:`Interrupted` (a ``KeyboardInterrupt`` subclass) carrying the results so far. Setting the ``cancel``
 event from outside does the same but returns the results instead of raising.
 
+**Pacing of new connections** (contract 1.6). A target host may rate-limit *new* connections per source address
+(live 2026-12-09: about 4 new ssh connections to mu2e-mgr-01 within seconds, through the shared gateway, and every
+later connection from that gateway was refused for 50-60 s; the throttled source is the gateway, so a burst blocks
+every user's new connections into the host). :class:`Pacing` (``connect_rate_per_host`` new connections per
+``connect_rate_window_s``, defaults 3 per 60 s) is independent of the concurrency caps: a :class:`Pacer` keeps one
+sliding window of connection *starts* per target host (``Task.host``), and the scheduler does not start a task
+whose host has had ``rate`` starts within the last ``window`` seconds. Such a task stays queued, which holds back
+only that host's queue; tasks for other hosts start as their caps allow. Every attempt counts, retries included.
+One pacer serves every ``run_tasks`` call of a tool run (pass the same ``pacer``), so a discovery probe and the
+account sessions that follow it share one window. The clock is injected (``Pacer(clock=...)``, monotonic by
+default) so tests can run the windows fast.
+
+**Throttle-aware classification.** With a pacer, a session to host H that ``classify`` calls ``refused`` or
+``jump_down`` (a refusal on the jump-to-target leg, or, through a ControlMaster, a dead stdio forward) is
+:data:`THROTTLED` when H has *accepted* a connection in this run (an earlier session to H reached its sshd:
+``ok`` or ``auth_denied``). When H has no accepted connection yet but other sessions to H that started within the
+window are still running, the decision waits for them (a refusal next to an accepted connection is the rate
+limit; a host that refuses every connection is ``refused``). A throttled task goes back to the queue after
+``throttle_backoff_s`` (default 65), at most ``throttle_retries`` times (default 2); its earlier attempts are
+listed in ``TaskResult.throttles``. When the retries are used up, the result's ``throttled`` flag makes its
+``reach`` :data:`THROTTLED` (the target counts as unreachable). A host that refuses from its first connection
+is never retried. Throttling is not ``auth_denied``, so it never permits the root fallback.
+
 Not supported on Windows (process groups); the fleet tools run on Linux and macOS.
 """
 
 from __future__ import annotations
 
+import bisect
+import collections
+import math
 import os
 import queue
 import signal
@@ -44,18 +70,24 @@ import subprocess
 import threading
 import time
 from dataclasses import dataclass, field
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Deque, Dict, List, Optional, Sequence, Set, Tuple
 
 from .classify import classify
 
 __all__ = [
+    "ACCEPTED",
     "Interrupted",
     "KILL_GRACE",
     "Limits",
     "MAX_PER_JUMP",
+    "Pacer",
+    "Pacing",
     "RC_EXEC_FAILED",
+    "THROTTLED",
+    "THROTTLE_CANDIDATES",
     "Task",
     "TaskResult",
+    "ThrottledAttempt",
     "run_tasks",
 ]
 
@@ -65,6 +97,14 @@ MAX_PER_JUMP = 8
 KILL_GRACE = 2.0
 #: ``rc`` reported when a task could not be started or its callable raised (classified as ``error``).
 RC_EXEC_FAILED = 255
+
+#: Reach of a session refused by a target host's new-connection rate limit (see the module documentation). Not a
+#: value ``classify.classify`` returns: only the scheduler, which knows the run's history, assigns it.
+THROTTLED = "throttled"
+#: ``classify`` outcomes that may be the rate limit: a refused connection, or a dead jump-to-target forward.
+THROTTLE_CANDIDATES = frozenset({"refused", "jump_down"})
+#: ``classify`` outcomes that prove the target's sshd accepted a connection.
+ACCEPTED = frozenset({"ok", "auth_denied"})
 
 TaskFn = Callable[["Task", float, threading.Event], Tuple[int, str, str]]
 
@@ -95,6 +135,113 @@ class Limits:
             per_host=int(getattr(settings, "per_host", 2)),
             per_domain=int(getattr(settings, "per_domain", 1)),
         )
+
+
+@dataclass
+class Pacing:
+    """New-connection pacing and throttle retries; validated on construction (``ValueError``).
+
+    :ivar rate: new connections per target host within ``window`` seconds (``connect_rate_per_host``); 0 turns
+        pacing off (throttle classification and retries still apply).
+    :ivar window: length of the sliding window in seconds (``connect_rate_window_s``).
+    :ivar backoff: seconds a throttled task waits before it is queued again (``throttle_backoff_s``).
+    :ivar retries: how often one task is queued again after a throttle (``throttle_retries``).
+    """
+
+    rate: int = 3
+    window: float = 60.0
+    backoff: float = 65.0
+    retries: int = 2
+
+    def __post_init__(self) -> None:
+        for name in ("rate", "retries"):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError("Pacing.%s must be an integer >= 0, got %r" % (name, value))
+        for name, low_ok in (("window", False), ("backoff", True)):
+            value = getattr(self, name)
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or \
+                    value < 0 or (value == 0 and not low_ok):
+                raise ValueError("Pacing.%s must be a number of seconds %s 0, got %r"
+                                 % (name, ">=" if low_ok else ">", value))
+        self.window = float(self.window)
+        self.backoff = float(self.backoff)
+
+    @classmethod
+    def from_settings(cls, settings: Any) -> "Pacing":
+        """Build from ``connect_rate_per_host``, ``connect_rate_window_s``, ``throttle_backoff_s`` and
+        ``throttle_retries`` (defaults 3, 60, 65, 2, as in ``settings.FLEET_DEFAULTS``)."""
+
+        def get(name: str, default: Any) -> Any:
+            value = getattr(settings, name, None)
+            return default if value is None else value
+
+        rate, retries = get("connect_rate_per_host", 3), get("throttle_retries", 2)
+        window, backoff = get("connect_rate_window_s", 60.0), get("throttle_backoff_s", 65.0)
+        try:
+            rate, retries = int(rate), int(retries)
+            window, backoff = float(window), float(backoff)
+        except (TypeError, ValueError):
+            raise ValueError("pacing settings must be numbers: connect_rate_per_host=%r connect_rate_window_s=%r "
+                             "throttle_backoff_s=%r throttle_retries=%r" % (rate, window, backoff, retries)) from None
+        return cls(rate=rate, window=window, backoff=backoff, retries=retries)
+
+    def describe(self) -> str:
+        """One line for progress messages: ``3 new connections per 60 s``."""
+        if not self.rate:
+            return "no pacing"
+        return "%d new connection%s per %s s" % (self.rate, "" if self.rate == 1 else "s", _num(self.window))
+
+
+class Pacer(object):
+    """Per-run state of :class:`Pacing`: one sliding window of connection starts per target host, and the hosts
+    that accepted a connection in this run (the evidence for :data:`THROTTLED`).
+
+    Create one per tool run and pass it to every :func:`run_tasks` call. It is used from the scheduling thread
+    only. ``clock`` returns seconds (monotonic); tests inject a fast clock.
+    """
+
+    def __init__(self, pacing: Optional[Pacing] = None, clock: Callable[[], float] = time.monotonic) -> None:
+        self.pacing = pacing if pacing is not None else Pacing()
+        self.clock = clock
+        self._window: Dict[str, Deque[float]] = {}
+        self._history: Dict[str, List[float]] = {}
+        self._accepted: Set[str] = set()
+        #: Number of tasks the window held back (counted once per task and hold), and throttled attempts seen.
+        self.holds = 0
+        self.throttles = 0
+
+    def ready_at(self, host: str, now: float) -> float:
+        """The earliest time at which a new connection to ``host`` keeps within the rate (``<= now``: now)."""
+        rate = self.pacing.rate
+        if not rate:
+            return now
+        starts = self._window.get(host)
+        if not starts:
+            return now
+        horizon = now - self.pacing.window
+        while starts and starts[0] <= horizon:
+            starts.popleft()
+        if len(starts) < rate:
+            return now
+        return starts[len(starts) - rate] + self.pacing.window
+
+    def note_start(self, host: str, now: float) -> None:
+        """Record a new connection to ``host`` at ``now``."""
+        self._window.setdefault(host, collections.deque()).append(now)
+        self._history.setdefault(host, []).append(now)
+
+    def starts(self, host: str) -> List[float]:
+        """Every recorded start for ``host`` in this run, in order (for tests and diagnostics)."""
+        return list(self._history.get(host, ()))
+
+    def accept(self, host: str) -> None:
+        """``host`` accepted a connection (its sshd answered)."""
+        self._accepted.add(host)
+
+    def accepted(self, host: str) -> bool:
+        """True when ``host`` accepted a connection in this run."""
+        return host in self._accepted
 
 
 @dataclass
@@ -135,6 +282,9 @@ class TaskResult:
     :ivar started: wall-clock start (epoch seconds), ``None`` if it never ran.
     :ivar elapsed: seconds from start to finish.
     :ivar error: why the executor could not run it (spawn failure, exception), else ``None``.
+    :ivar throttles: earlier attempts of this task that the target's rate limit refused (each was retried).
+    :ivar throttled: this (last) attempt was throttled as well and no retry was left: ``reach`` is
+        :data:`THROTTLED`.
     """
 
     task: Task
@@ -146,6 +296,8 @@ class TaskResult:
     started: Optional[float] = None
     elapsed: float = 0.0
     error: Optional[str] = None
+    throttles: List["ThrottledAttempt"] = field(default_factory=list)
+    throttled: bool = False
 
     @property
     def key(self) -> str:
@@ -153,11 +305,39 @@ class TaskResult:
         return self.task.key
 
     @property
-    def reach(self) -> str:
-        """``classify.classify`` of this result; ``error`` for cancelled or never-run tasks."""
+    def raw_reach(self) -> str:
+        """``classify.classify`` of this attempt alone; ``error`` for cancelled or never-run tasks."""
         if self.cancelled or self.rc is None:
             return "error"
         return classify(self.rc, self.stderr, self.timed_out)
+
+    @property
+    def reach(self) -> str:
+        """:data:`THROTTLED` when the retries were used up, else :attr:`raw_reach`."""
+        if self.throttled and not self.cancelled:
+            return THROTTLED
+        return self.raw_reach
+
+    @property
+    def throttle_count(self) -> int:
+        """Attempts the rate limit refused: the retried ones, plus this one when ``throttled``."""
+        return len(self.throttles) + (1 if self.throttled else 0)
+
+
+@dataclass
+class ThrottledAttempt:
+    """An attempt the target's rate limit refused: ``classify``'s view of it (``refused`` / ``jump_down``), ssh's
+    exit status, seconds, its last stderr line, and the backoff before the next attempt."""
+
+    reach: str
+    rc: Optional[int]
+    elapsed: float
+    stderr: str
+    backoff: float
+
+    def to_json(self) -> Dict[str, Any]:
+        return {"reach": self.reach, "rc": self.rc, "secs": round(self.elapsed, 3), "stderr": self.stderr,
+                "backoff": self.backoff}
 
 
 class Interrupted(KeyboardInterrupt):
@@ -176,13 +356,21 @@ def run_tasks(
     on_start: Optional[Callable[[Task], None]] = None,
     on_done: Optional[Callable[[TaskResult], None]] = None,
     cancel: Optional[threading.Event] = None,
+    pacer: Optional[Pacer] = None,
+    on_hold: Optional[Callable[[Task, float], None]] = None,
+    on_throttle: Optional[Callable[[TaskResult, int, float], None]] = None,
 ) -> List[TaskResult]:
     """Run ``tasks`` within ``limits``; return their results in input order.
 
     :param timeout: default per-task timeout in seconds (``Task.timeout`` overrides it).
-    :param on_start: called in the calling thread just before a task starts.
-    :param on_done: called in the calling thread when a task's result is collected.
+    :param on_start: called in the calling thread just before a task (or a retry of it) starts.
+    :param on_done: called in the calling thread when a task's final result is collected.
     :param cancel: event that stops the run when set (results are returned, unstarted tasks ``cancelled``).
+    :param pacer: the run's :class:`Pacer` (per-host pacing of new connections, throttle classification and
+        retries; module documentation). ``None``: neither.
+    :param on_hold: called in the calling thread when the pacer first holds a task back: ``(task, seconds)``.
+    :param on_throttle: called in the calling thread when an attempt is throttled and the task is queued again:
+        ``(result, retry number, backoff seconds)``.
     :raises Interrupted: on Ctrl-C, after every child process has been stopped.
     """
     if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or timeout <= 0:
@@ -195,20 +383,108 @@ def run_tasks(
     results: List[Optional[TaskResult]] = [None] * len(items)
     running: Dict[int, Tuple[threading.Thread, List[threading.BoundedSemaphore]]] = {}
     pending = list(range(len(items)))
+    clock = pacer.clock if pacer is not None else time.monotonic
+    started_at: Dict[int, float] = {}  # clock time of each task's latest attempt
+    delayed: Dict[int, float] = {}  # throttled tasks: index -> clock time at which they are queued again
+    parked: Dict[str, List[Tuple[int, TaskResult]]] = {}  # host -> refusals waiting for its other sessions
+    throttles: Dict[int, List[ThrottledAttempt]] = {}
+    held_back: Set[int] = set()
 
-    def collect(index: int, result: TaskResult, notify: bool) -> None:
+    def finish(index: int, result: TaskResult, notify: bool) -> None:
+        result.throttles = list(throttles.get(index, ()))
         results[index] = result
-        _thread, held = running.pop(index)
-        sched.release(held)
         if notify and on_done is not None:
             on_done(result)
 
+    def release(index: int) -> None:
+        _thread, held = running.pop(index)
+        sched.release(held)
+
+    def collect(index: int, result: TaskResult, notify: bool) -> None:
+        release(index)
+        finish(index, result, notify)
+
+    def busy(host: str, since: float, exclude: int) -> bool:
+        """Another session to ``host`` that started at ``since`` or later is still running."""
+        return any(items[i].host == host and started_at.get(i, since) >= since for i in running if i != exclude)
+
+    def throttle(index: int, result: TaskResult) -> None:
+        assert pacer is not None
+        pacer.throttles += 1
+        attempts = throttles.setdefault(index, [])
+        if len(attempts) < pacer.pacing.retries:
+            backoff = pacer.pacing.backoff
+            attempts.append(ThrottledAttempt(result.raw_reach, result.rc, result.elapsed, _last_line(result.stderr),
+                                             backoff))
+            delayed[index] = clock() + backoff
+            if on_throttle is not None:
+                on_throttle(result, len(attempts), backoff)
+            return
+        result.throttled = True
+        finish(index, result, True)
+
+    def settle(host: str) -> None:
+        """Decide the parked refusals of ``host``: throttled once it accepted a connection, refused once no session
+        to it that could still prove that is running."""
+        assert pacer is not None
+        waiting = parked.pop(host, [])
+        keep = []
+        for index, result in waiting:
+            if pacer.accepted(host):
+                throttle(index, result)
+            elif busy(host, started_at[index] - pacer.pacing.window, index):
+                keep.append((index, result))
+            else:
+                finish(index, result, True)
+        if keep:
+            parked[host] = keep
+
+    def absorb(index: int, result: TaskResult) -> None:
+        release(index)
+        host = items[index].host
+        if pacer is None or not host or result.cancelled or stop.is_set():
+            finish(index, result, True)
+            return
+        raw = result.raw_reach
+        if raw in ACCEPTED:
+            pacer.accept(host)
+        if raw in THROTTLE_CANDIDATES:
+            if pacer.accepted(host):
+                throttle(index, result)
+            elif busy(host, started_at[index] - pacer.pacing.window, index):
+                parked.setdefault(host, []).append((index, result))
+            else:
+                finish(index, result, True)
+        else:
+            finish(index, result, True)
+        settle(host)
+
     try:
-        while (pending or running) and not stop.is_set():
+        while (pending or running or delayed or parked) and not stop.is_set():
+            now = clock()
+            due = sorted(i for i, when in delayed.items() if when <= now)
+            for index in due:
+                del delayed[index]
+                bisect.insort(pending, index)
+            next_due = min(delayed.values()) if delayed else None
             waiting: List[int] = []
             for index in pending:
                 task = items[index]
-                held = None if stop.is_set() else sched.try_acquire(task)
+                if stop.is_set():
+                    waiting.append(index)
+                    continue
+                if pacer is not None and task.host:
+                    ready = pacer.ready_at(task.host, now)
+                    if ready > now:
+                        waiting.append(index)
+                        next_due = ready if next_due is None else min(next_due, ready)
+                        if index not in held_back:
+                            held_back.add(index)
+                            pacer.holds += 1
+                            if on_hold is not None:
+                                on_hold(task, ready - now)
+                        continue
+                held = sched.try_acquire(task)
                 if held is None:
                     waiting.append(index)
                     continue
@@ -218,6 +494,10 @@ def run_tasks(
                     except BaseException:
                         sched.release(held)
                         raise
+                held_back.discard(index)
+                started_at[index] = clock()
+                if pacer is not None and task.host:
+                    pacer.note_start(task.host, started_at[index])
                 limit = task.timeout if task.timeout is not None else timeout
                 worker = threading.Thread(
                     target=_worker,
@@ -228,31 +508,72 @@ def run_tasks(
                 worker.start()
                 running[index] = (worker, held)
             pending = waiting
+            wait = _POLL
+            if next_due is not None:
+                wait = max(_POLL_MIN, min(_POLL, next_due - clock()))
             try:
-                index, result = done.get(timeout=0.25)
+                index, result = done.get(timeout=wait)
             except queue.Empty:
                 continue
-            collect(index, result, True)
+            absorb(index, result)
             while True:
                 try:
                     index, result = done.get_nowait()
                 except queue.Empty:
                     break
-                collect(index, result, True)
+                absorb(index, result)
     except BaseException as exc:
         stop.set()
+        _stop_queues(pending, delayed, parked, finish)
         _shutdown(items, pending, running, results, procs, done, collect)
+        _attach_throttles(results, throttles)
         if isinstance(exc, KeyboardInterrupt) and not isinstance(exc, Interrupted):
             raise Interrupted(_complete(items, results)) from None
         raise
-    if pending or running:
+    if pending or running or delayed or parked:
+        _stop_queues(pending, delayed, parked, finish)
         _shutdown(items, pending, running, results, procs, done, collect)
+        _attach_throttles(results, throttles)
     return _complete(items, results)
 
 
 # --------------------------------------------------------------------------------------------------------------
 # internals
 # --------------------------------------------------------------------------------------------------------------
+#: Longest wait of the scheduler for a finished task before it looks at its queues again (seconds).
+_POLL = 0.25
+_POLL_MIN = 0.005
+
+
+def _num(value: float) -> str:
+    return str(int(value)) if float(value).is_integer() else str(value)
+
+
+def _last_line(text: str) -> str:
+    lines = [line.strip() for line in (text or "").splitlines() if line.strip()]
+    return lines[-1][:300] if lines else ""
+
+
+def _stop_queues(pending: List[int], delayed: Dict[int, float], parked: Dict[str, List[Tuple[int, TaskResult]]],
+                 finish: Callable[[int, TaskResult, bool], None]) -> None:
+    """On a stop: throttled tasks waiting for their backoff join the unstarted ones (they end ``cancelled``), and
+    parked refusals keep the result they have."""
+    for index in delayed:
+        bisect.insort(pending, index)
+    delayed.clear()
+    for entries in parked.values():
+        for index, result in entries:
+            finish(index, result, False)
+    parked.clear()
+
+
+def _attach_throttles(results: List[Optional[TaskResult]], throttles: Dict[int, List["ThrottledAttempt"]]) -> None:
+    for index, attempts in throttles.items():
+        result = results[index]
+        if result is not None and not result.throttles:
+            result.throttles = list(attempts)
+
+
 class _Scheduler:
     """Bounded semaphores for the four caps; used only from the scheduling thread."""
 

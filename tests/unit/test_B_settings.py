@@ -220,6 +220,9 @@ def test_fleet_defaults_against_the_repo_fleet_yaml():
     assert s.probe_accounts == ("mu2edaq", "mu2eshift")
     assert (s.access, s.sources["access"]) == ("auto", "default")
     assert s.jump_user is None and s.command_timeout is None
+    assert (s.connect_rate_per_host, s.connect_rate_window_s, s.throttle_backoff_s, s.throttle_retries) == (
+        3, 60.0, 65.0, 2)
+    assert s.sources["throttle_retries"] == "yaml"
 
 
 def test_tool_keys_are_known_to_every_tool(tmp_path):
