@@ -469,11 +469,13 @@ def test_never_prompt_command_kdestroy_or_dot_aliases():
         assert ".aliases" not in text, path
 
 
-def test_init_templates_use_only_the_rt_token():
+def test_init_templates_use_only_the_id_token():
+    # Contract 1.4: the drivers carry the release id only and build $HOME/.mu2edaq/releases/<id>
+    # (an absolute @RT@ broke NFS clients that mount the home at another path).
     for name in ("bash.sh.in", "sh.sh.in"):
         text = (RT / "init" / name).read_text()
-        assert "@RT@" in text
-        assert set(re.findall(r"@[A-Z]+@", text)) == {"@RT@"}, name
+        assert "@ID@" in text
+        assert set(re.findall(r"@[A-Z]+@", text)) == {"@ID@"}, name
     for name in ("shrc.sh", "bash_logout.sh"):
         assert "@" + "RT@" not in (RT / "init" / name).read_text()
 

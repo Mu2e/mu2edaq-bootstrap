@@ -1,6 +1,8 @@
 # shellcheck shell=sh
 # mu2edaq-bootstrap init/bash.sh: the login driver (stream A1). Rendered from
-# runtime/init/bash.sh.in at install time (@RT@ = the absolute release directory).
+# runtime/init/bash.sh.in at install time (@ID@ = the release id). The release directory is
+# $HOME/.mu2edaq/releases/<id>, built from this host's HOME at run time: an NFS client that mounts
+# the home at another path than the installing host still finds it (contract 1.4).
 # Contract: docs/INTERFACES.md sections 3, 4, 5, 7; design: docs/DESIGN.md B.2, B.4, B.11.
 #
 # Sourced by the ~/.bashrc stub (plainly in interactive shells, with </dev/null >/dev/null 2>&1
@@ -35,7 +37,7 @@ if [ -n "${_mu2edaq_drv:-}" ]; then
   return 0
 fi
 _mu2edaq_drv=1
-_mu2edaq_rt='@RT@'
+_mu2edaq_rt=${HOME:-}/.mu2edaq/releases/'@ID@'
 _mu2edaq_bash=
 # shellcheck disable=SC3028
 if [ -n "${BASH_VERSION:-}" ]; then

@@ -1,7 +1,9 @@
 # mu2edaq-bootstrap init/csh.csh: the csh/tcsh driver (stream A2), sourced by ~/.cshrc.
 #
-# Rendered at install: @RT@ becomes this release's absolute directory. Contract:
-# docs/INTERFACES.md sections 3, 4, 5 and 7; docs/DESIGN.md B.2, B.4 and B.12.
+# Rendered at install: @ID@ becomes the release id; the release directory is
+# $home/.mu2edaq/releases/<id>, this host's view of the home (an NFS client may mount it at another
+# path than the installing host). Contract: docs/INTERFACES.md sections 3, 4, 5 and 7 (1.4);
+# docs/DESIGN.md B.2, B.4 and B.12.
 #
 # Every csh invocation reads ~/.cshrc, so everything outside the interactive branches also runs
 # for scp, sftp, rsync and "ssh host cmd": builtins only, nothing forks, nothing reads stdin.
@@ -36,11 +38,39 @@
 # up to the startup reader, so the rest of ~/.cshrc and all of ~/.login are skipped (silently in a
 # non-interactive shell, whose command still runs). The managed fragments are written and tested
 # not to fail; _mu2edaq_frag, when still set at the prompt, names the file that failed.
-set _mu2edaq_rt='@RT@'
+set _mu2edaq_rt="$home/.mu2edaq/releases/@ID@"
 set _mu2edaq_drv_i=0
 if ($?prompt) then
   if (-t 0) set _mu2edaq_drv_i=1
 endif
+
+# 0. Without lib/frag.csh the release is missing or incomplete: the stub's safe-mode PATH and,
+#    in interactive shells, one SAFE MODE line (as the sh driver does without lib/core.sh).
+set _mu2edaq_drv_ok=1
+if (! -r "$_mu2edaq_rt/lib/frag.csh") then
+  set _mu2edaq_drv_ok=0
+  if ($?path) then
+    set _mu2edaq_drv_p=($path:q)
+    set _mu2edaq_drv_a="$home/.local/bin"
+    set _mu2edaq_drv_hit=0
+    foreach _mu2edaq_drv_d ($_mu2edaq_drv_p:q)
+      if ($_mu2edaq_drv_d:q == $_mu2edaq_drv_a:q) set _mu2edaq_drv_hit=1
+    end
+    if ($_mu2edaq_drv_hit == 0) set _mu2edaq_drv_p=($_mu2edaq_drv_a:q $_mu2edaq_drv_p:q)
+    foreach _mu2edaq_drv_a ("$home/bin" "$home/.mu2edaq/current/bin")
+      set _mu2edaq_drv_hit=0
+      foreach _mu2edaq_drv_d ($_mu2edaq_drv_p:q)
+        if ($_mu2edaq_drv_d:q == $_mu2edaq_drv_a:q) set _mu2edaq_drv_hit=1
+      end
+      if ($_mu2edaq_drv_hit == 0) set _mu2edaq_drv_p=($_mu2edaq_drv_p:q $_mu2edaq_drv_a:q)
+    end
+    set path=($_mu2edaq_drv_p:q)
+  endif
+  if ($_mu2edaq_drv_i == 1) then
+    echo "mu2edaq-dotfiles: SAFE MODE (no-runtime): system defaults only; run mu2edaq-dotfiles doctor" >> /dev/stderr
+  endif
+endif
+if ($_mu2edaq_drv_ok == 1) then
 
 # 1. Knobs.
 if ($_mu2edaq_drv_i == 1) then
@@ -104,5 +134,6 @@ if ($_mu2edaq_drv_i == 1) then
       if (-x "$_mu2edaq_rt/libexec/mu2edaq-tail") "$_mu2edaq_rt/libexec/mu2edaq-tail" --shell=csh --login=0
     endif
   endif
+endif
 endif
 unset _mu2edaq_drv_* _mu2edaq_frag

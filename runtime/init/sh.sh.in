@@ -1,6 +1,7 @@
 # shellcheck shell=sh
 # mu2edaq-bootstrap init/sh.sh: the POSIX entry of the login runtime (stream A1). Rendered from
-# runtime/init/sh.sh.in at install time (@RT@ = the absolute release directory).
+# runtime/init/sh.sh.in at install time (@ID@ = the release id; the release directory is
+# $HOME/.mu2edaq/releases/<id>, as in init/bash.sh).
 # Contract: docs/INTERFACES.md sections 3 and 4; design: docs/DESIGN.md B.2, B.4.
 #
 # Sourced by the ~/.profile stub (login sh; it sets _mu2edaq_login=1) and by init/shrc.sh, the
@@ -17,9 +18,10 @@ if [ -z "${_mu2edaq_drv:-}" ]; then
   _mu2edaq_sh_done=1
   ENV=$HOME/.mu2edaq/current/init/shrc.sh
   export ENV
-  if [ -f '@RT@/init/bash.sh' ] && [ -r '@RT@/init/bash.sh' ]; then
+  if [ -f "${HOME:-}/.mu2edaq/releases/@ID@/init/bash.sh" ] &&
+    [ -r "${HOME:-}/.mu2edaq/releases/@ID@/init/bash.sh" ]; then
     # shellcheck source=/dev/null
-    command . '@RT@/init/bash.sh' || :
+    command . "${HOME:-}/.mu2edaq/releases/@ID@/init/bash.sh" || :
   else
     # The release is incomplete: the stub's safe-mode PATH.
     case :${PATH:-}: in *":$HOME/.local/bin:"*) ;; *) PATH=$HOME/.local/bin${PATH:+:$PATH} ;; esac

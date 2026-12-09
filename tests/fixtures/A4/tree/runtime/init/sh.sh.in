@@ -1,5 +1,5 @@
 # Test fixture of stream A4: stand-in for A1's init/sh.sh.in (POSIX twin of bash.sh).
-_mu2edaq_rt='@RT@'
+_mu2edaq_rt=${HOME:-}/.mu2edaq/releases/'@ID@'
 # shellcheck source=/dev/null
 . "$_mu2edaq_rt/lib/core.sh" || return 0
 df_cfg_load env

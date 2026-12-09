@@ -94,7 +94,7 @@ SCANNED_RELEASE_DIRS = ("sh.d", "csh.d", "functions.d", "host.d", "account.d", "
 _JUNK_NAMES = {".DS_Store", "__pycache__", ".git", ".gitkeep"}
 _JUNK_SUFFIXES = ("~", ".pyc", ".pyo", ".swp", ".swo", ".orig", ".rej")
 
-_ENV_TOKENS = (b"@RT@", b"@HOME@")
+_ENV_TOKENS = (b"@ID@", b"@RT@", b"@HOME@")
 
 
 # --------------------------------------------------------------------------------------------
@@ -175,8 +175,10 @@ def sha256_file(path):
 
 def render_bytes(data, rt, home):
     # type: (bytes, Union[str, Path], Union[str, Path]) -> bytes
-    """Replace the @RT@ and @HOME@ tokens (INTERFACES section 2)."""
-    return data.replace(b"@RT@", os.fsencode(str(rt))).replace(b"@HOME@", os.fsencode(str(home)))
+    """Replace the @ID@ (the base name of ``rt``), @RT@ and @HOME@ tokens (INTERFACES section 2;
+    contract 1.4: the drivers carry only @ID@ and build $HOME/.mu2edaq/releases/<id>)."""
+    return (data.replace(b"@ID@", os.fsencode(Path(str(rt)).name))
+            .replace(b"@RT@", os.fsencode(str(rt))).replace(b"@HOME@", os.fsencode(str(home))))
 
 
 def _write_bytes(path, data, mode):
@@ -243,7 +245,8 @@ def make_installed_home(tmp_path, repo_root, account="mu2etest", release_id="tes
     * ``H/.mu2edaq/releases/<release_id>/`` gets a copy of ``repo_root/runtime/`` (whatever exists;
       an absent or partly empty runtime/ is fine). Files keep only their executable bit
       (0755 or 0644). Editor debris (``*~``, ``.#*``, ``.DS_Store``, ``__pycache__``) is skipped.
-    * ``init/*.in`` are rendered (``@RT@`` = the absolute release directory, ``@HOME@`` = H)
+    * ``init/*.in`` are rendered (``@ID@`` = release_id, ``@RT@`` = the absolute release
+      directory, ``@HOME@`` = H)
       into ``init/*``; the ``.in`` files are not kept.
     * The ``home/`` stubs are rendered the same way and written as dotfiles
       (``bashrc`` -> ``.bashrc`` ... ``gitconfig.in`` -> ``.gitconfig``, ``ssh_config.in`` ->

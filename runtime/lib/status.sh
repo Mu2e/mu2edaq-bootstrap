@@ -350,6 +350,16 @@ df_collect_installed() {
   if [ -z "$df_s_safe_reason" ] && [ ! -r "$df_cur/init/bash.sh" ] && [ ! -r "$df_cur/init/sh.sh" ]; then
     df_s_safe_reason=no-runtime
   fi
+  # A release installed before contract 1.4 names its directory as the installing host's
+  # absolute path; on a host that reaches the home through another path that directory is
+  # missing and every login is in safe mode (no-runtime).
+  if [ -z "$df_s_safe_reason" ] && [ -r "$df_cur/init/bash.sh" ]; then
+    _df_ci_rt=$(sed -n "s/^_mu2edaq_rt='\\(\\/[^']*\\)'\$/\\1/p" "$df_cur/init/bash.sh" 2>/dev/null | head -n 1)
+    if [ -n "$_df_ci_rt" ] && [ ! -r "$_df_ci_rt/lib/core.sh" ]; then
+      df_s_safe_reason=no-runtime
+      df_issue E_INSTALL_FAILED error "init/bash.sh names $_df_ci_rt, which this host cannot see (the home is mounted at another path): reinstall with a release of contract 1.4 or later"
+    fi
+  fi
   _df_ci_files=
   for _df_ci_f in "$df_mu"/disable "$df_mu"/disable.*; do
     [ -e "$_df_ci_f" ] && _df_ci_files=$_df_ci_files${_df_ci_f#"$df_h"/}$df_nl

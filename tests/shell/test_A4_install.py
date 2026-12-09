@@ -104,8 +104,11 @@ def test_first_install_accepting_verifier(tmp_path, a4repo, shell):
 
     # Rendering (2): init/*.in rendered with the final path, .in files dropped, @HOME@ replaced.
     assert not list((rel / "init").glob("*.in"))
-    assert "_mu2edaq_rt='%s'" % rel in (rel / "init" / "bash.sh").read_text()
+    # Contract 1.4: the drivers carry the release id and follow $HOME at run time.
+    assert "_mu2edaq_rt=${HOME:-}/.mu2edaq/releases/'%s'" % rid in (rel / "init" / "bash.sh").read_text()
+    assert '"$home/.mu2edaq/releases/%s"' % rid in (rel / "init" / "csh.csh").read_text()
     assert "@RT@" not in (rel / "init" / "csh.csh").read_text()
+    assert "@ID@" not in (rel / "init" / "sh.sh").read_text()
     assert "path = %s/.gitconfig.local" % home in (home / ".gitconfig").read_text()
     assert not (rel / "home" / "gitconfig.in").exists() and (rel / "home" / "ssh_config").is_file()
 

@@ -12,7 +12,7 @@
 # 5 network, 6 trust/verification failed, 7 smoke test failed (nothing was activated).
 #
 # Install sequence (abort before step 8 leaves the account unchanged):
-#   1 lock  2 resolve+verify tag  3 stage releases/<id>.tmp  4 render @RT@/@HOME@, ssh fragments
+#   1 lock  2 resolve+verify tag  3 stage releases/<id>.tmp  4 render @ID@/@RT@/@HOME@, ssh fragments
 #   5 MANIFEST + INSTALLED.*  6 smoke tests on this host  7 rename, back up, adopt
 #   8 stubs/.gitconfig/.ssh/config atomically  9 swap current  10 trust, history, home-id, GC,
 #   packages.
@@ -20,8 +20,11 @@
 # Decisions taken here (see docs/rollout/handoff/A4.md):
 #   - Content is staged from "git archive <verified commit>", never from a working tree, for
 #     tag installs; a tree (--source DIR without --version) is a dev install.
-#   - During the smoke tests releases/<id> is a temporary symlink to <id>.tmp, so the rendered
-#     @RT@ (the final path) resolves to the staged tree; it is removed before the rename.
+#   - The drivers carry only the release id (@ID@) and find the release as
+#     $HOME/.mu2edaq/releases/<id>, so a home reached through another path on another host works
+#     (contract 1.4). During the smoke tests releases/<id> is a temporary symlink to <id>.tmp, so
+#     an @RT@ (the final path) resolves to the staged tree; it is removed before the rename. The
+#     scratch HOME of the smoke tests has its own releases/<id> link to the stage.
 #   - The smoke tests run in a scratch HOME (mktemp -d) holding the staged stubs and a
 #     .mu2edaq/current link to the staged release, with env -i, stdin /dev/null and a timeout.
 #   - Same version and commit installed with clean integrity: nothing is staged ("changed":
@@ -214,10 +217,12 @@ df_sed_escape() {
   printf '%s\n' "$1" | sed -e 's/[\\|&]/\\&/g'
 }
 
-# df_render SRC DEST MODE: copy SRC to DEST replacing @RT@ and @HOME@ (df_render_rt,
-# df_render_home).
+# df_render SRC DEST MODE: copy SRC to DEST replacing @ID@ (the release id), @RT@ (the absolute
+# release directory) and @HOME@ (df_render_id, df_render_rt, df_render_home). The drivers use @ID@
+# only; @RT@ and @HOME@ stay for other templates.
 df_render() {
-  sed -e "s|@RT@|$df_render_rt_e|g" -e "s|@HOME@|$df_render_home_e|g" <"$1" >"$2" &&
+  sed -e "s|@ID@|${df_render_id_e:-}|g" -e "s|@RT@|$df_render_rt_e|g" \
+    -e "s|@HOME@|$df_render_home_e|g" <"$1" >"$2" &&
     chmod "$3" "$2"
 }
 
@@ -790,7 +795,8 @@ df_stage_build() {
   df_checkpoint stage
   df_stage_runtime "$df_src" "$df_stage" || df_die 4 "cannot copy runtime/ into $df_stage"
   [ -d "$df_stage/lib" ] || df_die 4 "the release has no lib/ directory"
-  # 4. render @RT@ and @HOME@.
+  # 4. render @ID@, @RT@ and @HOME@.
+  df_render_id_e=$(df_sed_escape "$df_id")
   df_render_rt_e=$(df_sed_escape "$df_final")
   df_render_home_e=$(df_sed_escape "$df_h")
   df_checkpoint render
@@ -1007,8 +1013,12 @@ df_smoke() {
   df_smoke_fail=
   df_sm=$df_tmp/smoke
   rm -rf "$df_sm"
-  mkdir -p "$df_sm/home/.mu2edaq/local" "$df_sm/home/.mu2edaq/state" "$df_sm/out" || return 1
-  ln -s "$_df_sm_rt" "$df_sm/home/.mu2edaq/current" || return 1
+  mkdir -p "$df_sm/home/.mu2edaq/local" "$df_sm/home/.mu2edaq/state" "$df_sm/home/.mu2edaq/releases" \
+    "$df_sm/out" || return 1
+  # The drivers find their release as $HOME/.mu2edaq/releases/<id>: the scratch HOME gets the
+  # same layout as an account, current -> releases/<id> -> the staged release.
+  ln -s "$_df_sm_rt" "$df_sm/home/.mu2edaq/releases/${_df_sm_rt##*/}" || return 1
+  ln -s "releases/${_df_sm_rt##*/}" "$df_sm/home/.mu2edaq/current" || return 1
   for _df_sm_p in $df_stub_map; do
     _df_sm_n=${_df_sm_p%%:*}
     _df_sm_d=${_df_sm_p#*:}

@@ -1,6 +1,7 @@
 # mu2edaq-bootstrap init/login.csh: the csh/tcsh login driver (stream A2), sourced by ~/.login.
 #
-# Rendered at install: @RT@ becomes this release's absolute directory. Contract:
+# Rendered at install: @ID@ becomes the release id (the release directory is
+# $home/.mu2edaq/releases/<id>, as in init/csh.csh). Contract:
 # docs/INTERFACES.md sections 3 and 4; docs/DESIGN.md B.2 and B.12.
 # ~/.login sources this file only after ~/.cshrc ran init/csh.csh in normal mode, so the knobs
 # are already resolved in this shell.
@@ -10,7 +11,7 @@
 #     a user file need not be idempotent.
 #  2. Interactive login shells: the TAIL, mu2edaq-tail --shell=csh --login=1, once per process
 #     and last. A non-interactive login shell is sourced silently and runs no helper.
-set _mu2edaq_rt='@RT@'
+set _mu2edaq_rt="$home/.mu2edaq/releases/@ID@"
 
 # 1. ENV phase again.
 set _mu2edaq_drv_nm=$?nonomatch
