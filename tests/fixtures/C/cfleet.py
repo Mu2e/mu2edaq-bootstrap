@@ -75,26 +75,34 @@ def git_env(home: Path) -> Dict[str, str]:
     return env
 
 
-def git(repo: Path, *args: str) -> str:
+def git(repo: Path, *args: str, env: Optional[Dict[str, str]] = None) -> str:
     proc = subprocess.run(["git", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "-C", str(repo)] + list(args),
-                          env=git_env(repo.parent), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          universal_newlines=True, timeout=60)
+                          env=dict(git_env(repo.parent), **(env or {})), stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, universal_newlines=True, timeout=60)
     if proc.returncode != 0:
         raise RuntimeError("git %s: %s" % (" ".join(args), proc.stderr))
     return proc.stdout.strip()
 
 
+#: Commit and tag dates of the release repositories: fixed, so that the same tree gives the same commit and tag
+#: ids whenever it is built (two fleets built in different seconds must agree, as in test_C_print).
+RELEASE_EPOCH = 1796731200  # 2026-12-08T12:00:00Z
+
+
 def make_release_repo(path: Path, versions: Sequence[str] = ("0.9.0", "0.9.1"), mutate=None) -> Path:
-    """A git repository built from ``stubtree/`` with one annotated tag ``v<version>`` per version."""
+    """A git repository built from ``stubtree/`` with one annotated tag ``v<version>`` per version. Commits and
+    tags are reproducible (fixed dates): only ``mutate`` makes two repositories differ."""
     shutil.copytree(str(STUBTREE), str(path))
     git(path, "init", "-q")
-    for version in versions:
+    for number, version in enumerate(versions):
+        stamp = "@%d +0000" % (RELEASE_EPOCH + 60 * number)
+        dates = {"GIT_AUTHOR_DATE": stamp, "GIT_COMMITTER_DATE": stamp}
         (path / "VERSION").write_text(version + "\n")
         if mutate is not None:
             mutate(path, version)
         git(path, "add", "-A")
-        git(path, "commit", "-q", "-m", "release v%s" % version)
-        git(path, "tag", "-a", "v" + version, "-m", "mu2edaq-bootstrap v%s" % version)
+        git(path, "commit", "-q", "-m", "release v%s" % version, env=dates)
+        git(path, "tag", "-a", "v" + version, "-m", "mu2edaq-bootstrap v%s" % version, env=dates)
     return path
 
 
