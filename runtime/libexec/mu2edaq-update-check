@@ -6,9 +6,10 @@
 #
 # docs/INTERFACES.md sections 7, 9.3, 9.5 and 11; DESIGN B.10. The login tail starts it detached
 # (setsid, stdio on /dev/null) when a check is due. Sequence:
-#   1. Take state/check.lock without waiting (busy: exit 3, nothing written).
-#   2. Unless --force: return quietly if UPDATE_MODE=off or if a check is no longer due (the
-#      epochs come from the content of state/latest, never from mtimes).
+#   1. Unless --force, return at once if UPDATE_MODE=off (no lock taken, nothing written). Then
+#      take state/check.lock without waiting (busy: exit 3, nothing written).
+#   2. Unless --force, return quietly if a check is no longer due (the epochs come from the
+#      content of state/latest, never from mtimes).
 #   3. git ls-remote --tags $UPDATE_REMOTE 'refs/tags/v*', isolated (lib/trust.sh df_git) and
 #      bounded (DF_NET_TIMEOUT, default 30 s); keep strict vX.Y.Z tags with a peeled ^{} line
 #      (annotated) that are newer than the installed version (df_vercmp; a dev install counts as
