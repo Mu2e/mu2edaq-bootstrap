@@ -103,6 +103,19 @@ def with_issues(*items):
     return mutate(("issues",), list(items))
 
 
+CLUSTER_TOOLS = {"name": "mu2edaq-cluster-tools", "ref": "t01.01.01", "present": True, "status": "clean", "rc": 0}
+
+
+def selector(value, released=True):
+    """ssh.selector set to VALUE, on a host whose packages.tsv releases mu2edaq-cluster-tools (or does not)."""
+    def apply(doc):
+        doc["ssh"]["selector"] = value
+        if released:
+            doc["packages"]["packages"].append(dict(CLUSTER_TOOLS))
+        return doc
+    return apply
+
+
 CASES = [
     # (description, mutation, expected code)
     ("home missing, expected", mutate(("home_stat", "exists"), False), "E_HOME_MISSING"),
@@ -159,9 +172,9 @@ CASES = [
     ("ssh expectation", mutate(("ssh", "expectations"), {"checked": 3, "failed": 1, "failures": [
         {"dest": "mu2e-trk-01", "key": "gssapidelegatecredentials", "expected": "no", "actual": "yes"}]}),
      "W_SSH_EXPECTATION"),
-    ("ssh-selector missing", mutate(("ssh", "selector"), {"present": False, "config": None}), "W_SSH_SELECTOR"),
-    ("ssh-selector config missing", mutate(("ssh", "selector"), {"present": True, "config": None}),
-     "W_SSH_SELECTOR"),
+    ("ssh-selector missing", selector({"present": False, "config": None}), "W_SSH_SELECTOR"),
+    ("ssh-selector config missing", selector({"present": True, "config": None}), "W_SSH_SELECTOR"),
+    ("ssh-selector fails", selector({"present": True, "config": "/h/mu2e_daq.yaml", "ok": False}), "W_SSH_SELECTOR"),
     ("required tool missing", mutate(("packages", "tools"), [{"name": "gh", "required": True, "found": False,
                                                               "version": None, "ok": None}]), "W_TOOL_MISSING"),
     ("package not installed", mutate(("packages", "packages"), [{"name": "p", "ref": "t1", "present": False,
@@ -331,6 +344,23 @@ def test_k5login_and_keytab_missing_only_for_group_accounts():
     doc["kerberos"]["k5login"]["operator_listed"] = False
     for account in ("mu2eshift", "xpersonal"):
         assert "I_K5LOGIN_OPERATOR_ABSENT" not in codes(target(copy.deepcopy(doc), account=account)), account
+
+
+def test_ssh_selector_only_where_cluster_tools_is_released():
+    """INTERFACES 17.1 OD-11 (A4 hand-off 2.4): status raises W_SSH_SELECTOR only when generated/packages.tsv
+    releases mu2edaq-cluster-tools; the report applies the same condition to the status's package list."""
+    missing = {"present": False, "config": None, "ok": None}
+    assert "W_SSH_SELECTOR" in codes(target(selector(missing)(healthy())))
+    assert "W_SSH_SELECTOR" not in codes(target(selector(missing, released=False)(healthy())))
+    unreleased = selector(missing)(healthy())
+    unreleased["packages"]["packages"][-1]["ref"] = None  # listed, but status: not-released
+    unreleased["packages"]["packages"][-1]["status"] = "not-released"
+    assert "W_SSH_SELECTOR" not in codes(target(unreleased))
+    # A status that raised it itself (an older one, or one that judged it expected) is still reported.
+    doc = selector(missing, released=False)(healthy())
+    doc["issues"] = [{"code": "W_SSH_SELECTOR", "severity": "warn", "detail": "ssh-selector is not installed",
+                      "hint": ""}]
+    assert "W_SSH_SELECTOR" in codes(target(doc))
 
 
 def test_tcshrc_is_reported_once_as_shadow_not_as_drift():

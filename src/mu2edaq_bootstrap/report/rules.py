@@ -455,6 +455,10 @@ def _derive_git(out: _Issues, s: Mapping[str, Any]) -> None:
         out.add("E_GIT_MISSING", "git not found on PATH")
 
 
+#: The supporting package that provides ssh-selector (config/packages.yaml).
+SELECTOR_PACKAGE = "mu2edaq-cluster-tools"
+
+
 def _derive_packages(out: _Issues, s: Mapping[str, Any]) -> None:
     pk = _dict(s.get("packages"))
     missing, broken = [], []
@@ -468,10 +472,15 @@ def _derive_packages(out: _Issues, s: Mapping[str, Any]) -> None:
             want = tool.get("min_version")
             broken.append("%s %s%s" % (name, tool.get("version") or "", " (needs %s)" % want if want else ""))
     drift = []
+    # ssh-selector is expected only where packages.tsv releases mu2edaq-cluster-tools (a package with a ref), the
+    # condition status applies (A4 hand-off 2.4, INTERFACES 17.1 OD-11).
+    selector_expected = False
     for pkg in _list(pk.get("packages")):
         if not isinstance(pkg, dict):
             continue
         name = str(pkg.get("name") or "?")
+        if name == SELECTOR_PACKAGE and pkg.get("ref"):
+            selector_expected = True
         state = pkg.get("status")
         if state == "not-installed" and pkg.get("ref"):
             missing.append("package %s" % name)
@@ -486,7 +495,7 @@ def _derive_packages(out: _Issues, s: Mapping[str, Any]) -> None:
     if drift:
         out.add("W_DRIFT", "package drift: %s" % _join(drift), check="packages")
     sel = _dict(_dict(s.get("ssh")).get("selector"))
-    if sel:
+    if sel and selector_expected:
         if sel.get("present") is False:
             out.add("W_SSH_SELECTOR", "ssh-selector is not installed")
         elif sel.get("config") is None and "config" in sel:
