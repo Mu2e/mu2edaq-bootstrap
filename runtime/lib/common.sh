@@ -74,7 +74,8 @@ df_rt() {
 }
 
 df_load_config() {
-  _df_lc_rt=$(df_rt) || return 1
+  # A helper that set DF_RT already (session, tail) needs no subshell to find the release.
+  if [ -n "${DF_RT:-}" ]; then _df_lc_rt=$DF_RT; else _df_lc_rt=$(df_rt) || return 1; fi
   [ -r "$_df_lc_rt/lib/core.sh" ] || return 1
   # shellcheck source=/dev/null
   . "$_df_lc_rt/lib/core.sh" || return 1
@@ -538,7 +539,17 @@ df_timeout() {
   # own stderr travels on fd 8, which exists only in the subshell and is closed for CMD.
   _df_to_rc=0
   if [ -z "${DF_TIMEOUT_FALLBACK:-}" ] && command -v timeout >/dev/null 2>&1; then
-    _df_to_t0=$(df_now) || _df_to_t0=
+    # The start time matters only to classify a rare exit 137 below: read it with builtins from
+    # /proc/uptime (monotonic, no fork) where there is one; df_now (two subshells and a date)
+    # only elsewhere. Every bounded call of a login paid about 1.5 ms for it before.
+    _df_to_t0=
+    if [ -r /proc/uptime ] && read -r _df_to_t0 _df_to_x </proc/uptime 2>/dev/null; then
+      _df_to_t0=${_df_to_t0%%.*}
+      _df_to_clk=uptime
+    else
+      _df_to_t0=$(df_now) || _df_to_t0=
+      _df_to_clk=epoch
+    fi
     # "exit $?" stops the subshell from exec'ing timeout(1) in its own place.
     # The reaping command carries NO redirection: when timeout(1) escalates to KILL it signals
     # its whole process group, itself included, and dash prints "Killed" from waitforjob while
@@ -552,7 +563,13 @@ df_timeout() {
     if [ "$_df_to_rc" -eq 137 ] && [ -n "$_df_to_t0" ]; then
       # timeout(1) exits 128+9 when it had to escalate to KILL. Report that as a timeout
       # if the limit really passed (a command can also die of SIGKILL by itself).
-      _df_to_t1=$(df_now) || _df_to_t1=$_df_to_t0
+      _df_to_t1=
+      if [ "$_df_to_clk" = uptime ] && read -r _df_to_t1 _df_to_x </proc/uptime 2>/dev/null; then
+        _df_to_t1=${_df_to_t1%%.*}
+      else
+        _df_to_t1=$(df_now) || _df_to_t1=$_df_to_t0
+      fi
+      case $_df_to_t1 in '' | *[!0-9]*) _df_to_t1=$_df_to_t0 ;; esac
       [ $((_df_to_t1 - _df_to_t0)) -lt "$_df_to_s" ] || _df_to_rc=124
     fi
     return "$_df_to_rc"
