@@ -1,0 +1,221 @@
+schema: mega-review/1
+package: mu2edaq-bootstrap
+tier: A
+group: operations
+repo:
+  url: git@github.com:Mu2e/mu2edaq-bootstrap.git
+  exists: true
+  issues_enabled: true
+doc_dir: docs
+summary: >
+  Signed, versioned, hash-manifested login environment (bash, sh, tcsh) for the Mu2e DAQ group
+  accounts, with a POSIX sh installer per account and Python fleet tools that deploy it across the
+  DAQ cluster and report its state
+languages: [shell, python]
+loc: 28245
+
+runtime:
+  executables:
+    - name: mu2edaq-dotfiles
+      kind: cli
+      man_page: man/man1/mu2edaq-dotfiles.1
+    - name: mu2edaq-dotfiles-deploy
+      kind: cli
+      man_page: man/man1/mu2edaq-dotfiles-deploy.1
+    - name: mu2edaq-dotfiles-report
+      kind: cli
+      man_page: man/man1/mu2edaq-dotfiles-report.1
+    - name: mu2edaq-session
+      kind: script
+      man_page: man/man1/mu2edaq-session.1
+    - name: mu2edaq-identity
+      kind: script
+      man_page: man/man1/mu2edaq-identity.1
+    - name: mu2e-identity
+      kind: cli
+      man_page: man/man1/mu2edaq-identity.1
+    - name: mu2e-krb
+      kind: cli
+      man_page: man/man1/mu2edaq-identity.1
+    - name: mu2e-vault-login
+      kind: cli
+      man_page: man/man1/mu2edaq-identity.1
+    - name: mu2e-whoami
+      kind: cli
+      man_page: man/man1/mu2edaq-identity.1
+    - name: mu2edaq-secrets
+      kind: script
+      man_page: man/man1/mu2edaq-secrets.1
+    - name: mu2edaq-dotenv
+      kind: script
+      man_page: man/man1/mu2edaq-dotenv.1
+    - name: mu2edaq-tail
+      kind: script
+      man_page: man/man1/mu2edaq-tail.1
+    - name: mu2edaq-integrity
+      kind: script
+      man_page: man/man1/mu2edaq-integrity.1
+    - name: mu2edaq-update-check
+      kind: script
+      man_page: man/man1/mu2edaq-update-check.1
+    - name: mu2edaq-verify-tag
+      kind: script
+      man_page: man/man1/mu2edaq-verify-tag.1
+    - name: gh-credential
+      kind: plugin
+      man_page: man/man1/gh-credential.1
+    - name: render-config.py
+      kind: script
+      man_page: man/man1/render-config.1
+    - name: render-tracker.py
+      kind: script
+      man_page: man/man1/render-tracker.1
+    - name: gen-legacy-fingerprints.py
+      kind: script
+      man_page: man/man1/gen-legacy-fingerprints.1
+    - name: bootstrap.sh
+      kind: script
+      man_page: man/man1/bootstrap.sh.1
+    - name: core.sh
+      kind: library
+      man_page: man/man3/core.sh.3
+    - name: common.sh
+      kind: library
+      man_page: man/man3/common.sh.3
+    - name: emit.sh
+      kind: library
+      man_page: man/man3/emit.sh.3
+    - name: krb.sh
+      kind: library
+      man_page: man/man3/krb.sh.3
+    - name: trust.sh
+      kind: library
+      man_page: man/man3/trust.sh.3
+    - name: mu2edaq_bootstrap
+      kind: library
+      man_page: man/man3/mu2edaq_bootstrap.3
+    - name: mu2edaq_bootstrap.report
+      kind: library
+      man_page: man/man3/mu2edaq_bootstrap.report.3
+  services: []
+  ports:
+    - {port: 8200, proto: tcp, role: "openbao-client (SPNEGO login, kv reads)", source: "config/defaults.yaml:22"}
+    - {port: 443, proto: tcp, role: "github-client (release tags, update check)", source: "config/fleet.yaml:3"}
+    - {port: 22, proto: tcp, role: "ssh-client (fleet fan-out, exec /bin/sh -s)", source: "src/mu2edaq_bootstrap/sshcmd.py:62"}
+  config_files:
+    - config/defaults.yaml
+    - config/accounts.yaml
+    - config/hosts.yaml
+    - config/host-classes.yaml
+    - config/people.yaml
+    - config/vault.yaml
+    - config/secrets.yaml
+    - config/tools.yaml
+    - config/packages.yaml
+    - config/kerberos-principals.yaml
+    - config/ssh-expectations.yaml
+    - config/release-signers.fpr
+    - config/fleet.yaml
+    - config/inventory-overrides.yaml
+    - .env.example
+    - ~/.config/mu2edaq/bootstrap/fleet.yaml
+    - ~/.config/mu2edaq/bootstrap/.env
+    - ~/.mu2edaq/dotfiles.env
+    - ~/.mu2edaq/secrets.env
+  env_vars:
+    - MU2EDAQ_DOTFILES_<KNOB> (login knobs, docs/INTERFACES.md section 5)
+    - MU2EDAQ_DOTFILES_DISABLE
+    - MU2EDAQ_DOTFILES_NO_PROMPT
+    - MU2EDAQ_DOTFILES_NO_NETWORK
+    - MU2EDAQ_DOTFILES_<SETTING> (fleet settings, .env.example)
+    - MU2EDAQ_DOTFILES_INVENTORY
+    - MU2EDAQ_PERSON
+    - DF_RT
+    - DF_HOME
+    - DF_VERBOSE
+    - DF_PLATFORM
+    - DF_CCACHE_DIR
+    - DF_TRUST_TIMEOUT
+    - DF_NET_TIMEOUT
+    - MU2EDAQ_RENDER_CONFIG_DIR
+    - MU2EDAQ_RENDER_OUT
+    - MU2EDAQ_RENDER_SSH_DIR
+    - MU2EDAQ_RENDER_FINGERPRINTS
+    - MU2EDAQ_TRACKER_YAML
+    - MU2EDAQ_TRACKER_HTML
+    - MU2EDAQ_TRACKER_MD
+    - MU2EDAQ_SHIFTER_TOOLS_REPO
+    - MU2EDAQ_BOOTSTRAP_REPO
+    - MU2EDAQ_FINGERPRINTS
+    - SOURCE_DATE_EPOCH
+    - PYTHON
+    - MU2EDAQ_TEST_CA_FILE
+    - MU2EDAQ_TEST_BASH
+    - MU2EDAQ_LIVE
+
+interactions:
+  depends_on:
+    - package: mu2edaq-cluster-tools
+      via: subprocess
+      direction: out
+      evidence: "config/packages.yaml:5"
+      note: "the packages step installs ssh-selector (t01.01.01); the fleet tools also read its inventory config/mu2e_daq.yaml (src/mu2edaq_bootstrap/inventory.py:53)"
+    - package: mu2edaq-shifter-tools
+      via: subprocess
+      direction: out
+      evidence: "config/packages.yaml:11"
+      note: "the packages step runs install-commands.sh (t01.02.00); shifter-tools v2.0.0 retires its login/ files after gate G3"
+    - package: mu2edaq-kerberos
+      via: subprocess
+      direction: out
+      evidence: "runtime/libexec/mu2edaq-identity:376"
+      note: "mu2e-krb runs get-kerberos-ticket >= 1.3.0; v1.3.0 is held, mu2e-krb refuses until then"
+  depended_on_by: []
+  external:
+    - openssh (client, GSSAPI, ProxyJump through g2gateway01 and mu2edaq-gateway)
+    - kerberos (MIT krb5 kinit, klist, kdestroy; FNAL.GOV KDC)
+    - openbao 2.6.6 on mu2e-mgr-01:8200 (SPNEGO login, kv-v2 mount mu2edaq)
+    - github.com (release tags, signed with GnuPG)
+    - gnupg
+    - git
+    - runuser (root path of the fleet tools)
+    - gh, bao, uv (user-space tools, pinned by sha256)
+    - docker (container test suites)
+
+quality:
+  tests: {present: true, framework: pytest, count: 3606}
+  ci: {present: true, workflows: [.github/workflows/ci.yml]}
+  license: MIT
+  artifacts_clean: true
+
+findings:
+  - id: BS-001
+    severity: S4
+    type: documentation
+    title: "[stubs] home/bashrc still names the old recovery line, which is Command not found in tcsh"
+    issue: pending
+    fingerprint: 05c5c201
+  - id: BS-002
+    severity: S4
+    type: documentation
+    title: "[tests] helpers README says the container runs as mu2etest; run.sh and the Dockerfiles use dfbuild"
+    issue: pending
+    fingerprint: f76e2f84
+  - id: BS-003
+    severity: S4
+    type: enhancement
+    title: "[install] releases carry no man pages: the git archive list is runtime home ssh keys config VERSION"
+    issue: pending
+    fingerprint: 52c1bd5a
+  - id: BS-004
+    severity: S3
+    type: enhancement
+    title: "[install] an identical reinstall is a no-op that does not re-pin trust, so error:no-pinned on the newest release needs a manual copy"
+    issue: pending
+    fingerprint: f72d3110
+  - id: BS-005
+    severity: S4
+    type: enhancement
+    title: "[doctor] the release-key expiry warning of DESIGN B.15 (30 days ahead) is not implemented"
+    issue: pending
+    fingerprint: d23737d2
