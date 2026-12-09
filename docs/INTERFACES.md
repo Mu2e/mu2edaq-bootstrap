@@ -1300,7 +1300,13 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   --operator-principal P --exists LIST --skip-status --ssh-probe DEST --probe-timeout N`. The staged status runs as
   `/bin/sh "$MU2EDAQ_PAYLOAD_TREE/runtime/bin/mu2edaq-dotfiles" status --json --source "$MU2EDAQ_PAYLOAD_TREE"
   --no-network [--operator-principal P]`. The Vault probe uses only the staged tree's `generated/config.sh`
-  address.
+  address. Its facts (1.6 (report)): `vault.addr`, `vault.health` (`ok standby sealed uninitialized unreachable
+  error skipped`), and only for `unreachable` or `error` `vault.curl_rc` (curl's exit status) and `vault.reason`:
+  `dns` (6), `refused` (7), `timeout` (28; 124 or 137 when `timeout(1)` fired), `tls` (35 51 53 54 58 59 60 64 66
+  77 80 82 83 90 91), `http:<code>` (an answer that is not openbao's), `other:<rc>`. The host record's `vault`
+  carries them as `reason` and `curl_rc` (`fleet-report-v1.json`, optional keys); `W_VAULT_UNREACHABLE`'s detail
+  ends with `<reason> (curl exit N)` and its hint is the reason's (the port on the server for refused and timeout,
+  the host's CA trust for tls, its resolver for dns).
 - **Connections (1.6):** pacing and throttled retries as in 14.4. Each throttled attempt is an `attempts[]` entry
   with reach `throttled`, and gives the info code `I_THROTTLED` (fleet-only, `core`); a target whose attempts were
   all throttled has reach `throttled` and `E_UNREACHABLE`; a run warning counts the throttled sessions. Root mode
@@ -1577,6 +1583,24 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
     lock under its old name that nobody could break for 30 minutes).
   - Not part of the contract text: the test hook `_df_lock_hook STEP` (a no-op that the tests redefine), the stress
     harness `tests/fixtures/A0/lock_stress.py`, the regression tests `tests/shell/test_R_lock_race.py`.
+
+- **1.6 (report) (2026-12-09, defects of the read-only baseline report S-09).** Branch `fix/report-s09b`.
+  - §8, §9.4: **`status` describes a home that does not exist** instead of dying with exit 4 and no output (live:
+    mu2ecrv and mu2ecr01..06 on mu2e-mc1-worker-05, whose `/home` is nfs4 from mu2e-mc1-worker-17:/nfshome, were
+    reported `E_TOOL_BROKEN`). The document has `home_stat.exists` false (other `home_stat` fields null), nothing
+    found, no issues, `exit_code` 4 (the §8 "home is unusable" code); text mode prints one line, also exit 4.
+    Read-only and silent on stderr. Every other command still refuses a missing home with 4 and creates nothing.
+  - §14.5: the report gives a target whose status says `home_stat.exists` false only `E_HOME_MISSING` (expected on
+    the class) or `I_NO_HOME`, plus host facts, as deploy's plan skips it; the empty document is not mined for
+    other codes.
+  - §14.5: the Vault probe records why it failed: `vault.reason` and `vault.curl_rc`, in the host record
+    (`fleet-report-v1.json` `hosts[].vault.reason`, `.curl_rc`, optional) and in `W_VAULT_UNREACHABLE`'s detail and
+    hint (live: health ok on mu2e-mgr-01, unreachable from mu2e-trk-01, mu2egateway01, mu2e-mc1-worker-05 and
+    mu2e-mc1-cr-01, with nothing to tell a firewall from DNS or TLS trust).
+  - Test harness (§15): the fake curl prints `-w`/`--write-out` (`%{http_code}`: `000` on failure, else 200,
+    `SHIM_CURL_HTTP_CODE` or the URL map's 4th column).
+  - Not part of the contract text: DESIGN A.2/C.4/C.7 and OPERATIONS 1.3/1.5/1.6 record that MC-1 homes are
+    NFS-shared and that mu2egateway01 and mu2e-trk-01 are in the mgr-01 NFS domain.
 
 ## 17. Open decisions
 

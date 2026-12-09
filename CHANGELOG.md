@@ -48,6 +48,30 @@ new connections then refused every connection from the shared gateway for 50-60 
   own owner file is rewritten rather than adopted; the host name is resolved once per process. Stress harness
   `tests/fixtures/A0/lock_stress.py`, regression tests `tests/shell/test_R_lock_race.py`.
 
+### Baseline report fixes (contract 1.6 (report), branch `fix/report-s09b`)
+
+Defects of the read-only baseline report (S-09, 2026-12-09).
+
+- **A home that does not exist is no longer `E_TOOL_BROKEN`.** On mu2e-mc1-worker-05 (root via `runuser`) mu2ecrv
+  and mu2ecr01..06 have passwd entries and no home; `mu2edaq-dotfiles status` died with exit 4 and no output for
+  every command. `status` (text and `--json`) now describes the missing home: a valid status/1 document with
+  `home_stat.exists` false, nothing found, no issues, exit 4 (INTERFACES 8 "home unusable"); read-only, nothing on
+  stderr. Every other command still refuses with exit 4 and creates nothing. The report gives such a target
+  `I_NO_HOME` where `config/accounts.yaml` does not expect the account on the host class (mu2ecrv on mc1-worker)
+  and `E_HOME_MISSING` where it does, and nothing else; deploy's plan, sandbox and install already skip it (now
+  pinned by a fleet test).
+- **The report says why Vault is unreachable.** The `network` check's probe of `/v1/sys/health` keeps curl's exit
+  status: host facts `vault.curl_rc` and `vault.reason` (`dns`, `refused`, `timeout`, `tls`, `http:<code>`,
+  `other:<rc>`), in the host record (`fleet-report-v1.json` `vault.reason`, `vault.curl_rc`) and the HTML host
+  table; `W_VAULT_UNREACHABLE`'s detail ends with the reason and its hint names the fix: the port on the server
+  (firewalld or a network ACL) for refused and timeout, the host's CA trust for tls, its resolver for dns. Same
+  probe, same time bounds, still silent.
+- Docs: MC-1 homes are NFS-shared (`/home` on mu2e-mc1-worker-05 is nfs4 from mu2e-mc1-worker-17:/nfshome), and
+  mu2egateway01 and mu2e-trk-01 mount mu2e-mgr-01's `/home` (DESIGN A.2, C.4, C.7; OPERATIONS 1.3, 1.5, 1.6).
+- Tests: the fake curl prints `-w`/`--write-out` (`SHIM_CURL_HTTP_CODE`, the URL map's 4th column); status on a
+  missing home (sh, dash, bash --posix), the other commands' refusal, the report on the fake fleet with this tree's
+  real status, collect.sh's reasons, rules and host records.
+
 ## [0.9.0] - 2026-12-09
 
 First release candidate of the managed login environment, contract 1.5 (`docs/INTERFACES.md` section 16,
