@@ -87,12 +87,16 @@ bin/mu2edaq-dotfiles-deploy plan --hosts 'mu2e-mc1-worker-{02..16}' --all-accoun
 
 Read-only: preflight, discovery (one probe session per host: as root on mgr and mc1-worker, which run every
 account through `runuser` in that one session, login as mu2edaq or mu2eshift only after root was denied; as mu2edaq
-or mu2eshift on the other classes; 1.12), home domains (all MC-2 hosts share mu2e-mgr-01's home: one domain per account, primary mgr-01), and
-the plan table. Blocked targets and why: home not owned or not writable, `nologin` shell, git missing, no access
-path, `E_DOWNGRADE` (installed newer: use rollback), `E_LOCK_STALE` (deploy never breaks a lock: look first),
-`E_LOCK_HELD` (held after 3 re-checks 15 s apart). Absent accounts are `absent`, or `skipped` where
-`config/accounts.yaml` expects them on that host class; such an expected account is taken out as absent only on its
-own view or the root path, never on a probe account's login session (otherwise it is blocked, `E_UNREACHABLE`).
+or mu2eshift on the other classes; 1.12), home domains (all MC-2 hosts and mu2egateway01 share mu2e-mgr-01's home: one
+domain per account, primary mgr-01; the MC-1 workers share `mu2e-mc1-worker-17.fnal.gov:/nfshome`: one domain per
+account over the selected workers, primary mu2e-mc1-worker-17 when it is selected; DESIGN A.2), and the plan table.
+Blocked targets and why: home not owned or not writable, `nologin` shell, git missing, no access path,
+`E_DOWNGRADE` (installed newer: use rollback), `E_LOCK_STALE` (deploy never breaks a lock: look first),
+`E_LOCK_HELD` (held after 3 re-checks 15 s apart). An account without a home is `absent` (`I_NO_HOME`), or `skipped`
+(`E_HOME_MISSING`) where `config/accounts.yaml` expects it on that host class; nothing is created. Absent accounts
+are `absent`, or `skipped` where `config/accounts.yaml` expects them on that host class; such an expected account is
+taken out as absent only on its own view or the root path, never on a probe account's login session (otherwise it is
+blocked, `E_UNREACHABLE`).
 
 ### 1.4 Sandbox (S-01..S-08) [operator]
 
@@ -115,9 +119,12 @@ S-07 g2gateway01, S-08 bundle transport (`--transport bundle`), S-10 `install --
 
 ```sh
 bin/mu2edaq-dotfiles-deploy canary --targets mu2eextmon@mu2e-mgr-01       # C-01: the NFS domain, every MC-2 member verified
-bin/mu2edaq-dotfiles-deploy canary --targets mu2etem@mu2e-mc1-worker-16    # C-02: root path
+bin/mu2edaq-dotfiles-deploy canary --targets mu2etem@mu2e-mc1-worker-16    # C-02: root path; NFS home (/nfshome)
 bin/mu2edaq-dotfiles-deploy canary --targets mu2eshift@mu2e-mc1-cr-04      # C-03: console
 ```
+
+C-02's home is on the MC-1 NFS share (`mu2e-mc1-worker-17.fnal.gov:/nfshome`, DESIGN A.2), so the canary reaches
+mu2etem on every MC-1 worker that mounts it, not only on mu2e-mc1-worker-16.
 
 `canary` installs and verifies, writes `canary.json`, prints the checklist below and asks `go`, `no-go` or
 `rollback` on the terminal; without a terminal it exits **5** (paused). With failures it exits 2 at once and stays
@@ -160,6 +167,10 @@ shared cache in VNC xterms too).
 | W5 | consoles |
 | W6 | mu2egateway01-03 |
 | W7 | test stands |
+
+The waves are host lists, but homes are shared (DESIGN A.2): W1 installs once per account into the MC-1 `/nfshome`
+homes, which workers 01, 17 and 18 see as well where they mount it, so W2 mostly verifies; mu2egateway01 mounts
+mu2e-mgr-01's `/home`, so W4 already reaches its mu2edaq and mu2eshift and W6 verifies them there.
 
 Each wave, in this order:
 

@@ -49,7 +49,8 @@ decisions of 2026-12-09 in INTERFACES §17.1 (and B.15 below for the release-key
 ### A.2 Facts from the live survey (2026-12-08)
 
 **mu2e-mgr-01 (AlmaLinux 9.9)**
-- `/home` is local XFS, 5 TB, 85% full, and NFS-exported to the MC-2 hosts.
+- `/home` is local XFS, 5 TB, 85% full, and NFS-exported to the MC-2 hosts. mu2egateway01 mounts it too (see the
+  baseline report below).
 - 17 of the 18 design accounts exist, all with `/bin/bash`. mu2epro is missing.
 - Not installed: tcsh, csh, zsh.
 - In `/usr/bin`: git 2.52.1, gh 2.104.0, bao. In `~/.local/bin`: uv and ssh-selector. Python 3.9.25.
@@ -79,10 +80,23 @@ decisions of 2026-12-09 in INTERFACES §17.1 (and B.15 below for the release-key
 - `~/bin` holds stale files: the misspelled `get_krb_daq_principle.sh` and more than 20 `.bak.*` files.
 
 **MC-1**
-- Workers 01–18 (AlmaLinux 9.8 and 10) have local LVM homes. Some were provisioned root-owned.
+- Workers 01–18 (AlmaLinux 9.8 and 10). Their homes are NFS-shared, not local as this survey first recorded (see the
+  baseline report below). Some were provisioned root-owned.
 - The only way in is through g2gateway01, as mu2eshift or mu2edaq.
 - Root works on the workers, but only through a mu2edaq jump.
 - About 216 homes were installed by `install-login.sh` (the trigger-cluster scripts).
+
+**Baseline report (2026-12-09, read-only, S-09)** corrects and adds:
+- MC-1 homes are NFS-shared: on mu2e-mc1-worker-05 `/home` is nfs4 from `mu2e-mc1-worker-17.fnal.gov:/nfshome`. One
+  install per account covers every MC-1 worker that mounts `/nfshome` (deploy's home-domain dedupe groups them, C.1);
+  the NFS server mu2e-mc1-worker-17 may see the homes through a local path, which deploy's per-member marker
+  verification covers.
+- mu2egateway01 and mu2e-trk-01 mount mgr-01's `/home` (the same inode for `~mu2edaq`): both are in the mgr-01 NFS
+  domain.
+- mu2e-mc1-cr-01 has a local XFS `/home`.
+- On mu2e-mc1-worker-05, mu2ecrv and mu2ecr01–06 have passwd entries but no home (`I_NO_HOME`; contract 1.6 (report)).
+- Vault health is ok on mu2e-mgr-01 itself and unreachable from mu2e-trk-01, mu2egateway01, mu2e-mc1-worker-05 and
+  mu2e-mc1-cr-01; the report records the reason since 1.6 (report) (`vault.reason`).
 
 **Inventory** (`mu2e_daq.yaml`)
 - 75 entries, 69 distinct hosts (mgr-01 appears 7 times).
@@ -967,7 +981,7 @@ code and keeps only its own id form, OD-9):
   | ID | Covers |
   |---|---|
   | C-01 | mu2eextmon on the mgr-01 NFS domain, with every MC-2 member verified |
-  | C-02 | mu2etem on mc1-worker-16, root path |
+  | C-02 | mu2etem on mc1-worker-16, root path; its home is on the MC-1 NFS share, so it reaches every MC-1 worker that mounts `/nfshome` |
   | C-03 | mu2eshift on mc1-cr-04 |
   | C-04 | the user's checklist |
   | C-05 | rollback drill |
@@ -976,7 +990,9 @@ code and keeps only its own id form, OD-9):
 - **Fleet (F):** one per wave, plus F-VNC, which restarts a spare VNC display after the shift-account wave.
 
 - **Compatibility matrix.** Rows are host classes and OS; columns are invocation modes:
-  - **Host classes:** mgr EL9 NFS server; mc2 EL9 NFS clients; mc1-worker EL9.8 local; mc1-console EL10.2 local; gateway; mc1-gateway; teststand.
+  - **Host classes:** mgr EL9 NFS server; mc2 EL9 NFS clients; mc1-worker EL9.8 NFS clients of
+    `mu2e-mc1-worker-17:/nfshome`; mc1-console EL10.2 local (mu2e-mc1-cr-01: XFS); gateway (mu2egateway01: NFS client
+    of mgr-01); mc1-gateway; teststand.
   - **Account kinds within each row:** expert, shifter, subsystem, console (VNC), batch, hw/test.
   - **Invocation modes:** bash login, bash interactive non-login (tmux, VNC), non-interactive `ssh cmd`, scp/sftp/rsync,
     `sh -l`, `tcsh -l`, `runuser -l`/`su -`, VNC session start, cron.
@@ -1007,6 +1023,10 @@ code and keeps only its own id form, OD-9):
 11. After the signed `v0.9.1`, the next login offers the update, and accepting it works.
 
 ### C.7 Waves
+The MC-1 homes are NFS-shared (A.2): wave 1 installs once per account into the `/nfshome` homes, which every MC-1
+worker that mounts them sees, 01, 17 and 18 included; wave 2 verifies those and installs what is not on the share.
+mu2egateway01 mounts mgr-01's `/home`, so wave 4 already reaches its mu2edaq and mu2eshift; wave 6 verifies them.
+
 1. MC-1 workers 02–16.
 2. Workers 01, 17 and 18, plus g2gateway01.
 3. MC-2 subsystem accounts.
