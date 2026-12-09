@@ -47,9 +47,17 @@ def make_round(tmp_path, argvs, hosts):
 
 
 def run_commands(run, text):
+    """Run commands.sh with a klist that reports a valid ticket (its ticket check runs before any session)."""
+    import os
+
     (run / "commands.sh").write_text(text)
+    fake = run.parent / "fakebin"
+    fake.mkdir(exist_ok=True)
+    (fake / "klist").write_text("#!/bin/sh\nexit 0\n")
+    os.chmod(str(fake / "klist"), 0o755)
+    env = dict(os.environ, PATH="%s:%s" % (fake, os.environ.get("PATH", "/usr/bin:/bin")))
     return subprocess.run(["bash", str(run / "commands.sh")], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          universal_newlines=True, timeout=120)
+                          universal_newlines=True, timeout=120, env=env)
 
 
 def test_commands_sh_paces_new_connections_per_host(tmp_path):
