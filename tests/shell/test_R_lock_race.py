@@ -96,6 +96,11 @@ def _dead_pid():
 # is a shell builtin, the rm a fork). Under 1.5 both contenders claim each fresh directory (one
 # made it, the other found it ownerless), both see two owner files and both withdraw, round
 # after round, until WAIT runs out. Under 1.6 only the directory's creator writes into it.
+# A lone claimant waits out both barriers (50 sleeps each), so a slow host stretches one hold to
+# several seconds: the barrier counts without forking, WAIT is generous, and DF_LOCK_GRACE is
+# raised so a stalled claim never ages the creator's directory past the grace (1.5 ignores
+# DF_LOCK_GRACE, so the test still fails there). CI run 48404301225 (GitHub macOS runner, WAIT 12,
+# a forking count) timed one contender out while the other finished.
 BARRIER_MV = r"""
 real=%(real)s
 case "$#:$1:$2:$3" in
@@ -103,12 +108,12 @@ case "$#:$1:$2:$3" in
   *) exec "$real" "$@" ;;
 esac
 bar=%(bar)s
-count() { set -- "$bar"/$1.*; [ -e "$1" ] && echo $# || echo 0; }
+count() { set -- "$bar"/$1.*; if [ -e "$1" ]; then n=$#; else n=0; fi; }
 : >"$bar/in.$PPID"
-i=0; while [ "$(count in)" -lt 2 ] && [ $i -lt 50 ]; do sleep 0.02; i=$((i + 1)); done
+i=0; count in; while [ "$n" -lt 2 ] && [ $i -lt 50 ]; do sleep 0.02; i=$((i + 1)); count in; done
 "$real" "$@"; s=$?
 : >"$bar/done.$PPID"
-i=0; while [ "$(count done)" -lt 2 ] && [ $i -lt 50 ]; do sleep 0.02; i=$((i + 1)); done
+i=0; count done; while [ "$n" -lt 2 ] && [ $i -lt 50 ]; do sleep 0.02; i=$((i + 1)); count done; done
 sleep 0.1
 %(rm)s -f "$bar/in.$PPID" "$bar/done.$PPID"
 exit $s
@@ -137,10 +142,10 @@ def test_contenders_in_step_do_not_all_withdraw(tmp_path, shell):
     shims = _shim(tmp_path, "mv", BARRIER_MV % {"real": h.sq(_real("mv")), "bar": h.sq(bar),
                                                 "rm": h.sq(_real("rm"))})
     _shim(tmp_path, "rm", SLOW_RM % {"rm": h.sq(_real("rm"))})
-    env.update(PATH="%s:%s" % (shims, env["PATH"]), CRIT=str(tmp_path / "critical"))
-    body = CONTEND % {"wait": 12}
+    env.update(PATH="%s:%s" % (shims, env["PATH"]), CRIT=str(tmp_path / "critical"), DF_LOCK_GRACE="60")
+    body = CONTEND % {"wait": 45}
     procs = [_spawn(shell, body, env) for _ in range(2)]
-    outs = [p.communicate(timeout=90) for p in procs]
+    outs = [p.communicate(timeout=150) for p in procs]
     results = [(p.returncode, o, e) for p, (o, e) in zip(procs, outs)]
     assert results == [(0, "DONE\n", "")] * 2, results
     assert sorted(os.listdir(str(_state(home)))) == []
