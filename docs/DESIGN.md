@@ -14,7 +14,9 @@ superproject's `dotfile-design.md`.
 ### A.1 Decisions
 
 The user confirmed every decision on 2026-12-08, except D22 and D23. Those two are defaults taken while the user was
-away; they are to be re-confirmed at the canary pause.
+away; they are to be re-confirmed at the canary pause. The decisions the Phase-2 hand-offs left open are listed,
+each with a recommended default, in INTERFACES §17 (D22/D23 are OD-16 there); decisions taken since (the
+mu2edaq-kerberos v1.3.0 hold, SHA-pinned CI actions) are recorded in INTERFACES §16 under 1.3.
 
 | # | Decision |
 |---|---|
@@ -22,7 +24,7 @@ away; they are to be re-confirmed at the canary pause.
 | D2 | Each account gets a clone in `~/.mu2edaq/bootstrap`. Immutable release directories plus an atomic `current` symlink. Frozen stubs in `$HOME`. sha256 MANIFEST |
 | D3 | Background update check (24 h; 4 h after an error). An interactive TTY login prompts `[y/N]` (15 s), with a 24 h snooze per version. The prompt comes last |
 | D4 | bash is primary. sh and csh/tcsh have full parity |
-| D5 | Per-shell git identity, taken from the login principal. The managed `.gitconfig` has no `user.name`/`user.email` and sets `user.useConfigOnly=true` (group automation: a `[user]` in `~/.gitconfig.local` or `GIT_*` variables; decided at G1). `mu2e-identity` and `mu2e-whoami` |
+| D5 | Per-shell git identity, taken from the login principal. The managed `.gitconfig` has no `user.name`/`user.email` and sets `user.useConfigOnly=true` (group automation: a `[user]` in `~/.gitconfig.local` or `GIT_*` variables; decided at G1, INTERFACES §17 OD-8). `mu2e-identity` and `mu2e-whoami` |
 | D6 | Everything goes to the openbao on mgr-01, including the mu2edaq-kerberos keytabs (the user runs the migration) |
 | D7 | Interim secrets live in `~/.mu2edaq/secrets.env` (0600, dotenv). Legacy `*KEY*/*TOKEN*` exports are moved there |
 | D8 | Supporting tools are detected. Missing ones are installed in user space (pinned + sha256). Never at login |
@@ -115,13 +117,13 @@ away; they are to be re-confirmed at the canary pause.
 ### B.1 Invariants (each enforced by tests)
 | # | Invariant |
 |---|---|
-| I1 | The non-interactive path uses builtins only. No forks, network, Kerberos, prompts or writes. It is sourced with `</dev/null >/dev/null 2>&1`, so scp, sftp, rsync and otsdaq keep their stdin |
+| I1 | The non-interactive path uses builtins only. No forks, network, Kerberos, prompts or writes. It is sourced with `</dev/null >/dev/null 2>&1` (csh: `< /dev/null >& /dev/null`), so scp, sftp, rsync and otsdaq keep their stdin |
 | I2 | In-shell code is passive. Anything that can block runs in a helper under a timeout. Login never waits on a lock |
 | I3 | The Kerberos critical section is one helper that ignores HUP, INT, QUIT and TSTP. Every call in it is bounded |
 | I4 | Prompts come last. `ssh-add` at login is off |
 | I5 | Releases are immutable. Activation is one atomic rename of `current`. Stub API 1 is frozen |
-| I6 | Fragments are isolated: a missing one is skipped and a failing one does not stop the next. `exit` and `logout` are shadowed (bash). A newly set `set -e` is reverted. The working directory is restored |
-| I7 | One implementation. Code that changes the environment lives in POSIX-sh helpers that print `--sh` or `--csh` code to `eval` |
+| I6 | sh/bash fragments are isolated: a missing one is skipped and a failing one does not stop the next. `exit` and `logout` are neutralised in both flavours (bash: shadow functions; POSIX sh: aliases). `set -e`/`-u`/`-f` are off while fragments run, and a newly set `-e -u -f -x -v` is reverted. The working directory is restored. **tcsh cannot isolate**: an error unwinds the whole csh startup (B.12), so the csh files are written and tested not to fail and helper output is checked before it is evaluated |
+| I7 | One implementation. Code that changes the environment lives in POSIX-sh helpers that print `--sh` or `--csh` code to `eval`; one driver serves bash and sh (B.4) |
 | I8 | Person-bound state is bound to the tty (D23) |
 
 ### B.2 Startup sequences
@@ -132,11 +134,11 @@ away; they are to be re-confirmed at the canary pause.
 | bash interactive non-login (VNC xterm, GNOME Terminal, nested `bash`) | `.bashrc` (→ /etc/bashrc) | ENV, INTERACTIVE, TAIL (non-login) |
 | bash non-interactive (`ssh host cmd`, scp/sftp, rsync, otsdaq, DAQInterface) | `.bashrc` (bash's sshd rule on EL) | ENV, silent |
 | bash non-interactive login (`bash -lc`, GNOME/xrdp session start) | `.bash_profile` → `.bashrc` | ENV, silent |
-| sh login / an Xsession run by /bin/sh | /etc/profile → `.profile` | ENV (+INTERACTIVE+TAIL if interactive) |
-| sh interactive non-login | `$ENV` = `~/.mu2edaq/current/init/shrc.sh` | ENV, INTERACTIVE, TAIL |
-| csh/tcsh, any invocation | /etc/csh.cshrc → `.cshrc` | ENV (builtins only). INTERACTIVE if `$?prompt`. TAIL here only if not `$?loginsh` |
-| tcsh login | /etc/csh.cshrc, /etc/csh.login → `.cshrc` → `.login` | as above. `.login` re-applies ENV (idempotent) and runs TAIL (login) |
-| logout | `.bash_logout` / `.logout` | `local/logout.*` only. Never kdestroy |
+| sh login / an Xsession run by /bin/sh | /etc/profile → `.profile` | ENV (+INTERACTIVE+TAIL if interactive). On EL, `dash -l` never reaches `~/.profile`: `/etc/profile.d/lang.sh` has bash-only syntax and dash aborts there (E, A1) |
+| sh interactive non-login | `$ENV` = `~/.mu2edaq/current/init/shrc.sh` | ENV, INTERACTIVE, TAIL. Read by `dash -i`, by `sh -i` on EL (bash, before it enters posix mode) and by `bash --posix -i` on bash 4 and later; macOS bash 3.2 `--posix -i` reads `~/.bashrc` instead (same result, sh flavour) |
+| csh/tcsh, any invocation | /etc/csh.cshrc → `.cshrc` | ENV (builtins only). INTERACTIVE if `$?prompt` **and** a terminal on stdin (`-t 0`): tcsh also sets `prompt` when it reads commands from a pipe. TAIL here only if not `$?loginsh` |
+| tcsh login | /etc/csh.cshrc, /etc/csh.login → `.cshrc` → `.login` | as above. `.login` re-applies the managed ENV fragments (idempotent; not `local/env.csh`, which already ran) and runs TAIL (login) in an interactive shell. Builds that read `.login` first are not supported (B.12) |
+| logout | `.bash_logout` / `.logout` | `local/logout.*` only, and nothing while a kill switch is set. Never kdestroy |
 
 **bash interactive login, step by step:**
 1. `/etc/profile`.
@@ -155,64 +157,101 @@ A non-login shell runs the same steps without 1–2. It differs only in verbosit
 no banner.
 
 ### B.3 Stub sketch (`home/bashrc`, stub API 1)
+Condensed from the delivered stub (A1); the real file checks one switch at a time with `if` blocks.
 ```bash
 # Managed by mu2edaq-bootstrap (stub API 1). Do not edit: put changes in ~/.mu2edaq/local/
-[ -f /etc/bashrc ] && . /etc/bashrc
+# shellcheck shell=sh
+if [ -f /etc/bashrc ]; then                       # a caller's "set -eu" must survive /etc/bashrc
+  case $- in *u*) set +u; . /etc/bashrc || :; set -u ;; *) . /etc/bashrc || : ;; esac
+fi
 if [ -z "${_mu2edaq_rc:-}" ] && [ -n "${HOME:-}" ]; then
-  _mu2edaq_rc=1; _mu2edaq_safe=
-  case "${MU2EDAQ_DOTFILES_DISABLE:-}" in ''|0) ;; *) _mu2edaq_safe=env ;; esac
-  case "${BASH_EXECUTION_STRING:-}" in *MU2EDAQ_DOTFILES_DISABLE=1*) _mu2edaq_safe=cmdline ;; esac
-  [ -e "$HOME/.mu2edaq/disable" ] && _mu2edaq_safe=file
-  [ -n "${HOSTNAME:-}" ] && [ -e "$HOME/.mu2edaq/disable.${HOSTNAME%%.*}" ] && _mu2edaq_safe=host-file
-  [ -r "$HOME/.mu2edaq/current/init/bash.sh" ] || _mu2edaq_safe=${_mu2edaq_safe:-no-runtime}
-  if [ -n "$_mu2edaq_safe" ]; then
-    case ":$PATH:" in *":$HOME/.local/bin:"*) ;; *) PATH=$HOME/.local/bin:$PATH ;; esac
-    for _d in "$HOME/bin" "$HOME/.mu2edaq/current/bin"; do
-      case ":$PATH:" in *":$_d:"*) ;; *) PATH=$PATH:$_d ;; esac; done; export PATH
+  _mu2edaq_rc=1; _mu2edaq_safe=                   # first match wins: env > cmdline > file > host-file > no-runtime
+  case ${MU2EDAQ_DOTFILES_DISABLE:-} in ''|0) ;; *) _mu2edaq_safe=env ;; esac
+  [ -z "$_mu2edaq_safe" ] && case ${BASH_EXECUTION_STRING:-} in *MU2EDAQ_DOTFILES_DISABLE=1*) _mu2edaq_safe=cmdline ;; esac
+  [ -z "$_mu2edaq_safe" ] && [ -e "$HOME/.mu2edaq/disable" ] && _mu2edaq_safe=file
+  _mu2edaq_h=${HOSTNAME:-}; _mu2edaq_h=${_mu2edaq_h%%.*}
+  [ -z "$_mu2edaq_safe" ] && [ -n "$_mu2edaq_h" ] && [ -e "$HOME/.mu2edaq/disable.$_mu2edaq_h" ] && _mu2edaq_safe=host-file
+  _mu2edaq_e=$HOME/.mu2edaq/current/init/bash.sh
+  [ -z "$_mu2edaq_safe" ] && { [ -f "$_mu2edaq_e" ] && [ -r "$_mu2edaq_e" ] || _mu2edaq_safe=no-runtime; }
+  if [ -n "$_mu2edaq_safe" ]; then                # safe mode: PATH only, one line when interactive
+    case :${PATH:-}: in *":$HOME/.local/bin:"*) ;; *) PATH=$HOME/.local/bin${PATH:+:$PATH} ;; esac
+    for _mu2edaq_d in "$HOME/bin" "$HOME/.mu2edaq/current/bin"; do
+      case :${PATH:-}: in *":$_mu2edaq_d:"*) ;; *) PATH=${PATH:+$PATH:}$_mu2edaq_d ;; esac; done; export PATH
     case $- in *i*) printf 'mu2edaq-dotfiles: SAFE MODE (%s): system defaults only; run mu2edaq-dotfiles doctor\n' "$_mu2edaq_safe" >&2 ;; esac
-  else
-    case $- in *i*) . "$HOME/.mu2edaq/current/init/bash.sh" ;;
-               *)  . "$HOME/.mu2edaq/current/init/bash.sh" </dev/null >/dev/null 2>&1 ;; esac
+  else                                            # "command ." : a syntax error cannot end dash or bash --posix
+    case $- in *i*) command . "$_mu2edaq_e" || : ;;
+               *)  command . "$_mu2edaq_e" </dev/null >/dev/null 2>&1 || : ;; esac
   fi
-  unset _mu2edaq_rc _mu2edaq_safe _d
+  unset _mu2edaq_rc _mu2edaq_safe _mu2edaq_h _mu2edaq_d _mu2edaq_e
 fi
 ```
 **Other stubs:**
-- `.bash_profile`: `[ -f ~/.bashrc ] && . ~/.bashrc`, or the same safe-mode block when `.bashrc` is missing.
-- `.profile`: the POSIX twin of `.bashrc` (entry `init/sh.sh`). `init/sh.sh` exports `ENV`.
+- `.bash_profile`: `command . ~/.bashrc || :` when it is a readable regular file; otherwise the safe-mode PATH
+  itself, with reason `no-bashrc`.
+- `.profile`: under bash outside posix mode with no `~/.bash_profile` it hands over to `~/.bashrc`; otherwise the
+  POSIX twin of `.bashrc` (entry `init/sh.sh`, after `_mu2edaq_login=1`). Under dash, which sets no `HOSTNAME`, the
+  host for `disable.<host>` is read from `/proc/sys/kernel/hostname` with `read`. `init/sh.sh` exports `ENV`.
+- `.bash_logout`: the kill switches, then `init/bash_logout.sh`, which only sources `local/logout.sh`.
 - `.cshrc`:
-  - uses only builtins and the idioms verified on tcsh;
+  - uses only builtins and the idioms verified on tcsh 6.21, 6.22 and 6.24 (B.12);
   - guards on `$?_mu2edaq_rc`;
-  - checks the kill switches with `-e "$home/.mu2edaq/disable"` and `-e "$home/.mu2edaq/disable.$HOST:ar"`;
-  - in safe mode, edits `set path` and writes the safe-mode line to `/dev/stderr`, the latter only if `$?prompt`;
-  - otherwise sources `init/csh.csh`, wrapped in `>& /dev/null` when non-interactive;
-  - sets `_mu2edaq_csh_ok`.
-- `.login`: `if ($?_mu2edaq_csh_ok) source "$home/.mu2edaq/current/init/login.csh"`.
+  - "interactive" is `$?prompt` and `-t 0`;
+  - checks the kill switches with `-e "$home/.mu2edaq/disable"` and `-e "$home/.mu2edaq/disable.$HOST:ar"`
+    (written `"$HOST:ar"`, never `$HOST:ar:q`);
+  - in safe mode, edits `set path` and writes the safe-mode line with `>> /dev/stderr`, the latter only when
+    interactive;
+  - otherwise sources `init/csh.csh`, with `< /dev/null >& /dev/null` when not interactive;
+  - then sets `_mu2edaq_csh_ok` (skipped, like the rest of the file, when the startup unwinds on an error).
+- `.login`: if `$?_mu2edaq_csh_ok`, sources `init/login.csh` (with `< /dev/null >& /dev/null` when not interactive).
+- `.logout`: if `$?_mu2edaq_csh_ok` and no kill switch is set at logout time, sources `init/logout.csh`.
 
-### B.4 Driver sketch (`runtime/init/bash.sh.in`)
+### B.4 Driver sketch (`runtime/init/bash.sh.in`, the one driver for bash and sh)
+A1 delivered **one** driver for bash and POSIX sh (I7). `init/bash.sh` is POSIX sh; what only bash can do sits in
+`eval` strings and runs only in the **bash flavour** (bash outside posix mode, including bash started as `sh`,
+which reads `~/.profile` and `$ENV` before it enters posix mode). The **sh flavour** serves dash and bash in posix
+mode. `init/sh.sh` (from `.profile` and from `$ENV`'s `init/shrc.sh`) only sets `_mu2edaq_sh_done=1`, exports
+`ENV=$HOME/.mu2edaq/current/init/shrc.sh` and sources `init/bash.sh`. Condensed from the delivered file:
 ```bash
-_mu2edaq_rt='@RT@'                                 # must be set before df_cfg_load (A0 hand-off 1.1)
-. "$_mu2edaq_rt/lib/core.sh" || return 0
+[ -n "${_mu2edaq_drv:-}" ] && return 0              # a local file re-sourcing a login file changes nothing
+_mu2edaq_drv=1; _mu2edaq_rt='@RT@'                  # _mu2edaq_rt before df_cfg_load (A0 hand-off 1.1)
+_mu2edaq_bash=; [ -n "${BASH_VERSION:-}" ] && case :${SHELLOPTS:-}: in *:posix:*) ;; *) _mu2edaq_bash=1 ;; esac
+command . "$_mu2edaq_rt/lib/core.sh" || :           # missing: safe-mode PATH, SAFE MODE (no-runtime), return
 df_cfg_load env
-_mu2edaq_guard_on                                  # bash: exit()/logout() shadows; remember $- and $PWD
+_mu2edaq_guard_on       # remember $- and PWD; set +e +u +f; exit/logout: shadow functions (bash flavour) or
+                        # aliases to _mu2edaq_noexit (sh flavour); interactive: trap ': mu2edaq-dotfiles login' INT
 for _mu2edaq_f in "$_mu2edaq_rt"/sh.d/[01][0-9]-*.sh "$HOME/.mu2edaq/local/env.sh"; do
-  df_frag_pick "$_mu2edaq_f" || continue; . "$_df_frag"; _mu2edaq_after   # _df_frag = chosen file (.bash twin)
+  _mu2edaq_pick "$_mu2edaq_f" || continue           # df_frag_pick: SKIP, the .bash twin -> $_df_frag
+  command . "$_mu2edaq_cur" || :; _mu2edaq_after    # revert -e -u -f (-x -v if new), restore PWD/OLDPWD, trace
 done
-case $- in *i*) ;; *) _mu2edaq_guard_off; return 0 ;; esac
-df_cfg_load all; _mu2edaq_login=0; shopt -q login_shell && _mu2edaq_login=1
+case $- in *i*) ;; *) _mu2edaq_guard_off; _mu2edaq_cleanup; return 0 ;; esac
+df_cfg_load all; command . "$_mu2edaq_rt/INSTALLED.sh" || :
+_mu2edaq_lg=0; [ "${_mu2edaq_login:-0}" = 1 ] && _mu2edaq_lg=1      # sh: from ~/.profile, never from $0
+[ -n "$_mu2edaq_bash" ] && shopt -q login_shell && _mu2edaq_lg=1
 for _mu2edaq_f in "$_mu2edaq_rt"/sh.d/[2-8][0-9]-*.sh "$HOME/.mu2edaq/local/interactive.sh"; do
-  df_frag_pick "$_mu2edaq_f" || continue; . "$_df_frag"; _mu2edaq_after
+  _mu2edaq_pick "$_mu2edaq_f" || continue; command . "$_mu2edaq_cur" || :; _mu2edaq_after
 done
-_mu2edaq_guard_off
-[ -n "${_mu2edaq_tail_done:-}" ] || { _mu2edaq_tail_done=1
-  "$_mu2edaq_rt/libexec/mu2edaq-tail" --shell=bash --login=$_mu2edaq_login; }
+_mu2edaq_unshadow
+_mu2edaq_s=sh; [ -n "$_mu2edaq_bash" ] && _mu2edaq_s=bash
+[ -n "${_mu2edaq_tail_done:-}" ] || { _mu2edaq_tail_done=1        # still under the INT trap
+  "$_mu2edaq_rt/libexec/mu2edaq-tail" --shell=$_mu2edaq_s --login=$_mu2edaq_lg || :; }
+_mu2edaq_guard_off; _mu2edaq_cleanup                # restore the caller's options and INT trap
 ```
 - The loops run at top level, not inside a function, so a `declare` in a fragment does not become local.
-- `init/sh.sh` is the POSIX twin. It cannot shadow `exit`, because special builtins win over functions, so it
-  relies on the lint rules instead.
-- `init/csh.csh`:
-  - loops over `csh.d/[01]?-*.csh`, saving and restoring `nonomatch`, with `if (-r $f) source $f`;
-  - in interactive shells, before the ENV fragments, it evaluates `mu2edaq-dotenv --csh ~/.mu2edaq/dotfiles.env` (a fork is acceptable there).
+- The sh flavour **does** guard `exit` and `logout` (this section used to say that it "relies on the lint
+  rules"): special builtins beat functions in POSIX shells, so it uses aliases to `_mu2edaq_noexit`, which stays
+  defined after the login so that a function parsed with the alias still exits when called later. dash cannot save the previous INT
+  trap without a fork; it gets the default back. Inside a sourced file `x=$(exit 3)` also gives status 0 (A1 open
+  issue 8; harmless to the login, and the lint keeps `exit` out of the managed fragments).
+- `init/csh.csh` (A2):
+  - in interactive shells first evaluates `mu2edaq-dotenv --csh ~/.mu2edaq/dotfiles.env` (a fork is acceptable
+    there) through `lib/evalcode.csh`, **before** `generated/env.csh`, so dotfiles.env wins over the generated
+    defaults and reaches the ENV fragments; a non-interactive csh never reads dotfiles.env;
+  - then `generated/env.csh`, `lib/knobs.csh`, the loop over `csh.d/[01][0123456789]-*.csh` and `local/env.csh`
+    through `lib/frag.csh` (readable regular file, SKIP, TRACE, the `_mu2edaq_frag` breadcrumb), with `nonomatch`
+    set and `noglob` unset for the glob only; the digit sets are spelled out (tcsh 6.21 matches `[2-8]` against `1`);
+  - interactive only: `generated/config.csh`, `lib/knobs-interactive.csh`, `INSTALLED.csh`, the 20–89 fragments,
+    `local/interactive.csh`, and the TAIL with `--login=0` when not `$?loginsh` (`init/login.csh` runs it with
+    `--login=1`).
 
 ### B.5 Fragment notes
 - **`ejc`:** moves to `functions.d/ejc.sh`, and to `functions.d/ejc.csh` + `lib/ejc.csh`.
@@ -224,36 +263,53 @@ _mu2edaq_guard_off
   - Keep `vim -u ~mu2etrk/.ejc/vimrc` and `core.pager="less -RS"`. The pager becomes `GIT_PAGER='less -RS'` inside the function.
 - **`10-path`:** reproduces the live order. `~/.local/bin` first, then the system path, then `~/bin`, then
   `current/bin`. uv's `~/.local/bin/env` is not sourced, because it only adds `~/.local/bin`.
+- **`40-tools`:** it exports `VAULT_ADDR`/`BAO_ADDR` (the Mu2e OpenBao) where they are unset, and
+  mu2edaq-kerberos 1.3.0 ranks the environment above an identity set's pin, so `vault-client --org nova` and
+  `get-kerberos-ticket --org nova` then go to the Mu2e server, not to ssivault. That is the intended default on the
+  DAQ accounts; for NOvA pass `--addr https://ssivault.fnal.gov:8200`, or run
+  `env -u VAULT_ADDR -u BAO_ADDR get-kerberos-ticket --org nova …` (A1 §1.6).
 - **`80-host`:** `host.d/mu2e-dcs-01.{sh,csh}` gets `crv-poe`, `crv-cmd`, `crv-roc1` and `crv-roc2`, copied from the live `.aliases`.
-- **The old `.aliases` file** is retired. Its contents move to `50-aliases`, and the integrity check reports a leftover
-  `~/.aliases` as legacy (it is backed up at install).
+- **The old `.aliases` file** is retired. Its contents move to `50-aliases`; no shell reads `~/.aliases` any more.
+  Install backs it up on a first install and leaves it in place, and `status` and the report list the leftover
+  under `W_LEGACY_FILES` (A4 §3.3; the MANIFEST integrity check does not look at it).
 
 ### B.6 The session helper
-INTERFACES §10 gives the decision table. Sketch:
+INTERFACES §10 gives the decision table. Sketch of the delivered order (A3; the helper's header has the exact
+list):
 ```sh
-exec 3>&1 1>&2; trap '' HUP INT QUIT TSTP; umask 077          # stdout (fd 3) = code only
+exec 3>&1 1>&2; trap '' HUP INT QUIT TSTP; umask 077   # stdout (fd 3) = code only, all of it printed by finish
 . "$RT/lib/common.sh"; . "$RT/lib/krb.sh"; . "$RT/lib/emit.sh"; df_load_config
-T=$(tty 2>/dev/null) || T=notty; uid=$(id -u); acct=$(id -un)
+T=$(tty 2>/dev/null) || T=notty                         # then stdin is only /dev/null
+bind_identity                                           # IDENTITY_BIND=tty, also with KRB=off
+[ "$KRB" = off ] && finish                              # so is "no klist on PATH"
+uid=$(id -u) || { note "cannot determine the uid: Kerberos left unchanged"; finish; }
 cc=${KRB5CCNAME:-}; cls=$(df_cc_class "$cc" "$uid")
-[ "$T" != notty ] && [ "$T" = "${MU2EDAQ_KRB_TTY:-}" ] && [ "$cls" != shared ] && { bind_identity; exit 0; }
-P=$(df_cc_principal "$cc"); df_is_person "$P" || P=
+[ "$T" != notty ] && [ "$T" = "${MU2EDAQ_KRB_TTY:-}" ] && [ "$cls" != shared ] && finish   # nested shell: keep
+new=$(df_new_private_cc "$uid") || { note "no name for a private cache: Kerberos left unchanged"; finish; }
+P=$(df_cc_principal "$cc"); df_is_person "$P" || P=     # the name above is secured BEFORE anything is destroyed
 case "$cls:$P" in
-  delegated:?*) [ "$IDENTITY_AUTO" = on ] && emit_identity "${P%@*}" krb5-login "$T"; captured=1
+  delegated:?*) [ "$IDENTITY_AUTO" = on ] && emit_identity "${P%@*}" krb5-login "$T"
                 [ "$VAULT_LOGIN" = on ] && vault_spnego_login "$cc"       # BEFORE kdestroy
-                KRB5CCNAME=$cc df_timeout "$KRB_TIMEOUT" kdestroy -q; want_kinit=1 ;;
+                KRB5CCNAME=$cc df_timeout "$KRB_TIMEOUT" kdestroy -q ;;
+  delegated:)   ;;                                      # no person: left to sshd, which removes it at logout
   shared:?*)    [ "$KRB_PURGE_SHARED" != never ] && KRB5CCNAME=$cc df_timeout "$KRB_TIMEOUT" kdestroy -q ;;
   shared:)      [ "$KRB_PURGE_SHARED" = always ] && KRB5CCNAME=$cc df_timeout "$KRB_TIMEOUT" kdestroy -q ;;
-  ours:?*|other:?*) [ "$IDENTITY_BIND" = tty ] || { bind_identity; exit 0; } ;;   # inherited person cache: new private cache
-  ours:|other:) bind_identity; exit 0 ;;
+  ours:?*|other:?*) [ "$IDENTITY_BIND" = tty ] || finish ;;   # inherited person cache: new private cache
+  ours:|other:) finish ;;                               # never destroyed
 esac
-[ -n "$captured" ] || bind_identity
-new=$(df_new_private_cc "$uid")
-should_kinit && group_kinit "$new"         # see KRB_GROUP_KINIT semantics in INTERFACES §5
+should_kinit && group_kinit "$new"     # delegated+person: unless KRB_GROUP_KINIT=never; else always, or login+--login
 emit_export KRB5CCNAME "$new"; emit_export MU2EDAQ_KRB_CC "$new"; emit_export MU2EDAQ_KRB_TTY "$T"
+emit_unset MU2EDAQ_KRB_PREV; emit_unset MU2EDAQ_IDENTITY_CC   # they name caches of the old context
+finish                                                  # print the buffered code on fd 3; exit 0
 ```
+Every identity path (the capture above, `mu2e-identity <user>`, `--krb`) goes through one function that exports
+the four `GIT_AUTHOR_*`/`GIT_COMMITTER_*` variables together, and every path that drops a person unsets all four
+(A3 R11): under `user.useConfigOnly` a partial identity fails every commit.
+
 **`vault_spnego_login`:**
 - Command: `curl -sS --fail --negotiate -u : --delegation none --connect-timeout 1 --max-time $VAULT_TIMEOUT -X POST $VAULT_ADDR/v1/$VAULT_AUTH_PATH`, using the person's cache.
-- `client_token` is parsed out of the response with sed.
+- `client_token` is parsed out of the response with shell builtins, without a fork (A3 `df_vault_spnego`). The
+  answer format of OpenBao 2.6.6 is still to be confirmed on the canary.
 - It emits `VAULT_TOKEN`, `BAO_TOKEN` and `MU2EDAQ_VAULT_TTY`.
 - Nothing is written to `~/.vault-token`, and the token never appears in argv.
 
@@ -270,6 +326,9 @@ emit_export KRB5CCNAME "$new"; emit_export MU2EDAQ_KRB_CC "$new"; emit_export MU
 - **`mu2e-krb <identity>|--group|--back|--list`**, for service identities. It calls mu2edaq-kerberos as
   `get-kerberos-ticket <id> --addr $VAULT_ADDR --kv-mount mu2edaq --base-path kerberos --no-auto-login --cache FILE:/tmp/krb5cc_<uid>_mu2e_<rand>`,
   then switches this shell to that cache. `--no-auto-login` stops vault_client from writing the shared `~/.vault-token`.
+  It needs a Vault token and `get-kerberos-ticket` >= 1.3.0: 1.2.0's `--no-auto-login` does not stop the Kerberos
+  auto-login and 1.2.0 ignores `BAO_TOKEN`. **mu2edaq-kerberos v1.3.0 is held** (C.3; INTERFACES §16), so until it is
+  released `mu2e-krb` refuses with one line and changes nothing; nothing else depends on it.
 - **`mu2e-vault-login`** recovers a missing or expired token. It kinits the person into a temporary cache (password),
   does the SPNEGO login, exports the token, then destroys the temporary cache.
 - **`mu2e-whoami`** prints:
@@ -280,10 +339,15 @@ emit_export KRB5CCNAME "$new"; emit_export MU2EDAQ_KRB_CC "$new"; emit_export MU
   - the Vault address and whether a token is present (also whether `~/.vault-token` exists);
   - gh status (`GH_TOKEN` or a shared `hosts.yml`);
   - the dotfiles version, integrity and any available update.
-- **Wiring.** sh/bash define functions:
-  `mu2e-identity() { eval "$("$HOME/.mu2edaq/current/libexec/mu2edaq-identity" --sh identity "$@")"; }`.
-  csh defines aliases with `eval "`…`"` and `\!*`. Both call through `current`, so shells that are days old survive
-  release GC.
+
+  With `--sh`/`--csh` the report goes to stderr; without a mode (`mu2edaq-identity whoami | less`) to stdout.
+- **Wiring** (A1, A2, A3). bash defines real functions (`30-identity.bash`, so `declare -F mu2e-identity` works for
+  `setup-online.sh`). POSIX sh cannot name a function `mu2e-identity` (dash: "Bad function name"), so it defines
+  the helper function `_mu2edaq_id` and aliases over it. Both evaluate the helper's code **whatever its status**
+  and return the helper's status:
+  `_mu2edaq_id() { _c=$("$HOME/.mu2edaq/current/libexec/mu2edaq-identity" --sh "$@"); _s=$?; eval "$_c"; … }`;
+  `mu2e-whoami` runs the helper without eval. csh defines aliases with `` eval "`…`" `` and `\!*`. All of them call
+  through `current`, so shells that are days old survive release GC.
 
 ### B.8 Secrets
 - **Precedence:** a value already in the environment wins, then Vault (only when `VAULT_SECRETS=on` and a token is
@@ -292,98 +356,173 @@ emit_export KRB5CCNAME "$new"; emit_export MU2EDAQ_KRB_CC "$new"; emit_export MU
   cannot break login.
 - Secrets load in interactive shells only. Children inherit them through the `MU2EDAQ_SECRETS_LOADED` marker. A
   script can load them itself with `eval "$(~/.mu2edaq/current/libexec/mu2edaq-secrets --sh)"`.
+- A value that csh cannot carry (`` ' ! \ ` $ `` or a newline) is dropped in csh with a note; a dropped Vault value is
+  not replaced by the file's. A Vault that times out is not asked again in the same run (A3 §1.4).
 
 ### B.9 TAIL (`mu2edaq-tail`, bash)
-1. **Banner** (login shells, `BANNER` knob), for example
-   `mu2edaq-dotfiles v1.4.2 | mu2eshift@mu2e-mgr-01 | person anorman (krb5-login) | krb5 mu2eshift/… | vault off`.
-2. **Lock state.** If the install lock is held, print `install in progress by X@host` and skip the integrity check.
-   If the lock is stale, print `previous install interrupted; run mu2edaq-dotfiles repair`.
-3. **Integrity**, via `mu2edaq-integrity`.
-   - Login shells, first time on a given tty: the full list, then
+The delivered order and texts (A5 §1.4). Every message goes to stderr, the prompt to `/dev/tty`; nothing is read
+from stdin; every external call is bounded; no lock is taken; the exit status is 0.
+1. **Banner** (login shells, `BANNER` knob):
+   `mu2edaq-dotfiles <ver> | <acct>@<short> | person <p> (<src>)|none | krb5 <principal>|none|off | vault off|token|no-token`,
+   for example `mu2edaq-dotfiles v1.4.2 | mu2eshift@mu2e-mgr-01 | person anorman (krb5-login) | krb5 mu2eshift/… | vault off`.
+   The principal comes from a `klist` bounded to 2 s; control characters are shown as `?`.
+2. **Lock state.** If the install lock is held, print `install in progress by <who>@<host>` and skip the integrity
+   check and the prompt. If the lock is stale, print `previous install interrupted; run mu2edaq-dotfiles repair`.
+   A lock whose owner file says `cmd=mu2edaq-update-check` only blocks the prompt.
+3. **Integrity**, via `mu2edaq-integrity` bounded to 10 s.
+   - Login shells, the first time drift is shown **in this terminal session**: the full list, then
      `Restore: mu2edaq-dotfiles repair (local copies are backed up) / local changes belong in ~/.mu2edaq/local/`.
-   - Non-login shells: one line.
+     `state/tty/<shorthost>.<tty>` remembers the session id, which comes from `/proc`; without `/proc` every login
+     shell shows the full list. PID reuse of a session leader on the same tty and host could suppress one full list.
+   - Otherwise one line: `<n> managed file(s) differ from release <ver> (mu2edaq-dotfiles verify)`.
+   - Any exit 4 of the helper prints `manifest missing: run mu2edaq-dotfiles repair`.
 4. **Update notice**, based on `state/latest`.
-   - `ok-verified` and newer than the installed version: a one-line notice, or the prompt.
-   - `rejected:<reason>`: a one-line security notice on login shells. Never a prompt.
-5. **Spawn the check if it is due:** more than 24 h since the last success, or more than 4 h since an error.
-   Epochs are read from the file contents, never from mtimes.
-   `(setsid "$RT/libexec/mu2edaq-update-check" </dev/null >/dev/null 2>&1 &)`.
+   - `ok-verified` and newer than the installed version: `<tag> is available (signature verified): mu2edaq-dotfiles
+     update --to <tag>` unless snoozed, or the prompt (step 6).
+   - Without the clone (also `error:no-clone`): `<tag> is available, but the clone ~/.mu2edaq/bootstrap is missing:
+     run mu2edaq-dotfiles repair`, in every interactive shell (B.11).
+   - `rejected:<reason>`: `SECURITY: release tag <tag> was rejected (<reason>) and is not offered; tell the DAQ
+     experts`, on login shells only. Never a prompt.
+5. **Spawn the check if it is due** (INTERFACES §9.3: 24 h after a success, 4 h after an error, or a checked-epoch more
+   than 300 s in the future). Epochs are read from the file contents, never from mtimes.
+   `(setsid "$RT/libexec/mu2edaq-update-check" </dev/null >/dev/null 2>&1 &)`, without `setsid` where it is missing.
 6. **Prompt, always last.** All of these must hold:
-   - a TTY on stdin and stdout, `TERM` is not `dumb`, no `INSIDE_EMACS`, no `MU2EDAQ_DOTFILES_NO_PROMPT`;
+   - a TTY on stdin and stdout, `TERM` set and not `dumb`, no `INSIDE_EMACS`, no `MU2EDAQ_DOTFILES_NO_PROMPT`
+     (INTERFACES §5);
    - mode is `prompt`, the install lock is free, and the clone is present;
    - this version is not snoozed.
 
    It runs `read -r -t PROMPT_TIMEOUT … </dev/tty` with the text
-   `install v1.4.3 now? (signature verified; 1 locally modified file will be backed up) [y/N]`.
-   - `y` runs `mu2edaq-dotfiles update --to v1.4.3 --from-prompt` in the foreground, which verifies everything
-     again. Afterwards the user is told to start a new shell.
-   - `N`, a timeout or Ctrl-C (trapped) writes a 24 h snooze. A newer candidate ignores the snooze.
+   `mu2edaq-dotfiles: install v1.4.3 now? (signature verified; 1 locally modified file(s) will be backed up) [y/N]`.
+   - `y`, `Y`, `yes`, `Yes` or `YES` runs `~/.mu2edaq/current/bin/mu2edaq-dotfiles update --to v1.4.3 --from-prompt`
+     in the foreground with the terminal, which verifies everything again. Exit 0: the user is told to start a new
+     shell; any other status is reported. Nothing is snoozed after a "y".
+   - Anything else, a timeout, EOF or Ctrl-C writes `state/update-snooze` for `SNOOZE_H` hours. A snooze covers its
+     tag and older ones; a newer candidate ignores it. Ctrl-\ and Ctrl-Z are ignored while the question is open.
+   - Measured signal behaviour shaped this (bash 3.2, pty): a trap that fires during `read` in the same process is
+     deferred until the read times out, so the question is printed and read by a command-substitution child that
+     first runs `trap - INT`, and the parent's INT trap snoozes and returns. Ctrl-C then acts at once in bash, dash
+     and tcsh callers.
 
 ### B.10 Background update check (`mu2edaq-update-check`)
-- **Lock and git isolation.** It takes `check.lock` without waiting and re-checks that a check is due. git runs isolated:
-  `GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false SSH_ASKPASS=/bin/false`,
-  with `DISPLAY` and `GIT_SSH_COMMAND` unset.
-- **Candidates.** `timeout -k 5 30 git ls-remote --tags $UPDATE_REMOTE 'refs/tags/v*'`. Keep only strict `v` tags
-  that have a `^{}` line (annotated), compared numerically.
-- **Pre-verification.** For up to 3 candidates newer than the installed version: if `install.lock` can be taken
-  without waiting, fetch the tag and run `mu2edaq-verify-tag`. Otherwise record `ok-unverified`, which produces no
-  prompt.
-- **Result.** `state/latest` is written atomically.
+- **Mode and lock.** With `UPDATE_MODE=off` it returns at once unless `--force` (no lock taken, nothing written).
+  Otherwise it takes `check.lock` without waiting (busy: exit 3, nothing written) and re-checks that a check is due
+  (skipped with `--force`). It ignores SIGHUP, runs from `/`, and releases its locks on EXIT, INT and TERM.
+- **git isolation** is `df_git` (INTERFACES §11): no system or global config, no prompts or askpass, no hooks,
+  fsmonitor, ext transport, auto gc or credential helpers, ssh in BatchMode, the repository-redirecting `GIT_*`
+  variables unset.
+- **Candidates.** `git ls-remote --tags $UPDATE_REMOTE 'refs/tags/v*'` bounded by `DF_NET_TIMEOUT` (30 s). Keep only
+  strict `v` tags that have a `^{}` line (annotated) and are newer than the installed version (compared numerically;
+  a `dev-<sha7>` install counts as `v0.0.0`: INTERFACES §17 OD-5).
+- **Pre-verification.** If `install.lock` can be taken without waiting, fetch (`+refs/tags/T:refs/tags/T`,
+  `--no-tags`) and verify up to 3 candidates, newest first; the first that verifies is the result, otherwise the
+  newest rejection; an environment reason (INTERFACES §11) stops the check as `error:<reason>`. If `install.lock` is
+  busy, the newest candidate is recorded `ok-unverified`, which produces no prompt. While it pre-verifies, the
+  check holds `install.lock` (owner `cmd=mu2edaq-update-check`), so an install started then exits 3.
+- **Result.** `state/latest` is written atomically (INTERFACES §9.3 has the vocabularies).
+- **GnuPG locks.** On an NFS home a gpg killed on one host can leave a keyring lock that gpg on another host waits
+  for; checks from there end as `error:timeout` until a check runs on the first host (INTERFACES §17 OD-6).
 
 ### B.11 Failure behaviour
 | Failure | Non-interactive | Interactive |
 |---|---|---|
 | `current` missing or dangling | safe mode, silent | safe mode + one line |
+| `lib/core.sh` missing in the release | safe-mode PATH, silent | safe mode (`no-runtime`) + one line |
 | fragment missing | skipped | skipped; integrity reports it *missing* |
-| fragment syntax or runtime error | output discarded; next fragment runs | error shown; next fragment runs |
-| `exit` / `logout` in a fragment (bash) | ignored | ignored + warning |
-| leaked `set -e` | reverted | reverted + warning |
+| sh/bash fragment syntax or runtime error | output discarded; next fragment runs (`command .`: dash and `bash --posix` survive) | error shown; next fragment runs |
+| `exit` / `logout` in a fragment or local file (sh/bash, both flavours) | ignored | ignored + warning |
+| leaked `set -e`, `-u`, `-f` (or a new `-x`/`-v`) | reverted | reverted + warning |
+| Ctrl-C during the login (sh/bash) | n/a | stops the running command; the login completes (driver INT trap) |
 | generated config missing | built-in defaults | defaults + integrity notice |
-| MANIFEST missing or corrupt | n/a | "manifest missing: run repair" |
-| clone missing | n/a | login unaffected; the prompt becomes "clone missing: run repair" |
+| MANIFEST missing or corrupt | n/a | "manifest missing: run mu2edaq-dotfiles repair" |
+| clone missing | n/a | login unaffected; the update notice becomes "the clone ~/.mu2edaq/bootstrap is missing: run mu2edaq-dotfiles repair" |
 | GitHub unreachable | n/a | the check fails silently, retries every 4 h, and doctor reports it |
 | KDC down / keytab missing | n/a | kinit bounded at 5 s, one warning, the private cache stays empty |
 | Vault down or not configured | n/a | no token (one line if login is enabled); secrets fall back to `secrets.env` |
-| `mu2edaq-session` crashes or times out | n/a | environment unchanged; the person's TGT stays in sshd's cache (as with no dotfiles); the banner says so |
+| `mu2edaq-session` crashes or times out | n/a | environment unchanged (sh: its code is evaluated only on exit 0; csh: `lib/evalcode.csh` refuses a truncated output); the person's TGT stays in sshd's cache (as with no dotfiles); the banner says so |
+| a helper prints something that is not csh code | n/a | nothing of it is evaluated; one line "`<helper>` printed something that is not csh code; ignored"; the startup continues |
 | gh, bao or gpg missing | n/a | nothing at login; doctor reports it; install refuses to run without gpg (unless dev) |
 | install lock held or interrupted | n/a | integrity skipped; one line naming the owner, or "run repair" |
-| error in a csh fragment | that file is aborted; output discarded | rest of that file skipped; next file runs |
+| error in a csh file (fragment, local file, eval) | **the rest of the csh startup is aborted** (every enclosing `source` unwinds, `~/.login` included); silent; the command still runs | error shown; the rest of the startup and the TAIL are skipped; `echo $_mu2edaq_frag` names the file; the shell works. `_mu2edaq_rc` stays set, so `source ~/.cshrc` needs `unset _mu2edaq_rc` (a new shell is the remedy) |
 
 **Recovery, in order of escalation:**
-1. `ssh -t acct@host 'MU2EDAQ_DOTFILES_DISABLE=1 exec bash -l'`
+1. `ssh -t acct@host 'exec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 bash -l'` (works from every login shell; the
+   older `'MU2EDAQ_DOTFILES_DISABLE=1 exec bash -l'` is `Command not found` in tcsh; C-3)
 2. `touch ~/.mu2edaq/disable`, or `mu2edaq-dotfiles rollback`
 3. `~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles repair`
 
 ### B.12 csh/tcsh and AlmaLinux 10
-**tcsh**, as verified with tcsh 6.21:
+**tcsh**, as verified with tcsh 6.21, 6.22 and 6.24 (A2 `test_A2_tcsh_facts.py` pins each fact):
 - `.cshrc` is read by every csh invocation, so its non-interactive path must use builtins only.
+- **"Interactive" is `$?prompt` and `-t 0`.** tcsh sets `prompt` whenever it reads commands from stdin, also from a
+  pipe (`echo cmd | ssh host` into a tcsh login shell, `tcsh < script`, `tcsh -i` over pipes); such a shell must
+  stay on the silent, fork-free path. `-t 0` is a builtin file test (no fork). The stubs redirect stdin to
+  `/dev/null` exactly when they decide "not interactive", so the drivers' own test agrees.
 - A `~/.tcshrc` shadows `.cshrc`; the integrity check and `doctor` flag it.
-- Login order is `/etc/csh.cshrc`, `/etc/csh.login`, `.cshrc`, `.login`. `.login` re-applies ENV for csh builds that use the other order.
+- Login order is `/etc/csh.cshrc`, `/etc/csh.login`, `.cshrc`, `.login`. `.login` re-applies the managed ENV
+  fragments, for system files that change the path between `.cshrc` and `.login`. Builds that read `.login`
+  **before** `.cshrc` are **not supported**: there `.login` sees no `_mu2edaq_csh_ok` and login shells get no TAIL
+  (A2 §4). EL9, EL10 and macOS read `.cshrc` first. A csh that is not tcsh is not supported either.
+- **An error is not contained** (this section used to say "an error aborts only the file being sourced"; A2 §2.4,
+  R1). An error in any sourced file (undefined variable, unmatched quote, `source` of a missing file, a bad `eval`)
+  unwinds **every** enclosing `source` up to the startup reader: the rest of `~/.cshrc` and all of `~/.login` are
+  skipped. Non-interactive shells stay silent (the stub's redirect also silences the message) and their command
+  still runs; interactive shells show the error and skip the rest of the startup, the TAIL included.
+  `_mu2edaq_frag` stays set and names the failing file, and `_mu2edaq_rc` stays set in that shell.
+- `exit` in a sourced file ends only that file, so it cannot end a login shell; there is no exit shadowing in csh.
 - Undefined variables are fatal. `if ($?FOO && "$FOO" != "")` errors and aborts the line, so use nested `if`s.
-  Use `$home`, `$user` and `$HOST:ar` (which gives the short hostname).
+  A one-line `if (cond) cmd` expands the whole line before testing, so every guarded reference needs a block `if`.
+  Use `$home`, `$user` and `"$HOST:ar"` (the short hostname). Test emptiness with `$%VAR`: `"$VAR"` aborts tcsh when
+  the value holds a newline, so environment values are used through `:q`, and colon lists are split with `noglob`
+  set for the split statements only.
+- tcsh 6.21 applies `:r` only once in `$HOST:ar:q`, so never write `:ar:q`; `generated/hostgroups.csh` still does
+  (A2 R3; harmless on 6.22/6.24 and hidden by the trailing `*` of today's patterns).
+- tcsh 6.21 matches the bracket range `[2-8]` against `1`: glob digit sets are spelled out.
+- `=~` patterns glob even when quoted (also with `:q`).
 - `$var:` is parsed as a modifier ("Bad : modifier"), so always write `${var}`.
-- `source f >& /dev/null` silences the sourced file.
-- An error aborts only the file being sourced; the caller continues.
+- `source f >& /dev/null` silences the sourced file. `> /dev/stderr` fails under `noclobber` (and truncates a log
+  file), so messages use `>> /dev/stderr`.
+- History substitution applies to files an interactive tcsh sources: no `!` before a word.
 - tcsh closes descriptors 3 and above at startup, so helpers must return their code on stdout only.
-- Consume helper output as `eval "`helper --csh`"`, one statement per line, each ending in `;`. The quotes keep spaces.
+- Consume helper output as `eval "`helper --csh`"`, one statement per line, each ending in `;`. The quotes keep
+  spaces. At startup it goes through `lib/evalcode.csh`, which evaluates nothing unless every non-empty line ends
+  in `;`, because an eval error would unwind the whole startup.
+- tcsh substitutes variables for a whole eval'ed line before running any of it (`eval "set X=1; echo $X"` fails),
+  so code that tests a variable it sets defers the test into an inner `eval` (A3 §1.5).
 - Glob loops need `set nonomatch` saved and restored.
 - tcsh has no `read -t`, so prompts go through the bash tail.
+- tcsh has no fork-free way to read a file, so a non-interactive csh never reads `dotfiles.env` (INTERFACES §5).
 
 **AlmaLinux 10:**
 - GNOME on Wayland, xrdp and Xsession start through a non-interactive login shell, or source `.profile` with /bin/sh.
   Both must stay silent, and the ENV-only path guarantees that.
 - sssd-kcm may make `KCM:` the default cache. It is classified as shared; our private caches are always `FILE:`.
 - Do not touch `PROMPT_COMMAND`, which VTE sets.
-- gnupg 2.4: no keyboxd.
+- gnupg 2.4: no keyboxd. A `common.conf` holding only a comment keeps it off (A5).
+
+**EL9 and EL10, measured by the streams:**
+- `dash -l` never reaches `~/.profile`: `/etc/profile.d/lang.sh` has bash-only syntax and dash aborts there (E, A1).
+- bash run by sshd sources `~/.bashrc` when `SSH_CLIENT` is set (EL, Debian and the macOS build) (E).
+- OpenSSH 9.9 and later print "Pseudo-terminal will not be allocated" on stderr for `ssh -G` without a command, so
+  every `ssh -G` check runs `ssh -G -T -F … <dest> true </dev/null` (A4, A6; INTERFACES §13).
+- With `trust-model always`, gpg never creates `trustdb.gpg`, and importing a revocation certificate then fails;
+  `df_gnupg_init` creates it once (A5; INTERFACES §11).
 
 ### B.13 Performance budget
 - Interactive login target: under 150 ms. Non-interactive: about 0 ms.
-- Fork-free ENV path: 1–3 ms.
+- Fork-free ENV path: 1–3 ms. **Measured:** sh/bash stub + driver + ENV fragments 2.1–2.8 ms in-shell (bash 5,
+  EL9/EL10 containers, median of 41); EL's own `/etc/bashrc` adds 17–30 ms, as it does today (A1). **csh misses the
+  target:** about 4.5 ms per non-interactive tcsh on EL9/EL10 and 10 ms on macOS 6.21, because tcsh parses every
+  line, comments included (about 6 µs a line); not re-measured after A2's last session and not pinned by a test (A2
+  §2.8).
 - Interactive fragments: 3–6 ms.
 - Session helper: 25–60 ms, dominated by the KDC.
-- Tail (sha256 of about 60 files over NFS): 10–25 ms.
+- Tail (sha256 of about 60 files over NFS): 10–25 ms. **Measured** in the alma9 container with a 26-line MANIFEST
+  (local disk): `mu2edaq-integrity` 9 ms, tail 22 ms non-login and 32 ms for a login with banner (A5 §1.5); the
+  banner's `klist` is bounded to 2 s, so a hung KCM daemon can cost up to 2 s per login.
 - Vault login adds 30–150 ms, which is why it ships off.
-- Measure with `doctor --timing`, which runs a per-fragment trace using `$EPOCHREALTIME`.
+- Measure with `doctor --timing`, which runs a per-fragment trace using `$EPOCHREALTIME` (bash 5; other shells and
+  csh print the labels without times).
 
 ### B.14 Runtime tests
 1. **Zero output.** Every non-interactive invocation (bash, sh, `bash --posix`, dash, tcsh; plain and `-l`; through
@@ -402,22 +541,27 @@ emit_export KRB5CCNAME "$new"; emit_export MU2EDAQ_KRB_CC "$new"; emit_export MU
     and key rotation through a pinned key.
 12. **Lock races.**
 13. **Timing budget and secret scan.**
+14. **Integration** (A1-C4; open). Every runtime stream tested against stand-ins of the others' helpers. Still to
+    do: one interactive login per shell (bash, sh, tcsh) through `run_pty` with the real `mu2edaq-session` (harness
+    Kerberos shims, `SHIM_KRB5_ROOT`) and the real `mu2edaq-tail` (`MU2EDAQ_DOTFILES_NO_PROMPT`), checking that each
+    helper's `--csh` output passes `lib/evalcode.csh`; then `install --dry-run --source . --json` of the real tree
+    (which also runs A6's expectation rows for the host's class); then the canary on a real terminal.
 
 ### B.15 Runtime risks
 | Risk | Mitigation |
 |---|---|
 | A broken non-interactive path takes out scp, sftp, otsdaq and every `ssh cmd`, which locks people out | ENV path uses builtins only; tests 1–3; install-time smoke test on the target host; canaries; frozen stubs; out-of-band disable; root `disable` path |
-| An interactive error, or `exit` or `set -e` in a local file, logs people out | Fragment isolation and safe mode |
+| An interactive error, or `exit` or `set -e` in a local file, logs people out | Fragment isolation (sh/bash) and safe mode. tcsh cannot isolate, but an error there only ends the csh startup and `exit` only ends the sourced file, so the shell stays usable (B.12) |
 | Logins hang (KDC, Vault, NFS, locks) | Timeouts everywhere; the update check is detached; login never takes a lock |
 | Concurrent or interrupted installs on an NFS home | mkdir lock with lost-reply handling; immutable releases; atomic `current`; `repair` |
 | Stub and runtime out of step on another host's NFS cache | Stub API frozen; old releases kept at least 7 days |
 | Kerberos behaviour changes | Documented, with reversing knobs; doctor reports cache counts |
 | Identity misattributed through inherited environment | tty binding; the identity's source shown in the banner and in `mu2e-whoami` |
 | Shared credential stores (gh `hosts.yml`, `~/.vault-token`, agents) | Doctor warnings; no `ssh-add`; `--no-auto-login` |
-| Supply chain (public repo, login prompt) | Human confirmation; GPG with pinned fingerprints; tag-name and VERSION checks; isolated git config |
+| Supply chain (public repo, login prompt) | Human confirmation; GPG with pinned fingerprints; tag-name and VERSION checks; isolated git config (`df_git`); the release is built from `git archive` of the verified commit, never from the clone's work tree. Open: which installer verifies a deploy's candidate (INTERFACES §17 OD-2) and the `--source` trust fallback (OD-1) |
 | Suite tagger adds `v` tags | Unsigned tags are rejected; VERSION mismatch is rejected; repo excluded from `mu2edaq-tag-release.sh` |
 | Pinned key expires | Releases ship the refreshed public key; doctor warns 30 days ahead; out-of-band `--trust-fingerprint` |
-| `user.useConfigOnly` breaks automation that commits as a group account | Audit at gate G1; per-account exception in `account.d` (`git config` via `GIT_CONFIG_*` env) |
+| `user.useConfigOnly` breaks automation that commits as a group account | Audit at gate G1. An exception in `account.d` cannot help: `account.d` runs in the INTERACTIVE phase, which cron, `ssh host cmd` and otsdaq never reach. The options are a `[user]` in that account's `~/.gitconfig.local`, or `GIT_AUTHOR_*`/`GIT_COMMITTER_*` set by the automation itself; the `c` alias refuses without the variables either way (A6-C6; decision open: INTERFACES §17 OD-8) |
 | Tools rewriting managed files (`gh auth setup-git`, the uv installer) | `.gitconfig.local` include; `UV_NO_MODIFY_PATH=1` and `INSTALLER_NO_MODIFY_PATH=1`; doctor flags legacy `~/bin/get_krb_*` and `set_git_env.sh` |
 
 ---------------------------------------------------------------------------------------------------------
@@ -445,7 +589,8 @@ emit_export KRB5CCNAME "$new"; emit_export MU2EDAQ_KRB_CC "$new"; emit_export MU
 
 ### C.1 Deploy algorithm (`mu2edaq-dotfiles-deploy`)
 **Subcommands:** `plan` (the default, read-only), `install`, `update`, `verify`, `sandbox`, `canary`, `rollback --run ID`,
-`uninstall`, `disable` / `enable`, `ingest RUN_DIR` and `show-run ID`.
+`uninstall`, `disable` / `enable`, `ingest RUN_DIR` and `show-run ID`. The interface (exit codes, target statuses,
+deploy-local codes, settings, run directory, journal) is INTERFACES §14.4.
 
 **Options:**
 - Target selection: `--hosts`, `--groups`, `--host-class`, `--accounts` / `--all-accounts`, `--targets acct@host`,
@@ -453,8 +598,11 @@ emit_export KRB5CCNAME "$new"; emit_export MU2EDAQ_KRB_CC "$new"; emit_export MU
 - Access: `--access auto|login|root`, `--jump-user`, `--connect-timeout`, `--command-timeout`.
 - Concurrency: `--parallel 12`, `--per-jump 4` (refused above 8), `--per-host 2`.
 - Release: `--version`, `--transport auto|git|bundle`, `--on-drift abort`.
-- Run control: `--dry-run`, `--yes`, `--wave`, `--resume`, `--json`, `--print-commands`.
-- Configuration: `--config`, `--inventory`, `--inventory-override`, `--env-file`, `--show-config`.
+- Run control: `--dry-run`, `--yes`, `--wave`, `--resume`, `--json`, `--print-commands`; `canary --resume ID
+  --decision go|no-go|rollback`; `uninstall --restore latest|<UTC>`; `disable|enable --host-only`.
+- Configuration: `--config`, `--inventory`, `--inventory-override`, `--env-file`, `--show-config`; deploy-only
+  `--checkout`, `--runs-dir` (with `lock_retries` and `lock_retry_delay`, environment and `.env` only, never in the
+  shared `fleet.yaml`).
 
 **Precedence:** command line > `MU2EDAQ_DOTFILES_*` environment variables > `.env` (repo root, then
 `~/.config/mu2edaq/bootstrap/.env`) > YAML (`--config`, then `~/.config/mu2edaq/bootstrap/fleet.yaml` over the repo's
@@ -475,67 +623,109 @@ and adds g2gateway01/02.
    - `klist -s`, and at least 60 minutes of ticket lifetime left.
    - Resolve the version with `git ls-remote --tags <url> 'refs/tags/v*'`, keeping strict tags only and recording
      the peeled commit. The local checkout's tag must point at the same commit (`E_TAG_MISMATCH`).
-   - Build the payloads from `git archive <tag>`.
-   - Create `runs/<id>/` (mode 700) holding `plan.json`, `journal.jsonl` and `ssh_config`.
+   - Trust: the checkout's `config/release-signers.fpr` (40-hex lines, at least one; else `E_TRUST`), each passed as
+     `--trust-fingerprint`.
+   - Build the payloads from `git archive <tag> VERSION runtime home ssh config keys` (deterministic gzip); the bundle
+     tree adds `bundle/mu2edaq-bootstrap.bundle` with every strict tag. `--transport auto` uses the bundle for a host
+     whose probe could not `git ls-remote` the repository.
+   - Create `runs/<id>/` (mode 700; INTERFACES §14.4 lists its files). A failed preflight exits 3 before a run exists;
+     with `--print-commands` a missing ticket is only a warning and `commands.sh` checks again.
 2. **Discovery (read-only).**
-   - One session per host, as `probe_accounts: [mu2edaq, mu2eshift]`, falling back to root, then to per-account.
-   - The probe reports OS, kernel, SELinux, the Puppet agent, tool versions and the default ccache type.
+   - One session per host, as `probe_accounts: [mu2edaq, mu2eshift]`, then root, then login as each remaining
+     account; each later attempt only after `auth_denied` (or the reserved 103/104 on the root path).
+   - The probe reports OS, kernel, SELinux, the Puppet agent, tool versions, the default ccache type, a `noexec`
+     `/tmp` and whether the repository is reachable.
    - For each account it reports: `getent`, the home directory, `stat`, `findmnt -no SOURCE,FSTYPE,TARGET -T home`
-     (after a `stat`, to trigger the automount), the `home-id`, the installed version and the number of active
-     sessions.
+     (after a `stat`, to trigger the automount) and the active sessions; only the account's own view reads inside
+     its home (`home-id`, installed version, lock, kill switches, clone, legacy rc files).
    - Checking existence first means fewer failed logins.
 3. **Plan.**
-   - A target is in scope only if its account exists and its home exists. A missing account is info, or a warning
-     when `expected_on` covers that host's class.
+   - A target is in scope only if its account exists and its home exists. A missing account or home is `absent`
+     (info), or `skipped` (run exit 1) when `expected_on` covers that host's class; the report keeps
+     `I_ACCOUNT_ABSENT` at info there (INTERFACES §17 OD-12).
    - A target is blocked when: the home is not owned by the account or not writable, the shell is `nologin`, git is
-     missing, there is no access path, or the lock is held.
+     missing, there is no access path, the installed version is newer than the target (`E_DOWNGRADE`: use rollback),
+     the lock is stale (`E_LOCK_STALE`: deploy never breaks a lock, an operator looks first), or the lock stays held
+     after `lock_retries` re-checks `lock_retry_delay` apart (`E_LOCK_HELD`).
    - The plan table is printed. Without `--yes`, the operator must confirm.
 4. **Execute.** Domains run in parallel, each domain one step at a time.
    - (a) Pre-state on the primary: a staged `status --json`. Already at the target version with no drift means
-     nothing to do. Drift together with `--on-drift abort` blocks the target.
-   - (b) As the account:
-     - Git transport: clone or fetch `~/.mu2edaq/bootstrap`, `checkout --detach` at the tag, and require that HEAD
-       equals the expected commit.
+     nothing to do (`current`). Drift together with `--on-drift abort` blocks the target. `update` skips homes
+     without an install (`W_NOT_INSTALLED`). When the primary's pre-state session fails, the next candidate takes over.
+   - (b) As the account, in the access mode that answered the pre-state:
+     - Git transport: clone or fetch `~/.mu2edaq/bootstrap` (only the tag), `checkout --detach` at the tag, and
+       require that HEAD equals the expected commit (else `E_TAG_MISMATCH`). A `bootstrap` that is not a work tree is
+       moved aside to `bootstrap.broken.<UTC>`, never deleted.
      - Bundle transport: build the clone from the shipped bundle, then point origin back at GitHub.
-     - Then `~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles install --version V --yes --json --on-drift P --deploy-run ID --trust-fingerprint <pinned>…`.
-   - (c) Verify the primary.
-   - (d) Verify every member host of the domain with a staged `status`: same `home-id`, same version, working host
-     tools. A member that does not see the marker is split into its own domain, at most 3 rounds.
+     - Then `~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles install --version V --yes --json --on-drift P --deploy-run ID [--host-class C] [--allow-downgrade] --trust-fingerprint <pinned>…`.
+       Whether the installed release's tool should run instead, so that an already verified verifier checks the
+       candidate, is open (A4 R7; INTERFACES §17 OD-2).
+   - (c) Verify the primary: the same session returns the post-state status and the installed `verify --json`.
+   - (d) Verify every other member host of the domain (`verify.sh`): the staged `status`, the same `home-id` and
+     `release_id` as the primary, and the non-interactive shells as sshd and scp start them (`bash -c true` with
+     `SSH_CLIENT` set, `bash -l -c true`, `sh -l -c true`, `tcsh -c true`), which must exit 0 with zero bytes
+     (`E_RC_SYNTAX`). A member that does not see the marker is split into its own domain and installed, at most 3
+     rounds, then `W_HOME_ID_CONFLICT`.
    - (e) Every step goes to the journal.
-5. **Post-run.** The report is written to `runs/<id>/report.{json,txt,html}`. Exit codes: 0 all at the target
-   version, 1 some blocked or skipped, 2 failures, 3 precondition failed, 4 aborted, 64 usage.
+5. **Post-run.** `runs/<id>/result.json` (`mu2edaq-bootstrap/deploy-result/1`, also the `--json` output); the run
+   writes no `report.{json,txt,html}` (this section used to say it did): a fleet report comes from
+   `mu2edaq-dotfiles-report`. Writing `report-raw/1` records into the run directory, so that `--from-dir runs/<id>`
+   aggregates a deploy run, is an option (D-6 b; INTERFACES §17 OD-9). Exit codes: 0 all at the target version, 1
+   some blocked or skipped, 2 failures, 3 precondition failed, 4 aborted, **5 waiting for the operator**
+   (`--print-commands`, a paused `canary`), 64 usage.
 
-**Home domains:**
-- **Key**, in order of preference:
-  1. `marker:<uuid>`, when the `home-id` is valid (its inode and path match).
-  2. NFS `(server fqdn, inode, path)`.
-  3. Local `(fqdn, inode, path)`.
+**Home domains** (as deploy implements them, C §2.9; the report keys differently: INTERFACES §17 OD-9):
+- **Key:** `marker:<uuid>` when the `home-id` is valid (its inode and path match), and
+  `fs:<owner>:<inode>:<basename of the home>`, where the owner is the NFS server (resolved to its inventory FQDN)
+  or the host itself for a local home. All keys of a target unify; two different valid markers never merge; a
+  copied or malformed `home-id` is flagged `W_HOME_ID_CONFLICT` and not used. The home's last path component is used
+  rather than the full path, because a client may mount the export elsewhere.
 
   On mgr-01's NFS clients the NFS file id equals the XFS inode, so the server and its clients collapse into one domain.
-- **Primary:** the NFS server, if it is in the inventory and reachable. Otherwise the host with the best-ranked
-  class, then alphabetical order.
+- **Primary:** the NFS server, if it is a member and reachable. Otherwise the host with the best-ranked class (the
+  INTERFACES §13 order `mgr mc2 mc1-worker mc1-console gateway mc1-gateway teststand`), then alphabetical order.
 - **Mistakes are harmless:**
   - Grouping two separate homes by mistake is caught when the member sees no marker; it is split and installed separately.
   - Splitting one home by mistake makes the second install a no-op.
   - Concurrent installs on one NFS home are serialised by the lock: the loser exits 3 and retries.
 
 **Modes:**
-- `--dry-run`: stage the release in a temporary directory, then run `install --dry-run --json --source`.
+- `--dry-run`: no clone and no change; the staged tool runs `install --dry-run --json --yes --source <payload tree>
+  --allow-unsigned-dev --no-network`.
 - `sandbox`:
-  - `install --home $SBX`, verify, then smoke-test logins with
-    `env -i HOME=$SBX … KRB5CCNAME=FILE:$SBX/krb5cc MU2EDAQ_DOTFILES_NO_NETWORK=1 timeout 20` running
+  - sha256 of the real home's managed paths; the transport into `$SBX/.mu2edaq/bootstrap`; `HOME=$SBX install --home
+    $SBX … --no-packages`, `verify --home $SBX`, then smoke-test logins with
+    `env -i HOME=$SBX … KRB5CCNAME=FILE:$SBX/krb5cc MU2EDAQ_DOTFILES_NO_NETWORK=1`, 20 s each, running
     `bash -l -i`, `sh -l`, `tcsh -l` (when tcsh is installed) and non-interactive `bash -c true`.
-  - Record the timings and stdout byte counts.
-  - Then uninstall, and check sha256 of the real home's managed paths before and after.
-- `canary`: install, verify, print the checklist (C.6), then wait for `go`, `no-go` or `rollback`, or exit `paused`.
-- `--print-commands`: write `runs/<id>/commands.sh` (xargs -P per jump host) and print one `! bash …` line.
-  `ingest` then aggregates the results offline.
+  - Record the exit statuses, timings and stdout byte counts.
+  - Then `HOME=$SBX uninstall --yes`, and compare the sha256 of the real home's managed paths before and after
+    (`real_home.unchanged`; a difference is `E_SANDBOX_LEAK`).
+- `canary`: install and verify, write `canary.json`, print the checklist (C.6), then read `go`, `no-go` or `rollback`
+  on a tty, or exit **5** (`paused`); with failures it exits 2 at once, still paused, so `rollback` stays possible.
+  `canary --resume ID --decision go|no-go|rollback` continues (exit 0, 4, or the rollback's).
+- `--print-commands`: every round becomes `runs/<id>/commands.sh` (sessions through one jump host under one
+  `xargs -P <per_jump>`, direct ones under the rest of the total cap, `mkdir` slots for `per_host`, a watchdog per
+  session) and one `! bash …` line is printed (exit 5). `ingest RUN_DIR` re-runs the deploy logic from the start,
+  answering the recorded rounds from their outputs, so its decisions equal direct mode's (H-14).
 
 **Rollback and emergencies:**
-- `rollback --run ID` walks the journal in reverse. For each target it runs `install --version <before>`, or
-  `uninstall --restore <ts>` if the target had legacy files.
-- `disable` touches `~/.mu2edaq/disable`. It works through the root path, which reads no rc files, on mgr-01 (that
-  covers all of MC-2 through NFS) and on MC-1.
+- `rollback --run ID` walks the journal in reverse (only `step=install, outcome=installed` records, newest first).
+  For each target, in the access mode the install used: `install --version <before> --allow-downgrade --on-drift
+  backup` when the target had a release tag before; else `uninstall --restore <the backup set this run's install
+  wrote>`, or `--restore latest` when legacy files were displaced but the set id is unknown; a dev-tree install
+  before is `E_ROLLBACK_MANUAL` (on the host: `mu2edaq-dotfiles rollback --to <id>`). If an earlier, interrupted
+  first install had split the legacy originals over two sets, `--restore <set>` restores only this run's set; the
+  rest stays in `~/.mu2edaq/backups/` (`uninstall --restore latest` on the host restores all of them).
+- `uninstall` passes `--restore latest` through to the tool ("latest" is the tool's definition: the legacy files over
+  all backup sets); a home with no backups is uninstalled without a restore.
+- `disable` creates `~/.mu2edaq/disable` (`--host-only`: `disable.<shorthost>`), `enable` removes it. Neither needs
+  discovery or the release (an emergency must not depend on GitHub). One root session per host where the class has
+  a root path (`runuser`, no rc file read): on mgr-01 that covers all of MC-2 through NFS, and MC-1. Elsewhere, or
+  when root is refused, one login session per account whose remote command is
+  `exec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 /bin/sh -s`: the substring triggers the bash stub's `cmdline` switch,
+  and the `env(1)` form parses in every login shell (the POSIX prefix form is `Command not found` in tcsh, so the
+  payload never ran for tcsh accounts; C-3). The switch uses only `mkdir`, a redirection and `rm`, and appends to
+  `history.log` when `state/` exists.
 - Hosts with no root path depend on the stub guards. Those guards are a merge gate.
 - Jump hosts stay usable regardless, because `-J` only forwards and never starts a shell there.
 
@@ -544,12 +734,19 @@ and adds g2gateway01/02.
   - `--local`;
   - `--from-dir DIR` (offline aggregation);
   - `--compare PREV.json`;
-  - `--checks all|…`, with `keytab-kinit` (using a `MEMORY:` cache) and `ssh-probe` as opt-ins;
+  - `--checks all|…` (`all` = `dotfiles home packages shells kerberos ssh git vault secrets network`), with
+    `keytab-kinit` (using a `MEMORY:` cache, bounded to 10 s) and `ssh-probe` (BatchMode connections that write
+    nothing, to each `--ssh-probe-dest`) as opt-ins; coverage, the root path, broken tools and active sessions are
+    always reported; a disabled check also removes its section from the target records;
   - `--out DIR`;
   - `--fail-on never|warn|error`.
 
   It always stages its own copy of `status`, so the schema is the same everywhere and never-installed homes work.
-  Results are bit-for-bit read-only.
+  Results are bit-for-bit read-only. Status always runs `--no-network` (one GitHub and Vault check per account
+  would be about 1500 requests per fleet run); with the `network` check, one account per host probes Vault health
+  (the staged tree's address only) and GitHub. Login mode first runs one probe session as a `probe_accounts`
+  account, which also lists which other accounts exist, so absent accounts cost no failed login. The account
+  script, the raw records and the run file are INTERFACES §14.5 (D-10).
 - **JSON:** `mu2edaq-dotfiles/fleet-report/1`.
   - Top level: `schema run repo inventory hosts domains targets summary`.
   - Host records: identity, reach, os, tools, krb5, vault health, github reachability, accounts seen.
@@ -567,18 +764,35 @@ and adds g2gateway01/02.
   | warn | `W_NOT_INSTALLED W_UPDATE_AVAILABLE W_DRIFT W_LEGACY_BLOCK W_LEGACY_FILES W_KEYTAB_MISSING W_KEYTAB_PERMS W_KEYTAB_PRINCIPAL_UNKNOWN W_KEYTAB_KINIT_FAILED W_K5LOGIN_MISSING W_K5LOGIN_PERMS W_K5LOGIN_MALFORMED W_SSH_PERMS W_SSH_CONFIG_PARSE W_SSH_EXPECTATION W_SSH_SELECTOR W_TOOL_MISSING W_SECRET_IN_DOTFILE W_SHARED_VAULT_TOKEN W_VAULT_UNREACHABLE W_UPDATE_CHECK_FAILING W_BACKUPS_LARGE W_HOME_ID_CONFLICT W_CCACHE_SHARED W_STALE_CACHES W_DISABLED W_TCSHRC_SHADOW` |
   | info | `I_ACCOUNT_ABSENT I_NO_HOME I_ROOT_PATH_USED I_SHARED_HOME I_K5LOGIN_OPERATOR_ABSENT I_ACTIVE_SESSIONS` |
 
-  Rules live in a table in `report/rules.py`, each with a remediation hint.
+  Rules live in a table in `report/rules.py`, each with a remediation hint. The report keeps the status document's
+  own issues (severity normalised to this table) and derives every code from the fields as well; `mu2edaq-dotfiles
+  status` derives its issues with the same rules (A4 follows D §3), except for three gating conditions
+  (INTERFACES §17 OD-11). Derivations agreed by A4 and D: `E_INSTALL_FAILED` = a dangling `current`, or
+  `releases/*.tmp` left with a free install lock; `E_TRUST` = a `rejected:*` update candidate, a strict-tag install
+  without pinned signers, or a signer that is not pinned; `E_TAG_MISMATCH` = the installed commit or the clone's
+  HEAD differs from the repository's commit for that tag; `W_UPDATE_AVAILABLE` never for `dev-*` installs;
+  `W_LEGACY_FILES` = hand-edited legacy files, stale helpers, or pristine legacy files still present on an installed
+  home; `W_DRIFT` also covers package drift; `W_TOOL_MISSING` also covers a released package that is not installed;
+  `E_TOOL_BROKEN` = a tool found but failing or too old, or a package whose status failed; `W_BACKUPS_LARGE` = more
+  than 256 MiB or more than 30 backup sets; `W_SECRET_IN_DOTFILE` also covers a `secrets.env` wider than 0600;
+  `I_SHARED_HOME` on every member of a multi-host domain. Deploy-local codes never appear here (INTERFACES §14.4).
 - **Text summary.** Headline counts, versions, drift and severity totals; a group × account matrix
-  (`. ok  u update  d drift  x error  ~ jump down  N denied  - absent`); and the top issues with hints.
-- **HTML.** One self-contained file: inline CSS and JS, no external URLs, light and dark themes, with a server-side
-  rendered fallback.
+  (`. ok  u update  d drift  x error  ~ jump down  N denied  - absent`; `u` also marks a home not installed yet; a
+  cell shows the worst of its targets in the order `x N ~ d u . -`); and the top issues with hints.
+- **HTML.** One self-contained file: inline CSS and JS, no external URLs (no `://` at all), CSP `default-src 'none'`,
+  light and dark themes, with a server-side rendered fallback.
 - **Exit codes:** 0 clean, 1 warnings, 2 errors, 3 incomplete coverage, 64 usage. `--fail-on` sets the threshold.
+  An internal error or Ctrl-C before a report exists is 3; Ctrl-C during collection still writes the partial report.
+- **Redaction** of every output (H-17): person principals, e-mail addresses, token shapes and secret-looking
+  `NAME=value` pairs, and the `--operator-principal` value; group principals, hosts, paths and digests stay. The
+  operator principal travels to the hosts as a payload argument, so `ps` there shows it while status runs (D open
+  issue 5).
 
 ### C.3 Changes in other repos
 | Repo | Change |
 |---|---|
 | mu2edaq-shifter-tools | **v1.2.0:** add `install-commands.sh` (with man page and its own manifest at `~/.mu2edaq/manifests/mu2edaq-shifter-tools.manifest`; backups go under `~/.mu2edaq/backups/<ts>/`). Add `daq_env_set` / `daq_env_unset` to `daq-common.sh` (atomic, keyed, keeps foreign keys and comments, mode 600). `install-ssh-config.sh` and, for now, `install-login.sh` use them. `setup-online.sh` calls the runtime identity function when it exists. Tests and docs. **v2.0.0 (after G3):** delete `login/`, `install-login.sh(.1)`, `get_krb_principal.sh`, `get_krb_daq_principal.sh`, `set_git_env.sh` and their man pages; update CMake, tests, README, INSTALL, ARCHITECTURE (the Kerberos order moves to bootstrap) and CLAUDE.md |
-| mu2edaq-kerberos v1.3.0 | `config/vault.yaml`: addr `https://mu2e-mgr-01.fnal.gov:8200`, `kv_mount: mu2edaq`, `cli: auto\|bao\|vault`, `login_method: kerberos`, `kerberos_mount`, `ca_cert`. `identities-mu2e.yaml`: `base_path: kerberos`. An identity set may override addr, mount and method; NOvA pins ssivault, `td` and `ldap`. `vault_client.py`: tries `bao`, then `vault`; SPNEGO login through `curl --negotiate`; a `--print-export` option so the token is never written to `~/.vault-token`. New `migrate-keytabs` (dry run by default; `--execute` writes with cas=0; `--verify`; separate source and destination tokens; never prints keytabs). Optional `vault-client secret get ACCOUNT NAME`. New `docs/OPENBAO.md` runbook: `bao secrets enable -path=mu2edaq kv-v2`, Kerberos auth with an `HTTP/mu2e-mgr-01.fnal.gov` keytab, policies, entity aliases, migration steps. Tests, docs, VERSION, CHANGELOG |
+| mu2edaq-kerberos v1.3.0 (**held**: on `origin/feat/openbao-mgr01`, 174913c, not on main and not tagged, until the openbao setup and the keytab migration, U1 and U2, because power-recovery mints tickets through the sibling checkout; merging and tagging then need the user's approval, U6. Until then `mu2e-krb` refuses the older tool; INTERFACES §16) | `config/vault.yaml`: addr `https://mu2e-mgr-01.fnal.gov:8200`, `kv_mount: mu2edaq`, `cli: auto\|bao\|vault`, `login_method: kerberos`, `kerberos_mount`, `ca_cert`. `identities-mu2e.yaml`: `base_path: kerberos`. An identity set may override addr, mount and method; NOvA pins ssivault, `td` and `ldap`. `vault_client.py`: tries `bao`, then `vault`; SPNEGO login through `curl --negotiate`; a `--print-export` option so the token is never written to `~/.vault-token`. New `migrate-keytabs` (dry run by default; `--execute` writes with cas=0; `--verify`; separate source and destination tokens; never prints keytabs). Optional `vault-client secret get ACCOUNT NAME`. New `docs/OPENBAO.md` runbook: `bao secrets enable -path=mu2edaq kv-v2`, Kerberos auth with an `HTTP/mu2e-mgr-01.fnal.gov` keytab, policies, entity aliases, migration steps. Tests, docs, VERSION, CHANGELOG |
 | mu2edaq-cluster-tools | `MC1 Gateways` group (g2gateway01/02); `proxy_user: mu2eshift` on Farm MC1; tests; version 1.0.2 |
 | mu2edaq-trigger-cluster | Delete `deploy_login_files.sh`, `deploy_shifter_tools.sh` and `deploy_shifter_root.sh`. `deploy_credentials.sh` / `deploy_creds_root.sh` copy only `id_*` and `known_hosts`, never `config*`. README and CLAUDE.md get an old→new map |
 | mu2edaq-batch-queues | group_vars: replace `login_env_from` and `login_files_copy` with `login_env: bootstrap`, `mc1_bootstrap_repo`, `mc1_bootstrap_version` and `mc1_bootstrap_on_drift`. Role: clone via runuser, then `mu2edaq-dotfiles install --version … --yes --json`, with `changed_when` taken from the JSON. Docs |
@@ -653,7 +867,7 @@ and adds g2gateway01/02.
 ### C.5 Gates
 | Gate | Pass condition |
 |---|---|
-| G0 | CI is green (H-01…H-23), shellcheck and mandoc are clean, the runtime contract tests pass. Then the signed tag `v0.9.0` |
+| G0 | CI is green (H-01…H-23; the workflow's actions are pinned by full commit SHA, as the Mu2e organisation requires, INTERFACES §15), shellcheck and mandoc are clean, the runtime contract tests pass, including the integration login of B.14 item 14. Then the signed tag `v0.9.0` |
 | G1 | The baseline report (S-09) has been reviewed: domain map, root-needed targets, blockers (root-owned homes via Ansible `fix_home_ownership`), automation that commits as a group account, and legacy hand edits listed for adoption |
 | G2 | S-01…S-08 pass. Zero writes to real homes. p95 of the added interactive login time is under 250 ms. Zero bytes of output from non-interactive shells. tcsh works |
 | G3 | C-01…C-06 pass. **The user approves after the pause.** 24 h with no problems. Then shifter-tools v2.0.0, plus the trigger-cluster and batch-queues switches |
