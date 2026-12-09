@@ -61,13 +61,26 @@ waiting up to
 seconds (0: one attempt).
 Status 0 acquired, 3 busy, 2 usage, 4 cannot create the state directory or
 record ownership.
+The owner holds the lock only if its owner file is the only one in the
+directory; otherwise it withdraws its file and retries.
 A lock is stale when its host is this host and the pid is dead, or it is older
 than 1800 s
 .RB ( install )
 or 600 s
 .RB ( check );
-a stale lock is broken by moving its owner files away, then one retry.
-If NFS lost the reply to our own mkdir, our owner file proves we hold the lock.
+a stale lock is broken each time it is found: every owner file judged stale is
+moved to a private directory, judged again there (a live owner's fresh file
+with the same name is put back), and removed; then the acquirer retries.
+A lock directory without an owner file belongs to its creator, which writes
+the file right after its mkdir: nobody else claims it until it has been
+ownerless for
+.B DF_LOCK_GRACE
+seconds (by its mtime, or watched by the caller, also with
+.I WAIT
+0).
+If NFS lost the reply to our own mkdir, the directory is ours after that
+grace; if our own owner file is there, it is rewritten and proves we hold the
+lock.
 .TP
 .B df_lock_release \fINAME\fP
 Release a lock this process holds (status 1 if it is not ours).
@@ -84,7 +97,11 @@ or
 =
 .IB who @ host : pid ,
 or
-.BR unknown ;
+.B unknown
+for a directory without an owner file, which is
+.B stale
+once older than
+.BR DF_LOCK_GRACE ;
 .I age_s
 .B \-
 when unknown).
@@ -169,6 +186,10 @@ Recorded in the owner file (defaults
 .BR $MU2EDAQ_PERSON ,
 .BR \- ,
 .BR $0 ).
+.TP
+.B DF_LOCK_GRACE
+Seconds a lock directory without an owner file belongs to its creator (default
+5).
 .TP
 .B DF_VERBOSE
 Non-error log lines too.

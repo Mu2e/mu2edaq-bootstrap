@@ -7,7 +7,8 @@ and update every consumer named in the affected section in the same change.
 Contract version: **1.6** (the 0.9.x/1.x series; 1.1, 1.2 and 1.3 fold in the Phase-1 and Phase-2 hand-offs, 1.4 the
 fixes of the adversarial review and of OD-3, OD-4, OD-9 and OD-14 (stream R-FIX), 1.5 the release preparation of
 v0.9.0 (man pages in the release), 1.6 the fix of the first live run (connection pacing, throttled retries, root
-first on mgr and mc1-worker), see §16; decisions still open are in §17). "Stub API 1" (§3) stays frozen for
+first on mgr and mc1-worker) and 1.6 (lock) the lock races of CI run 48350991281, see §16; decisions still open
+are in §17). "Stub API 1" (§3) stays frozen for
 the whole 1.x major series.
 
 ---------------------------------------------------------------------------------------------------------
@@ -351,7 +352,7 @@ prefixed `df_` and return 0 on success.
   - `df_now`: epoch.
   - `df_utc`: compact UTC.
   - `df_short_host`, `df_fqdn`.
-  - `df_lock_acquire NAME TIMEOUT_S`: exit status 0 means acquired, 3 busy, 2 usage, 4 state directory unusable. A lock directory without any owner file is claimed (1.4; §9.5). `df_lock_release NAME`. `df_lock_state NAME`: prints `free`, `held <owner> <age_s>` or `stale <owner> <age_s>`, where `<owner>` is `<who>@<host>:<pid>` (`<who>` the person, else the account; `unknown` for a lock directory without an owner file) and `<age_s>` is `-` when unknown. The lock home is `DF_HOME` (default `$HOME`) or `DF_STATE_DIR`; the owner file records `DF_LOCK_PERSON` (default `$MU2EDAQ_PERSON`), `DF_LOCK_VERSION` and `DF_LOCK_CMD`. Semantics in §9.5.
+  - `df_lock_acquire NAME TIMEOUT_S`: exit status 0 means acquired, 3 busy, 2 usage, 4 state directory unusable. A lock directory without any owner file is claimed once it has been ownerless for `DF_LOCK_GRACE` seconds (default 5), watched also with `TIMEOUT_S` 0 (1.4, 1.6 (lock); §9.5). `df_lock_release NAME`. `df_lock_state NAME`: prints `free`, `held <owner> <age_s>` or `stale <owner> <age_s>`, where `<owner>` is `<who>@<host>:<pid>` (`<who>` the person, else the account; `unknown` for a lock directory without an owner file, which is `stale` once older than `DF_LOCK_GRACE`) and `<age_s>` is `-` when unknown. The lock home is `DF_HOME` (default `$HOME`) or `DF_STATE_DIR`; the owner file records `DF_LOCK_PERSON` (default `$MU2EDAQ_PERSON`), `DF_LOCK_VERSION` and `DF_LOCK_CMD`. Semantics in §9.5.
   - `df_atomic_write DEST MODE`: content comes on stdin; written to a temp file in the same directory, then renamed.
   - `df_sha256 FILE`: uses `sha256sum`, falling back to `shasum -a 256`.
   - `df_vercmp A B`: prints `-1`, `0` or `1` for strict `vX.Y.Z` (never `$(( ))` arithmetic on leading zeros);
@@ -713,16 +714,28 @@ described by `share/schema/installed-v1.json`.
 
 ### 9.5 Locks
 - **Acquire:** `mkdir state/<name>.lock`, then write `state/<name>.lock/owner.<shorthost>.<pid>` containing the
-  lines `host= pid= started=<epoch> person= version= cmd=`.
-- **If the directory already exists:** if our own owner file is in it, NFS lost the reply and we hold the lock. If it
-  holds no owner file at all (a lost mkdir reply whose retransmission got EEXIST, a holder between its `rm` and
-  `rmdir`, a claimant between its `mkdir` and its owner file), it is claimed; the only-owner check settles contention
-  (1.4). `df_lock_state` still reports such a directory as `held unknown`, aged by its mtime.
+  lines `host= pid= started=<epoch> person= version= cmd=` (written to a temporary file in `state/` and renamed into
+  the directory). The claimant then lists the directory once: it holds the lock only if its owner file is the only
+  one; otherwise it withdraws its file (`rm`, then `rmdir`) and retries. `<shorthost>` is resolved once per process,
+  so acquire and release name the same file (1.6 (lock)).
+- **If the directory already exists:** if our own owner file is in it, NFS lost the reply or this process holds the
+  lock: the file is rewritten (so the file of a dead process that had our pid is not adopted with its old
+  `started=`) and the only-owner check decides (1.6 (lock)). If it holds no owner file at all (its creator between
+  its `mkdir` and its owner file, a holder between its `rm` and `rmdir`, a lost mkdir reply whose retransmission got
+  EEXIST, a creator that died in between), it belongs to its creator, who writes the owner file right after its
+  `mkdir`: nobody else claims it until it has been ownerless for `DF_LOCK_GRACE` seconds (default 5), by its mtime or
+  by the acquirer's own clock while it watches it, also with a wait of 0 (so a lost mkdir reply is recovered after
+  the grace). Then it is claimed, and the only-owner check settles contention (1.4; the grace 1.6 (lock)).
+  `df_lock_state` reports such a directory as `held unknown` while it is younger than the grace and `stale unknown`
+  after, aged by its mtime.
 - **Stale:** the lock is stale if its host is this host and the pid is dead, or its age is more than 1800 s
   (`install`) or 600 s (`check`).
-- **Break a stale lock:** move its **owner file(s)** (not the directory) to `state/<name>.lock.stale.<host>.<pid>`,
-  `rm -rf` that, `rmdir` the lock directory, then retry once; after claiming, the new owner checks that its owner
-  file is the only one. (Moving the directory lets two breakers delete a lock a third process has just taken.)
+- **Break a stale lock,** each time an acquirer finds one (1.6 (lock); before, once per call): move each **owner
+  file** judged stale (not the directory) to `state/<name>.lock.stale.<host>.<pid>`, judge the moved file again there
+  and put it back at once if it is not stale (a live owner's fresh file with the same name), `rm -rf` that
+  directory, `rmdir` the lock directory (not a breaker that found every file gone already: it could remove the next
+  creator's fresh directory), then retry. (Moving the directory lets two breakers delete a lock a third process has
+  just taken; `rmdir` removes only an empty directory, whose creator then retries.)
 - **Login code never takes a lock**; it only reads lock state. The TAIL shows a held `install` lock as
   `install in progress by <who>@<host>` and skips the integrity check and the prompt; a lock whose owner file says
   `cmd=mu2edaq-update-check` only blocks the prompt (A5 §1.4).
@@ -1532,6 +1545,28 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   - User decision (17.1, 2026-12-09): `access_order` `[root, login]` for `mgr` and `mc1-worker`.
   - Test harness (§15): the fake fleet's per-host `rate_limit: {count, window, style: channel|mux}`; fleet test
     fixtures turn pacing off (`MU2EDAQ_DOTFILES_CONNECT_RATE_PER_HOST=0`) unless a test asks for it.
+- **1.6 (lock) (2026-12-09, the lock races of CI run 48350991281: `test_lock_concurrent_break_of_one_stale_lock[dash]`
+  on alma10 at 419df89, a contender `(1, 'FAIL 3', '')` after 60 s).** Branch `fix/lock-race`. §6, §9.5; the on-disk
+  format is unchanged.
+  - **Pile-on livelock (the CI failure).** 1.4 let every waiter claim a lock directory without an owner file at
+    once. The directory of the process that has just won the `mkdir` is ownerless for the time its claim takes
+    (`date`, three command substitutions, `mv`: a few forks), so every waiter that looks then claims it too. When
+    two claim renames land before either claimant has listed the directory (the listing is a builtin, the
+    withdrawal an `rm` fork), every claimant sees two owner files and withdraws, and the lock stays free.
+    Contenders that retry in step (the same code, the same `sleep 1`) meet again in the next round, and in a quiet
+    container they stay in step until their wait runs out. Now nobody but its creator claims an ownerless directory
+    until it has been ownerless for `DF_LOCK_GRACE` seconds.
+  - A waiter broke at most one stale lock per call: a lock whose holder died after that first break blocked it for
+    its whole wait. It now breaks each stale lock it finds.
+  - A breaker moved owner files by name: a live owner's fresh file with the stale file's name (re-acquired, or a
+    reused pid) was deleted and two processes held the lock. The moved file is judged again and put back if it is
+    not stale; our own name is rewritten rather than adopted.
+  - `df_lock_state` reports an ownerless directory older than the grace as `stale unknown` (the TAIL then says
+    "previous install interrupted", deploy blocks it as `E_LOCK_STALE`), not `held` for 30 minutes.
+  - The host name is resolved once per process (a laptop that changes networks between acquire and release left a
+    lock under its old name that nobody could break for 30 minutes).
+  - Not part of the contract text: the test hook `_df_lock_hook STEP` (a no-op that the tests redefine), the stress
+    harness `tests/fixtures/A0/lock_stress.py`, the regression tests `tests/shell/test_R_lock_race.py`.
 
 ## 17. Open decisions
 

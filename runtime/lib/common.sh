@@ -12,6 +12,8 @@
 #   DF_STATE_DIR   the state directory itself (default $DF_HOME/.mu2edaq/state).
 #   DF_LOCK_PERSON, DF_LOCK_VERSION, DF_LOCK_CMD
 #                  recorded in the lock owner file (defaults: $MU2EDAQ_PERSON, "-", $0).
+#   DF_LOCK_GRACE  seconds a lock directory without an owner file belongs to its creator
+#                  (default 5); after that it is claimed, and df_lock_state calls it stale.
 #   DF_VERBOSE     non-empty: df_log also prints non-error messages.
 #   DF_TIMEOUT_FALLBACK  non-empty: df_timeout uses its shell timer even where timeout(1)
 #                  exists (tests and diagnostics).
@@ -29,12 +31,15 @@
 #   df_short_host, df_fqdn    Print the short host name / the fully qualified name (best
 #                             effort: hostname, then "hostname -f" bounded to 2 s, else short).
 #   df_lock_acquire NAME WAIT Take state/NAME.lock (INTERFACES 9.5), waiting up to WAIT seconds
-#                             (0: one attempt). Status 0 acquired, 3 busy, 2 usage, 4 cannot
-#                             create the state directory or record ownership.
+#                             (0: one attempt; a directory without an owner file is watched
+#                             up to DF_LOCK_GRACE seconds first, then claimed). Status 0
+#                             acquired, 3 busy, 2 usage, 4 cannot create the state directory
+#                             or record ownership.
 #   df_lock_release NAME      Release a lock this process holds. Status 1 if it is not ours.
 #   df_lock_state NAME        Print "free", "held <owner> <age_s>" or "stale <owner> <age_s>".
 #                             <owner> is <person-or-account>@<host>:<pid>, or "unknown" for a
-#                             directory without an owner file; <age_s> is "-" if unknown.
+#                             directory without an owner file (stale once older than
+#                             DF_LOCK_GRACE); <age_s> is "-" if unknown.
 #                             Read-only: this is what login code may use.
 #   df_atomic_write DEST MODE Write stdin to DEST: temp file in DEST's directory (created 0600),
 #                             chmod MODE, then rename over DEST. DEST must not be a directory.
@@ -128,23 +133,40 @@ df_log() {
 }
 
 # --------------------------------------------------------------------------------------------
-# Locks (INTERFACES 9.5)
+# Locks (INTERFACES 9.5; contract 1.6 (lock))
 #   Acquire: mkdir state/NAME.lock, then put the owner file state/NAME.lock/owner.<host>.<pid>
 #   (lines host= pid= started= person= version= cmd=) in place: it is written to a temporary
-#   file in state/ and renamed into the directory, so it is never seen half written.
-#   If the directory exists and holds our own owner file (and no other), the reply to an
-#   earlier attempt was lost (NFS) and we hold the lock.
+#   file in state/ and renamed into the directory, so it is never seen half written. The owner
+#   then lists the directory: it holds the lock only if its file is the only owner file; if
+#   another one is there too it withdraws its own (rm, rmdir) and retries.
+#   Our own owner file already in the directory: the reply to an earlier attempt was lost (NFS)
+#   or this process holds the lock; the file is rewritten (so a dead predecessor with our pid
+#   is not adopted with its old content) and the only-owner check decides.
+#   Ownerless directory: only its creator writes into a fresh one (it does so right after its
+#   mkdir), so nobody else claims a lock directory until it has been ownerless for
+#   DF_LOCK_GRACE seconds (default 5): by its mtime, or by our own clock while we watch it,
+#   also with WAIT 0. Then it was abandoned (a lost mkdir reply, or a creator that died before
+#   its owner file) and is claimed; the only-owner check settles contention. Before 1.6 every
+#   waiter claimed a fresh directory at once, so all contenders could put their files into it
+#   and all withdraw, round after round (the 419df89 CI failure).
 #   Stale: every owner file is either on this host with a dead pid, or older than the limit
-#   (1800 s for "install", 600 s for "check", 1800 s otherwise). A directory without an owner
-#   file is aged by its mtime.
-#   Break: mv the stale owner file(s) to state/NAME.lock.stale.<host>.<pid>, rm -rf that, rmdir
-#   the (now empty) lock directory, then retry once. Moving the owner files rather than the
-#   directory means two processes breaking the same stale lock cannot remove a lock that a
-#   third process has just taken: rename(2) of a vanished owner file fails, and rmdir(2)
-#   only removes an empty directory. After recording ownership the new owner checks that its
-#   file is the only one, which closes the remaining interleaving (owner file renamed into a
-#   directory that was broken and recreated in between).
+#   (1800 s for "install", 600 s for "check", 1800 s otherwise). df_lock_state reports a
+#   directory without an owner file as held while it is younger than the grace, then stale.
+#   Break, each time a stale lock is seen (before 1.6: once per call, so a waiter never broke
+#   a lock whose holder died after its first break): mv each owner file judged stale to the
+#   private directory state/NAME.lock.stale.<host>.<pid>, judge the moved file again there (a
+#   live owner's fresh file with the same name goes back at once), rm -rf the private
+#   directory, rmdir the lock directory (only a breaker that moved a file out), then retry.
+#   Moving owner files rather than the directory means two breakers cannot remove a lock that
+#   a third process has just taken: rename(2) of a vanished owner file fails, and rmdir(2)
+#   only removes an empty directory, whose creator then simply retries.
 # --------------------------------------------------------------------------------------------
+
+# _df_lock_hook STEP: a no-op called before each step of the lock protocol that touches the
+# lock directory. The concurrency tests (tests/fixtures/A0/lock_stress.py,
+# tests/shell/test_R_lock_race.py) redefine it after sourcing this file to inject delays.
+_df_lock_hook() { :; }
+
 _df_lock_paths() {
   case ${1:-} in '' | *[!A-Za-z0-9_-]*) return 2 ;; esac
   if [ -n "${DF_STATE_DIR:-}" ]; then
@@ -156,18 +178,24 @@ _df_lock_paths() {
   fi
   _df_ld=$_df_lsd/$1.lock
   # A caller that resolved the short host already (the TAIL) passes it in _df_short_host_cache.
+  # Otherwise it is resolved once per process: acquire and release must name the same owner
+  # file even if the host name changes in between (a laptop changing networks).
   if [ -n "${_df_short_host_cache:-}" ]; then
     _df_lhost=$_df_short_host_cache
+  elif [ -n "${_df_lock_host:-}" ]; then
+    _df_lhost=$_df_lock_host
   else
     _df_lhost=$(df_short_host) || _df_lhost=
   fi
   case $_df_lhost in '' | *[!A-Za-z0-9_-]*) _df_lhost=unknown ;; esac
+  _df_lock_host=$_df_lhost
   _df_lme=$_df_lhost.$$
   case $1 in
     install) _df_llimit=1800 ;;
     check) _df_llimit=600 ;;
     *) _df_llimit=1800 ;;
   esac
+  case ${DF_LOCK_GRACE:-} in '' | *[!0-9]*) _df_lgrace=5 ;; *) _df_lgrace=$DF_LOCK_GRACE ;; esac
   return 0
 }
 
@@ -201,6 +229,40 @@ _df_lock_owners() {
   return 0
 }
 
+# _df_lock_judge PATH BASENAME NOW: judge one owner file (BASENAME is owner.<host>.<pid>; PATH
+# is where it is now). Sets _df_lj_host, _df_lj_pid, _df_lj_person, _df_lj_age ("-" if
+# unknown) and _df_lj_stale (1 if its host is this host and its pid is dead, or it is older
+# than the limit; empty otherwise). A missing or malformed started= (or 0, written when date
+# failed) falls back to the file's mtime, so a fresh lock is never taken for an ancient one.
+_df_lock_judge() {
+  _df_lj_pid=${2##*.}
+  _df_lj_host=${2#owner.}
+  _df_lj_host=${_df_lj_host%.*}
+  _df_lj_started=
+  _df_lj_person=
+  while IFS= read -r _df_lj_l || [ -n "$_df_lj_l" ]; do
+    case $_df_lj_l in
+      started=*) _df_lj_started=${_df_lj_l#started=} ;;
+      person=*) _df_lj_person=${_df_lj_l#person=} ;;
+    esac
+  done 2>/dev/null <"$1"
+  case $_df_lj_started in '' | 0* | *[!0-9]*)
+    _df_lj_started=$(_df_mtime "$1") || _df_lj_started= ;;
+  esac
+  _df_lj_age=-
+  if [ -n "$_df_lj_started" ] && [ -n "${3:-}" ]; then
+    _df_lj_age=$(($3 - _df_lj_started))
+    [ "$_df_lj_age" -ge 0 ] || _df_lj_age=0
+  fi
+  _df_lj_stale=
+  if [ "$_df_lj_host" = "$_df_lhost" ] && ! _df_pid_alive "$_df_lj_pid"; then
+    _df_lj_stale=1
+  elif [ "$_df_lj_age" != - ] && [ "$_df_lj_age" -gt "$_df_llimit" ]; then
+    _df_lj_stale=1
+  fi
+  return 0
+}
+
 # _df_lock_inspect: classify the lock at $_df_ld. Sets _df_li_state (free|held|stale),
 # _df_li_owner, _df_li_age and _df_li_files (the owner list seen, as in _df_lock_owners).
 _df_lock_inspect() {
@@ -213,13 +275,15 @@ _df_lock_inspect() {
   _df_lock_owners
   _df_li_files=$_df_lo_list
   if [ "$_df_lo_n" -eq 0 ]; then
+    # No owner file: its creator writes one right after its mkdir, so a directory that has
+    # been ownerless for longer than the grace period was abandoned.
     _df_li_owner=unknown
     _df_li_m=$(_df_mtime "$_df_ld") || _df_li_m=
     _df_li_state=held
     if [ -n "$_df_li_m" ] && [ -n "$_df_li_now" ]; then
       _df_li_age=$((_df_li_now - _df_li_m))
       [ "$_df_li_age" -ge 0 ] || _df_li_age=0
-      [ "$_df_li_age" -le "$_df_llimit" ] || _df_li_state=stale
+      [ "$_df_li_age" -le "$_df_lgrace" ] || _df_li_state=stale
     fi
     return 0
   fi
@@ -229,41 +293,13 @@ _df_lock_inspect() {
   while [ -n "$_df_li_rest" ]; do
     _df_li_b=${_df_li_rest%%/*}
     _df_li_rest=${_df_li_rest#*/}
-    _df_li_pid=${_df_li_b##*.}
-    _df_li_host=${_df_li_b#owner.}
-    _df_li_host=${_df_li_host%.*}
-    _df_li_started=
-    _df_li_person=
-    while IFS= read -r _df_li_l || [ -n "$_df_li_l" ]; do
-      case $_df_li_l in
-        started=*) _df_li_started=${_df_li_l#started=} ;;
-        person=*) _df_li_person=${_df_li_l#person=} ;;
-      esac
-    done 2>/dev/null <"$_df_ld/$_df_li_b"
-    # A missing or malformed started= (or 0, written when date failed) falls back to the
-    # owner file's mtime, so a fresh lock is never taken for an ancient one.
-    case $_df_li_started in '' | 0* | *[!0-9]*)
-      _df_li_started=$(_df_mtime "$_df_ld/$_df_li_b") || _df_li_started= ;;
-    esac
-    _df_li_a=-
-    if [ -n "$_df_li_started" ] && [ -n "$_df_li_now" ]; then
-      _df_li_a=$((_df_li_now - _df_li_started))
-      [ "$_df_li_a" -ge 0 ] || _df_li_a=0
-    fi
-    _df_li_dead=
-    if [ "$_df_li_host" = "$_df_lhost" ] && ! _df_pid_alive "$_df_li_pid"; then
-      _df_li_dead=1
-    fi
-    if [ -z "$_df_li_dead" ]; then
-      if [ "$_df_li_a" = - ] || [ "$_df_li_a" -le "$_df_llimit" ]; then
-        _df_li_allstale=
-      fi
-    fi
+    _df_lock_judge "$_df_ld/$_df_li_b" "$_df_li_b" "$_df_li_now"
+    [ -n "$_df_lj_stale" ] || _df_li_allstale=
     if [ -n "$_df_li_first" ]; then
       _df_li_first=
-      case $_df_li_person in '' | - | *[!A-Za-z0-9._-]*) _df_li_person=${USER:-${LOGNAME:-unknown}} ;; esac
-      _df_li_owner=$_df_li_person@$_df_li_host:$_df_li_pid
-      _df_li_age=$_df_li_a
+      case $_df_lj_person in '' | - | *[!A-Za-z0-9._-]*) _df_lj_person=${USER:-${LOGNAME:-unknown}} ;; esac
+      _df_li_owner=$_df_lj_person@$_df_lj_host:$_df_lj_pid
+      _df_li_age=$_df_lj_age
     fi
   done
   if [ -n "$_df_li_allstale" ]; then _df_li_state=stale; else _df_li_state=held; fi
@@ -275,8 +311,8 @@ _df_oneline() {
   printf '%s' "${_df_o:--}"
 }
 
-# _df_lock_claim: record ownership of the directory we just created. Status 0 if we hold the
-# lock afterwards; otherwise our owner file is withdrawn again.
+# _df_lock_claim: put our owner file into the lock directory (or replace our own one there).
+# Status 0 if we hold the lock afterwards; otherwise our owner file is withdrawn again.
 _df_lock_claim() {
   _df_lw_tmp=$_df_lsd/.owner.$_df_lme.tmp
   _df_lw_now=$(df_now) || _df_lw_now=0
@@ -288,6 +324,7 @@ _df_lock_claim() {
     rm -f "$_df_lw_tmp"
     return 1
   fi
+  _df_lock_hook claim
   if ! mv -f "$_df_lw_tmp" "$_df_ld/owner.$_df_lme" 2>/dev/null; then
     rm -f "$_df_lw_tmp"
     return 1
@@ -295,40 +332,57 @@ _df_lock_claim() {
   _df_lock_owned
 }
 
-# _df_lock_owned: status 0 if our owner file is the only one in the lock directory. If another
-# owner file is there too, ours is withdrawn (and an emptied directory removed).
+# _df_lock_owned: status 0 if our owner file is the only one in the lock directory (one
+# listing, so the two facts are seen together). If another owner file is there too, ours is
+# withdrawn (and an emptied directory removed).
 _df_lock_owned() {
-  [ -f "$_df_ld/owner.$_df_lme" ] || return 1
+  _df_lock_hook owned
   _df_lock_owners
-  [ "$_df_lo_n" -eq 1 ] && return 0
+  [ "$_df_lo_list" = "/owner.$_df_lme/" ] && return 0
+  case $_df_lo_list in */"owner.$_df_lme"/*) ;; *) return 1 ;; esac
+  _df_lock_hook withdraw
   rm -f "$_df_ld/owner.$_df_lme"
   rmdir "$_df_ld" 2>/dev/null
   return 1
 }
 
+# _df_lock_break: break the lock _df_lock_inspect found stale (owner files in _df_li_files).
+# Only a breaker that moved a file out removes the directory: one whose files were all gone
+# already (another breaker was first) could otherwise remove the fresh, still empty directory
+# of the next mkdir winner, which would then have to start over.
 _df_lock_break() {
   _df_lb_stale=$_df_ld.stale.$_df_lme
+  _df_lb_moved=
   rm -rf "$_df_lb_stale"
   if [ "$_df_li_files" != / ]; then
     mkdir "$_df_lb_stale" 2>/dev/null || return 1
-    _df_lock_owners
-    if [ "$_df_lo_list" != "$_df_li_files" ]; then
-      # The owners changed since the inspection: somebody else broke, released or took it.
-      rm -rf "$_df_lb_stale"
-      return 1
-    fi
-    _df_lb_rest=${_df_lo_list#/}
+    _df_lb_rest=${_df_li_files#/}
     while [ -n "$_df_lb_rest" ]; do
       _df_lb_b=${_df_lb_rest%%/*}
       _df_lb_rest=${_df_lb_rest#*/}
-      if ! mv "$_df_ld/$_df_lb_b" "$_df_lb_stale/$_df_lb_b" 2>/dev/null; then
+      _df_lock_hook break
+      # Gone already: another breaker took it, or its owner released it.
+      mv "$_df_ld/$_df_lb_b" "$_df_lb_stale/$_df_lb_b" 2>/dev/null || continue
+      _df_lb_moved=1
+      # Judge the file we now hold privately. A file with the same name that is not stale is
+      # a live owner's (its process re-acquired, or a new process with the dead one's pid on
+      # its host) and goes back at once; then the lock is not ours to break.
+      _df_lock_judge "$_df_lb_stale/$_df_lb_b" "$_df_lb_b" "$_df_li_now"
+      if [ -z "$_df_lj_stale" ]; then
+        mv "$_df_lb_stale/$_df_lb_b" "$_df_ld/$_df_lb_b" 2>/dev/null ||
+          { mkdir "$_df_ld" 2>/dev/null && mv "$_df_lb_stale/$_df_lb_b" "$_df_ld/$_df_lb_b" 2>/dev/null; }
         rm -rf "$_df_lb_stale"
         return 1
       fi
     done
     rm -rf "$_df_lb_stale"
+  else
+    _df_lb_moved=1 # an abandoned directory without an owner file
   fi
+  [ -n "$_df_lb_moved" ] || return 1
+  _df_lock_hook break-rmdir
   rmdir "$_df_ld" 2>/dev/null
+  return 0
 }
 
 df_lock_acquire() {
@@ -339,34 +393,55 @@ df_lock_acquire() {
     (umask 027 && mkdir -p "$_df_lsd") 2>/dev/null || return 4
   fi
   _df_la_t0=$(df_now) || return 4
-  _df_la_broke=
   _df_la_retries=0
+  _df_la_seen= # our clock when we started watching an ownerless lock directory
   while :; do
+    _df_la_now=
+    _df_lock_hook mkdir
     if mkdir "$_df_ld" 2>/dev/null; then
-      _df_lock_claim && return 0
-      _df_la_state=retry
-    elif [ -f "$_df_ld/owner.$_df_lme" ]; then
-      # Our owner file is already there: the reply to an earlier attempt was lost (NFS), or
-      # this process took the lock before. It is ours if it is the only owner file.
-      _df_lock_owned && return 0
-      _df_la_state=retry
-    elif [ -d "$_df_ld" ] && { _df_lock_owners; [ "$_df_lo_n" -eq 0 ]; }; then
-      # A lock directory without any owner file: our own mkdir whose reply NFS lost (the
-      # retransmission got EEXIST), a holder between its rm and rmdir, or another process
-      # between its mkdir and its claim. Claim it: the only-owner check of _df_lock_claim
-      # settles any contention (the second claimant always sees two owner files and withdraws).
+      _df_la_seen=
       _df_lock_claim && return 0
       _df_la_state=retry
     else
-      _df_lock_inspect
-      _df_la_state=$_df_li_state
-      if [ "$_df_la_state" = stale ] && [ -z "$_df_la_broke" ]; then
-        _df_la_broke=1 # break a stale lock once, then retry
-        _df_lock_break
-        _df_la_state=retry
-      elif [ "$_df_la_state" = free ]; then
-        _df_la_state=retry # released between our mkdir and the inspection
-      fi
+      _df_lock_hook list
+      _df_lock_owners
+      case $_df_lo_list in
+        */"owner.$_df_lme"/*)
+          # Our owner file is already there: the reply to an earlier attempt was lost (NFS),
+          # or this process holds the lock. Rewrite it; it is ours if it is the only one.
+          _df_la_seen=
+          _df_lock_claim && return 0
+          _df_la_state=retry
+          ;;
+        *)
+          _df_lock_hook inspect
+          _df_lock_inspect
+          _df_la_state=$_df_li_state
+          if [ "$_df_la_state" = free ]; then
+            _df_la_seen=
+            _df_la_state=retry # released between our mkdir and the inspection
+          elif [ "$_df_li_files" = / ]; then
+            # Ownerless: claim it once it is older than the grace by its mtime (inspect said
+            # stale) or we have watched it ownerless for the grace; until then it belongs to
+            # its creator, who is about to write its owner file.
+            _df_la_now=$(df_now) || return 4
+            [ -n "$_df_la_seen" ] || _df_la_seen=$_df_la_now
+            if [ "$_df_la_state" = stale ] || [ $((_df_la_now - _df_la_seen)) -ge "$_df_lgrace" ]; then
+              _df_la_seen=
+              _df_lock_claim && return 0
+              _df_la_state=retry
+            else
+              _df_la_state=ownerless
+            fi
+          else
+            _df_la_seen=
+            if [ "$_df_la_state" = stale ]; then
+              _df_lock_break
+              _df_la_state=retry
+            fi
+          fi
+          ;;
+      esac
     fi
     if [ "$_df_la_state" = retry ]; then
       _df_la_retries=$((_df_la_retries + 1))
@@ -374,8 +449,12 @@ df_lock_acquire() {
       # mkdir keeps failing with no lock in the way: the state directory is unusable.
       [ -d "$_df_ld" ] || [ -w "$_df_lsd" ] || return 4
     fi
-    _df_la_now=$(df_now) || return 4
-    [ $((_df_la_now - _df_la_t0)) -lt "$_df_la_wait" ] || return 3
+    [ -n "$_df_la_now" ] || { _df_la_now=$(df_now) || return 4; }
+    # An ownerless directory is watched for the grace period even after WAIT (bounded: then
+    # it is claimed), so a lost mkdir reply is recovered also with WAIT 0.
+    if [ "$_df_la_state" != ownerless ]; then
+      [ $((_df_la_now - _df_la_t0)) -lt "$_df_la_wait" ] || return 3
+    fi
     sleep 1
   done
 }
@@ -383,6 +462,7 @@ df_lock_acquire() {
 df_lock_release() {
   _df_lock_paths "${1:-}" || return $?
   [ -f "$_df_ld/owner.$_df_lme" ] || return 1
+  _df_lock_hook release
   rm -f "$_df_ld/owner.$_df_lme" || return 1
   rmdir "$_df_ld" 2>/dev/null
   return 0

@@ -38,6 +38,16 @@ new connections then refused every connection from the shared gateway for 50-60 
 - Tests: fake fleet `rate_limit` per host (`count`, `window`, `style: channel|mux`) refusing with OpenSSH's
   messages; `tests/unit/test_P_{pacing,commands,root_batch}.py`, `tests/fleet/test_P_pacing_fleet.py`.
 
+### Fixed: lock races (contract 1.6 (lock))
+
+- Lock races (contract 1.6 (lock), `docs/INTERFACES.md` §9.5; CI run 48350991281): waiters no longer claim the
+  fresh lock directory of the process that has just created it (contenders retrying in step could all withdraw
+  from it, round after round, until their wait ran out); a directory without an owner file is claimed after
+  `DF_LOCK_GRACE` seconds (default 5) and reported `stale unknown` after that; a stale lock is broken each time it is
+  found, not once per call; a breaker judges each owner file again after moving it and puts a live one back; our
+  own owner file is rewritten rather than adopted; the host name is resolved once per process. Stress harness
+  `tests/fixtures/A0/lock_stress.py`, regression tests `tests/shell/test_R_lock_race.py`.
+
 ## [0.9.0] - 2026-12-09
 
 First release candidate of the managed login environment, contract 1.5 (`docs/INTERFACES.md` section 16,
