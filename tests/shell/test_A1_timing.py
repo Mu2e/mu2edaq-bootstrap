@@ -41,7 +41,9 @@ def _median(kind, home, cmd, env=None, interactive=False, runs=RUNS):
 def _baseline_home(tmp_path):
     base = (tmp_path / "base" / "home" / "mu2etest")
     base.mkdir(parents=True)
-    (base / ".bashrc").write_text("[ -f /etc/bashrc ] && . /etc/bashrc\n")
+    # "if" rather than "&&": without /etc/bashrc (Debian/Ubuntu have /etc/bash.bashrc) the file must still
+    # return 0, as the managed stub does.
+    (base / ".bashrc").write_text("if [ -f /etc/bashrc ]; then . /etc/bashrc; fi\n")
     (base / ".profile").write_text(":\n")
     return base.resolve()
 
