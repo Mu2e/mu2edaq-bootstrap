@@ -149,6 +149,29 @@ def test_repository_version_is_strict():
     assert __import__("re").match(r"^\d+\.\d+\.\d+$", (REPO / "VERSION").read_text().strip())
 
 
+def test_everything_that_names_the_version_agrees_with_version():
+    """VERSION is the one source: the INTERFACES 11 rule (X.Y.Z plus trailing newlines only), pyproject's
+    dynamic version and CMake's project() read the file; every man page names it in .TH; CHANGELOG has a
+    dated section for it."""
+    re = __import__("re")
+    raw = (REPO / "VERSION").read_text()
+    version = raw.rstrip("\n")
+    assert re.fullmatch(r"\d+\.\d+\.\d+", version) and raw == version + "\n", repr(raw)
+    pyproject = (REPO / "pyproject.toml").read_text()
+    assert re.search(r'^dynamic = \["version"\]$', pyproject, re.M)
+    assert re.search(r'^version = \{file = "VERSION"\}$', pyproject, re.M)
+    cmake = (REPO / "CMakeLists.txt").read_text()
+    assert 'file(STRINGS "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" MU2EDAQ_VERSION' in cmake
+    assert "VERSION ${MU2EDAQ_VERSION}" in cmake
+    pages = sorted((REPO / "man").glob("man*/*.[1-9]"))
+    assert pages
+    for page in pages:
+        th = [line for line in page.read_text().splitlines() if line.startswith(".TH ")]
+        assert len(th) == 1 and '"mu2edaq-bootstrap %s"' % version in th[0], (page.name, th)
+    assert re.search(r"^## \[%s\] - \d{4}-\d{2}-\d{2}$" % re.escape(version),
+                     (REPO / "CHANGELOG.md").read_text(), re.M)
+
+
 # --- container files -------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("target", ["alma9", "alma10"])

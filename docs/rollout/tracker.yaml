@@ -18,7 +18,7 @@ project:
   name: mu2edaq-bootstrap
   repo: github.com/Mu2e/mu2edaq-bootstrap (public; submodule of Mu2e/mu2edaq-main)
   updated: "2026-12-09"
-  version: "0.0.0 (pre-release; first signed tag will be v0.9.0 at G0)"
+  version: "0.9.0 (release candidate; the signed tag v0.9.0 is cut at G0)"
   summary: >-
     Managed, signed, hash-manifested login environment (bash primary; sh and csh/tcsh at parity)
     for the Mu2e DAQ group accounts on every DAQ host class (MC-2 / mgr-01 NFS domain, MC-1

@@ -3,11 +3,11 @@
 All notable changes to mu2edaq-bootstrap. Versions are strict, annotated, GPG-signed tags `vX.Y.Z` whose `VERSION`
 file equals the tag (decisions D20, D21); see `docs/OPERATIONS.md` section 4 for cutting a release.
 
-## [0.9.0] - unreleased
+## [0.9.0] - 2026-12-09
 
-First release candidate of the managed login environment, contract 1.4 (`docs/INTERFACES.md` section 16,
-including the decisions of section 17.1). To be tagged at gate G0 once CI is green on GitHub; `VERSION` is set to `0.9.0` in the
-release commit.
+First release candidate of the managed login environment, contract 1.5 (`docs/INTERFACES.md` section 16,
+including the decisions of section 17.1). `VERSION` is `0.9.0`; the signed tag `v0.9.0` is cut at gate G0, once CI
+is green on GitHub (`docs/OPERATIONS.md` section 4.1).
 
 ### Login runtime (DAQ accounts; POSIX sh, tcsh, one bash helper; no Python)
 
@@ -107,6 +107,22 @@ release commit.
   local modes stay on their host and uid (`--allow-other-host`); rollback uses the source run's settings and
   transports; `commands.sh` keeps the total session cap; the report counts direct sessions to a gateway against its
   `per_jump` cap.
+
+### Release preparation (contract 1.5; findings BS-001 to BS-005 of the mega-review)
+
+- **Releases ship the man pages** (BS-003, captain's decision): `man/` is part of the installer's `git archive` of
+  the verified commit and becomes `releases/<id>/man/`, covered by the MANIFEST; `12-manpath` (sh and csh) puts
+  `~/.mu2edaq/current/man` on `MANPATH` after `~/.local/share/man` and `~/man`, so `man mu2edaq-dotfiles` works in
+  every managed shell. The integrity check at login now hashes these 42 pages as well.
+- An identical reinstall with `--trust-fingerprint` re-pins a missing or empty `state/trust-pinned` and so clears
+  `error:no-pinned` (BS-004; the no-op path of 1.4 already did it, now stated in the contract and pinned by
+  regression tests; the manual copy in `docs/OPERATIONS.md` 3.4 is gone).
+- The `.bashrc` stub comment names the recovery line that tcsh login shells parse,
+  `ssh -t ACCOUNT@HOST 'exec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 bash -l'` (BS-001).
+- doctor's 30-day release-key expiry note is verified and stays a note: no issue code; an expired key that is still
+  pinned stays a trust rejection (BS-005, DESIGN B.15).
+- `tests/helpers/README.md` names the container user `dfbuild` (BS-002); DESIGN and the user documentation
+  describe the review fixes (RFIX section 4).
 
 ### Known open items
 

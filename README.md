@@ -19,8 +19,8 @@ stdin; correctness beats features.
 
 ## Status
 
-**0.9.x pre-release; the rollout is gated.** `VERSION` reads `0.0.0` until the captain sets it to `0.9.0` for the
-first signed tag.
+**0.9.0 release candidate; the rollout is gated.** `VERSION` is `0.9.0`; the signed tag `v0.9.0` is cut at gate G0,
+once CI is green on GitHub (`docs/OPERATIONS.md` section 4.1).
 
 | Done | Pending |
 |---|---|
