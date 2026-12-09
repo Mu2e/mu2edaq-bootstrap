@@ -131,7 +131,8 @@ EOF
 usage: mu2edaq-dotfiles status [--json] [--home DIR] [--no-network] [--operator-principal P]
                                [--source DIR]
 Read-only report (schema mu2edaq-dotfiles/status/1). Works on a home that was never installed.
-Exit 0 without warnings, 1 with warnings or errors, 4 when the home is unusable.
+Exit 0 without warnings, 1 with warnings or errors, 4 when the home is unusable. A home that does
+not exist is still described (home_stat.exists false, no issues) and exits 4.
 EOF
       ;;
     verify) printf 'usage: mu2edaq-dotfiles verify [--home DIR] [--json]\nIntegrity of the MANIFEST: exit 0 clean, 1 drift, 4 not installed.\n' ;;
@@ -334,7 +335,12 @@ df_main() {
   else
     exec 3>&1
   fi
-  df_setup_home "$opt_home"
+  # A home that does not exist: status describes it (exit 4, INTERFACES 9.4); every other command
+  # refuses with exit 4 and creates nothing.
+  case $_df_cmd in
+    status) df_setup_home "$opt_home" missing-ok ;;
+    *) df_setup_home "$opt_home" ;;
+  esac
   case $_df_cmd in
     install) df_cmd_install ;;
     update) df_cmd_update ;;

@@ -295,13 +295,17 @@ df_hash_list() {
 # ---------------------------------------------------------------------------------------------
 # Home, account, host
 # ---------------------------------------------------------------------------------------------
-# df_setup_home DIR|"" : validate the target home and set df_h (physical path) and the layout
-# variables. With --home DIR different from the real $HOME, HOME itself is redirected (and the
-# XDG and tool variables that could point into the real home are unset), so nothing this
+# df_setup_home DIR|"" [missing-ok]: validate the target home and set df_h (physical path) and
+# the layout variables. With --home DIR different from the real $HOME, HOME itself is redirected
+# (and the XDG and tool variables that could point into the real home are unset), so nothing this
 # process starts can touch the real home.
+# A home that is not a directory is a precondition failure (exit 4, nothing created) for every
+# command, except with "missing-ok" (status only, INTERFACES 9.4): then df_home_missing=1 and df_h
+# is the path as given, so status can describe the missing home instead of dying.
 df_setup_home() {
   df_real_home=${HOME:-}
   df_home_given=0
+  df_home_missing=0
   if [ -n "${1:-}" ]; then
     df_home_given=1
     _df_sh_h=$1
@@ -310,8 +314,14 @@ df_setup_home() {
   fi
   [ -n "$_df_sh_h" ] || df_die 4 "HOME is not set"
   case $_df_sh_h in /*) ;; *) df_die 2 "--home must be an absolute path: $_df_sh_h" ;; esac
-  [ -d "$_df_sh_h" ] || df_die 4 "home directory does not exist: $_df_sh_h"
-  df_h=$(cd -P "$_df_sh_h" 2>/dev/null && pwd -P) || df_die 4 "cannot enter $_df_sh_h"
+  if [ -d "$_df_sh_h" ]; then
+    df_h=$(cd -P "$_df_sh_h" 2>/dev/null && pwd -P) || df_die 4 "cannot enter $_df_sh_h"
+  elif [ "${2:-}" = missing-ok ]; then
+    df_home_missing=1
+    df_h=$_df_sh_h
+  else
+    df_die 4 "home directory does not exist: $_df_sh_h"
+  fi
   case $df_h in
     *[!A-Za-z0-9._/@+-]*) df_die 4 "home path has characters outside [A-Za-z0-9._/@+-]: $df_h" ;;
   esac
@@ -321,6 +331,7 @@ df_setup_home() {
   fi
   df_is_real_home=0
   [ "$df_h" = "$df_real_home_p" ] && df_is_real_home=1
+  [ "$df_home_missing" = 1 ] && [ "$df_h" = "$df_real_home" ] && df_is_real_home=1
   if [ "$df_home_given" = 1 ] && [ "$df_is_real_home" = 0 ]; then
     unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME XDG_STATE_HOME GNUPGHOME PYTHONUSERBASE \
       ZDOTDIR UV_CACHE_DIR UV_TOOL_DIR UV_TOOL_BIN_DIR UV_PYTHON_INSTALL_DIR CARGO_HOME \

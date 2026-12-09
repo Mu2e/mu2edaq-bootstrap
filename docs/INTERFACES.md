@@ -509,7 +509,8 @@ tool's version.
 
 A verification that fails for an environment reason (timeout, no gpg, clone, pinned list, tag or commit) is
 **4**; only a trust failure is **6** (1.4, OD-4). Per command (A4 §2.1, §2.4 and the `--help` texts): `status` exits 0 without warn/error issues, 1 with them, 2 usage, 4 when the home is
-unusable; `verify` 0 clean, 1 drift, 4 not installed; `install --on-drift abort` with drift exits 1 with
+unusable (a home that does not exist still gets its §9.4 document on stdout, with exit 4; every other command
+refuses a missing home with exit 4 and creates nothing; 1.6 (report)); `verify` 0 clean, 1 drift, 4 not installed; `install --on-drift abort` with drift exits 1 with
 `aborted:"drift"` and changes nothing; a downgrade without `--allow-downgrade` is 4 (use `rollback`); an unsigned
 dev install into the real `$HOME` without `--yes` is **2** (usage); `repair` exits 5 when it must re-clone and
 cannot.
@@ -703,6 +704,15 @@ local command and the report agree, apart from A4's deliberate differences (§17
 fleet view (`E_UNREACHABLE E_AUTH_DENIED E_HOME_MISSING E_TAG_MISMATCH W_KEYTAB_KINIT_FAILED I_ACCOUNT_ABSENT
 I_NO_HOME I_ROOT_PATH_USED I_SHARED_HOME I_ACTIVE_SESSIONS I_THROTTLED`) are never emitted locally.
 - `exit_code` is the status command's own exit status (§8).
+- **A home that does not exist** (not a directory: absent, a dangling symlink; 1.6 (report)) is described, not an
+  error without output: `home_stat.exists` is `false` and its other fields `null`, `home_id` `null`, `installed`
+  `false`, `integrity.status` `not-installed`, `safe_mode` as for a never-installed home (`no-runtime`), the
+  sections that only test files in the home are empty, `shells` and `git` keep their passwd and PATH facts,
+  `packages`, `kerberos` and `ssh` are empty (not probed), no network is used (`vault.reachable` `null`), `issues`
+  is empty (a missing home is `E_HOME_MISSING` or `I_NO_HOME`, fleet codes) and `exit_code` is **4** (the home is
+  unusable, §8). Nothing is created and nothing is printed on stderr. The report turns it into `E_HOME_MISSING`
+  where `config/accounts.yaml` expects the account on the host class, else `I_NO_HOME`, and derives nothing else
+  from that document, as deploy's plan skips the target (`skipped` `E_HOME_MISSING` / `absent` `I_NO_HOME`).
 - `safe_mode.reason` is the first matching switch of §3 that can be seen from outside a login: `env`, `file`,
   `host-file`, `no-runtime` (`cmdline` and `no-bashrc` are never reported).
 - Status is read-only (it writes, locks and creates nothing in the home), prints nothing but the document on

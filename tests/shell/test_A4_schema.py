@@ -114,6 +114,24 @@ def test_never_installed_home_from_a_staged_tree(tmp_path):
 
 
 @need_status
+@pytest.mark.parametrize("operator", [False, True], ids=["plain", "operator-principal"])
+def test_a_home_that_does_not_exist(tmp_path, operator):
+    """The document status prints for a missing home (exit 4, INTERFACES 9.4) is a valid status/1 document."""
+    stage = h.build_tree(tmp_path / "payload", tools_tsv=TOOLS, packages_tsv=PACKAGES)
+    home = tmp_path / "home" / "mu2ecrv"
+    extra = ["--operator-principal", PERSONS[1]] if operator else []
+    r = h.run_df(home, ["status", "--json", "--no-network", "--source", str(stage)] + extra, tmp_path,
+                 script=stage / "runtime" / "bin" / "mu2edaq-dotfiles")
+    assert r.rc == 4 and r.err == "", r
+    doc = json.loads(r.out)
+    _valid(doc)
+    _no_foreign_principals(r)
+    assert doc["home_stat"]["exists"] is False and doc["exit_code"] == 4 and doc["issues"] == []
+    assert ("operator_listed" in doc["kerberos"]["k5login"]) is operator
+    assert not os.path.lexists(str(home))
+
+
+@need_status
 def test_clean_install(tmp_path, repo):
     home = h.new_home(tmp_path)
     h.clone_into(repo.path, home, "v0.9.0")

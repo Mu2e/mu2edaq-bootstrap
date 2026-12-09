@@ -1298,6 +1298,48 @@ df_status_collect() {
   df_status_finish
 }
 
+# df_status_collect_nohome: the document of a home that does not exist (df_home_missing=1, INTERFACES
+# 9.4). home_stat.exists is false and its other fields null; the collectors that only test files in
+# the home run and find nothing (installed false, integrity not-installed, empty legacy, clone, locks,
+# backups, trust and secrets), as do the passwd and PATH facts of shells and git; nothing runs against
+# the home and no network is used: packages, kerberos and ssh are reported empty, not probed, and the
+# Vault request is skipped. No issue is raised: a missing home is E_HOME_MISSING or I_NO_HOME, which
+# need the fleet view (accounts.yaml expected_on), and nothing else applies without a home. Exit 4.
+df_status_collect_nohome() {
+  df_issue_raw=
+  df_issue_lines=
+  df_issues=
+  df_n_err=0
+  df_n_warn=0
+  df_no_network=1
+  df_s_collected=$(df_iso_now)
+  df_s_fqdn=$(df_fqdn) || df_s_fqdn=$df_short
+  df_s_inode=
+  df_s_home_stat='{"exists":false,"owner":null,"owner_uid":null,"owner_ok":null,"mode":null,"writable":null,"inode":null,"fs_source":null,"fs_type":null,"fs_target":null}'
+  df_s_home_id=null
+  df_collect_installed
+  df_collect_integrity
+  df_collect_legacy
+  df_collect_clone
+  df_collect_update
+  df_collect_lock
+  df_collect_backups
+  df_collect_trust
+  df_s_packages='{"tools":[],"packages":[]}'
+  df_collect_shells
+  _df_cn_op=
+  [ -z "${opt_operator:-}" ] || _df_cn_op=',"operator_listed":false'
+  df_s_kerberos=$(printf '{"k5login":{"present":false,"mode":null,"owner_ok":null,"principals_count":0,"malformed":0,"duplicates":0%s},"keytab":{"dir":%s,"expected":%s,"present":false,"files":[]},"ccache":{"default":null,"shared_present":null,"shared_has_person":null,"private_count":0,"stale_count":0}}' \
+    "$_df_cn_op" "$(df_jsn "${MU2EDAQ_DOTFILES_KRB_KEYTAB_DIR:-$df_h/.krb5}")" "$(df_jsn "$df_account.keytab")")
+  df_s_ssh='{"dir_ok":null,"dir_mode":null,"config_ok":null,"config_mode":null,"config_managed":false,"config_parse_ok":null,"keys":0,"keys_perms_bad":0,"expectations":{"checked":0,"failed":0,"failures":[]},"selector":{"present":false,"config":null,"ok":null},"dir_present":false,"config_present":false,"detail":null}'
+  df_collect_git
+  df_collect_vault
+  df_collect_secrets
+  df_issue_raw=
+  df_status_finish
+  df_s_exit=4
+}
+
 # df_status_finish: merge the issues and set the exit code (1 with a warning or an error).
 df_status_finish() {
   df_issues_finish
@@ -1322,6 +1364,12 @@ df_status_json() {
 }
 
 df_status_text() {
+  if [ "${df_home_missing:-0}" = 1 ]; then
+    printf 'mu2edaq-dotfiles is not installed for %s@%s: the home directory %s does not exist\n' \
+      "$df_account" "$df_short" "$df_h"
+    printf '  install, update and repair refuse (exit 4) until the home exists with the right owner\n'
+    return 0
+  fi
   if [ "$df_s_installed" = 1 ]; then
     printf 'mu2edaq-dotfiles %s (release %s) for %s@%s, installed %s by %s\n' "$df_iv_VERSION" \
       "$df_iv_RELEASE_ID" "$df_account" "$df_short" "$df_iv_INSTALLED_AT" "$df_iv_INSTALLED_BY"
@@ -1347,7 +1395,11 @@ df_cmd_status() {
   df_tmp_make
   trap 'df_cleanup' EXIT
   df_hash_tool || :
-  df_status_collect
+  if [ "${df_home_missing:-0}" = 1 ]; then
+    df_status_collect_nohome
+  else
+    df_status_collect
+  fi
   if [ "$df_json" = 1 ]; then
     df_status_json >&3
   else

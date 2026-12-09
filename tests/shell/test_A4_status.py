@@ -107,6 +107,82 @@ def test_status_of_a_never_installed_home_from_a_staged_tree(tmp_path):
     assert "operator_listed" not in r3.json["kerberos"]["k5login"]
 
 
+def _run_missing(home, args, tmp_path, script, shell, how):
+    """Run mu2edaq-dotfiles for a home that does not exist, named by --home or by HOME itself (h.run_df would
+    create a HOME it is given)."""
+    if how == "--home":
+        return h.run_df(home, args, tmp_path, script=script, shell=shell)
+    env = h.base_env(tmp_path)
+    env["HOME"] = str(home)
+    proc = subprocess.run(list(shell) + [str(script)] + list(args), env=env, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, timeout=240, cwd=str(tmp_path))
+    return h.Run(proc.returncode, proc.stdout.decode("utf-8", "replace"), proc.stderr.decode("utf-8", "replace"),
+                 proc.args)
+
+
+@pytest.mark.parametrize("shell", h.shells(), ids=[s[0] for s in h.shells()])
+@pytest.mark.parametrize("how", ["--home", "HOME"])
+def test_status_describes_a_home_that_does_not_exist(tmp_path, shell, how):
+    """Live baseline (mu2e-mc1-worker-05, /home over NFS): mu2ecrv and mu2ecr01..06 have a passwd entry and no home.
+    status used to die with exit 4 and no document, and the report called it E_TOOL_BROKEN. status describes the
+    missing home instead (INTERFACES 9.4): one document, home_stat.exists false, no issue, exit 4; read-only and
+    silent on stderr, in text mode too."""
+    stage = h.build_tree(tmp_path / "payload")
+    script = stage / "runtime" / "bin" / "mu2edaq-dotfiles"
+    parent = tmp_path / "home"
+    parent.mkdir()
+    home = parent / "mu2ecrv"
+    before = (h.snapshot(parent), h.snapshot(stage))
+    r = _run_missing(home, ["status", "--json", "--no-network", "--source", str(stage), "--operator-principal",
+                            PRINCIPALS[0]], tmp_path, script, shell[1], how)
+    assert r.rc == 4, r
+    assert r.err == "", r
+    doc = json.loads(r.out)  # stdout is exactly one JSON document
+    _check_shape_nohome(doc)
+    assert doc["home"] == str(home) and doc["account"] == "mu2etest" and doc["host_class"] == "mc2"
+    assert doc["home_stat"] == {"exists": False, "owner": None, "owner_uid": None, "owner_ok": None, "mode": None,
+                                "writable": None, "inode": None, "fs_source": None, "fs_type": None,
+                                "fs_target": None}
+    assert doc["home_id"] is None and doc["installed"] is False and doc["version"] is None
+    assert doc["integrity"]["status"] == "not-installed" and doc["issues"] == [] and doc["exit_code"] == 4
+    assert doc["kerberos"]["k5login"] == {"present": False, "mode": None, "owner_ok": None, "principals_count": 0,
+                                          "malformed": 0, "duplicates": 0, "operator_listed": False}
+    assert doc["vault"]["reachable"] is None and doc["packages"] == {"tools": [], "packages": []}
+    assert doc["git"]["version"], "git's version is a host fact: still reported"
+    assert PRINCIPALS[0] not in r.out
+    text = _run_missing(home, ["status", "--source", str(stage)], tmp_path, script, shell[1], how)
+    assert text.rc == 4 and text.err == "", text
+    assert "the home directory %s does not exist" % home in text.out, text
+    assert not os.path.lexists(str(home))
+    assert (h.snapshot(parent), h.snapshot(stage)) == before, "status created or changed something"
+
+
+def _check_shape_nohome(doc):
+    assert list(doc) == h.STATUS_KEYS, "keys out of order or missing: %s" % sorted(set(h.STATUS_KEYS) ^ set(doc))
+    assert doc["schema"] == "mu2edaq-dotfiles/status/1"
+    assert set(doc["kerberos"]) == {"k5login", "keytab", "ccache"}
+
+
+@pytest.mark.parametrize("args", [
+    ["install", "--json", "--no-packages", "--yes"], ["install", "--dry-run"], ["update", "--json"],
+    ["update", "--check", "--json"], ["repair", "--yes", "--json"], ["rollback", "--yes", "--json"],
+    ["uninstall", "--yes", "--json"], ["verify", "--json"], ["diff"], ["disable"], ["enable"],
+    ["disable", "--host"], ["doctor", "--json"],
+], ids=lambda a: "-".join(a).replace("--", ""))
+def test_every_other_command_refuses_a_home_that_does_not_exist(tmp_path, args):
+    """Only status describes a missing home; everything else is a precondition failure (exit 4) that creates
+    nothing: never the home, never ~/.mu2edaq (disable would otherwise make ~/.mu2edaq/disable)."""
+    stage = h.build_tree(tmp_path / "payload")
+    parent = tmp_path / "home"
+    parent.mkdir()
+    home = parent / "mu2ecrv"
+    before = h.snapshot(parent)
+    r = h.run_df(home, args, tmp_path, script=stage / "runtime" / "bin" / "mu2edaq-dotfiles")
+    assert r.rc == 4, r
+    assert "home directory does not exist: %s" % home in r.err, r
+    assert not os.path.lexists(str(home)) and h.snapshot(parent) == before
+
+
 def test_status_of_an_installed_home_is_read_only(tmp_path, a4repo):
     home = _installed(tmp_path, a4repo)
     before = h.snapshot(home)
