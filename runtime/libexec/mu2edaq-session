@@ -223,7 +223,7 @@ _s_main() {
   # The cache's principal decides the delegated, ours and other rows and the "person" purge;
   # the default KRB_PURGE_SHARED=always never reads it for a shared cache (one klist less in
   # every such shell, and one wait less on a hung KCM). A cache that did not answer klist is
-  # not destroyed either (_s_destroy).
+  # not destroyed either.
   _s_person=
   _s_hung=0
   if [ "$_s_cls" != shared ] || [ "${MU2EDAQ_DOTFILES_KRB_PURGE_SHARED:-always}" = person ]; then

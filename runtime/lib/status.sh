@@ -1448,7 +1448,7 @@ df_pinned_key_expiry() {
       break
     fi
   done
-  [ -n "$_df_pk_asc" ] && command -v gpg >/dev/null 2>&1 || return 0
+  if [ -z "$_df_pk_asc" ] || ! command -v gpg >/dev/null 2>&1; then return 0; fi
   _df_pk_home=${df_tmp:-${TMPDIR:-/tmp}}/gnupg-show.$$
   mkdir -p "$_df_pk_home" && chmod 700 "$_df_pk_home" || return 0
   _df_pk_now=$(df_now) || return 0
@@ -1520,7 +1520,7 @@ df_cmd_doctor() {
   for _df_dd_f in "$df_mu"/local/env.sh "$df_mu"/local/env.bash "$df_mu"/local/interactive.sh \
     "$df_mu"/local/interactive.bash "$df_mu"/local/logout.sh "$df_mu"/local/functions.d/*.sh \
     "$df_mu"/local/functions.d/*.bash; do
-    [ -f "$_df_dd_f" ] && [ -r "$_df_dd_f" ] || continue
+    if [ ! -f "$_df_dd_f" ] || [ ! -r "$_df_dd_f" ]; then continue; fi
     _df_dd_x=$(grep -n -E '^[^#]*(\<set[[:space:]]+-[A-Za-z]*[eu]|\<set[[:space:]]+-o[[:space:]]+(errexit|nounset)|\$\{[A-Za-z_][A-Za-z0-9_]*:?\?)' \
       "$_df_dd_f" 2>/dev/null | cut -d: -f1 | tr '\n' ' ') || _df_dd_x=
     [ -z "$_df_dd_x" ] ||
