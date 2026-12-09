@@ -36,9 +36,10 @@ MGR, GW, W05 = "mu2e-mgr-01.fnal.gov", "g2gateway01.fnal.gov", "mu2e-mc1-worker-
 ACCOUNTS = ["mu2edaq", "mu2eshift", "mu2edcs", "mu2ecrv", "mu2edb", "mu2eextmon", "mu2epro", "mu2eraw", "mu2estm",
             "mu2etrig", "mu2etrk", "mu2ecalo", "mu2ecr01", "mu2ecr02", "mu2ecr03", "mu2ecr04", "mu2ecr05", "mu2ecr06",
             "mu2ebatch", "mu2ehwdev", "mu2etem"]
-#: The host's limit (3 new connections per 1 s) and the tools' pacing (3 per 1.6 s).
+#: The host's limit (3 new connections per 1 s) and the tools' pacing (3 per 2 s: the fake ssh's arrival lags the
+#: tool's start by its interpreter's start-up time, which varies under load; the extra second absorbs that).
 HOST_LIMIT = {"count": 3, "window": 1.0}
-PACED = {"MU2EDAQ_DOTFILES_CONNECT_RATE_PER_HOST": "3", "MU2EDAQ_DOTFILES_CONNECT_RATE_WINDOW_S": "1.6",
+PACED = {"MU2EDAQ_DOTFILES_CONNECT_RATE_PER_HOST": "3", "MU2EDAQ_DOTFILES_CONNECT_RATE_WINDOW_S": "2",
          "MU2EDAQ_DOTFILES_THROTTLE_BACKOFF_S": "1.5", "MU2EDAQ_DOTFILES_THROTTLE_RETRIES": "2"}
 #: No pacing (the burst the live run made), throttle retries after the host's window has passed.
 UNPACED = {"MU2EDAQ_DOTFILES_CONNECT_RATE_PER_HOST": "0", "MU2EDAQ_DOTFILES_THROTTLE_BACKOFF_S": "3.5",
@@ -307,7 +308,7 @@ def test_print_mode_paces_across_rounds(tmp_path):
 
     f = cfleet.CFleet(tmp_path, hosts={MGR: mgr_spec({"count": 3, "window": 1.0})})
     try:
-        env = dict(PACED, MU2EDAQ_DOTFILES_CONNECT_RATE_WINDOW_S="2")
+        env = dict(PACED)
         accounts = "mu2edaq,mu2etrk,mu2edcs,mu2ecrv,mu2edb,mu2eextmon,mu2epro"
         result = f.deploy("verify", "--version", "v0.9.0", "--hosts", "mu2e-mgr-01", "--accounts", accounts,
                           "--access", "login", "--print-commands", env=env)
