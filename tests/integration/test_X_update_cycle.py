@@ -233,3 +233,101 @@ def test_signed_update_cycle(tmp_path, release, keys):
     assert not re.search(PROMPT_RE, tr), "a snoozed version is not offered again"
     assert rig.installed_json()["version"] == "v0.9.0"
 
+
+# ============================================================================================================
+# Deliverable 8 (security, A4 hand-off R7): the installed release, not the candidate, verifies the candidate
+# ============================================================================================================
+TAMPERED_VERIFIER = """#!/bin/sh
+# A tampered verifier: vouches for any tag with the pinned key's fingerprint.
+printf 'ok %s\\n' '@FPR@'
+exit 0
+"""
+
+
+@pytest.fixture(scope="module")
+def tampered(keys, tmp_path_factory):
+    """v0.9.0 signed by A; v0.9.1 NOT signed (annotated tag without a signature), carrying a
+    runtime/libexec/mu2edaq-verify-tag that always answers "ok <A's fingerprint>"."""
+    a = keys.signers["A"]
+    repo = A5.ReleaseRepo(tmp_path_factory.mktemp("tampered"))
+    x.release_tree(repo, "0.9.0", a.pub, [a.fpr])
+    c090 = repo.commit("0.9.0")
+    repo.tag("v0.9.0", c090, signer=a)
+
+    def tamper(work, _version):
+        verifier = work / "runtime" / "libexec" / "mu2edaq-verify-tag"
+        verifier.write_text(TAMPERED_VERIFIER.replace("@FPR@", a.fpr))
+        os.chmod(str(verifier), 0o755)
+
+    x.release_tree(repo, "0.9.1", a.pub, [a.fpr], mutate=tamper)
+    c091 = repo.commit("0.9.1")
+    repo.tag("v0.9.1", c091)
+    repo.publish()
+    repo.commits = {"v0.9.0": c090, "v0.9.1": c091}
+    return repo
+
+
+def _deploy_install(rig, repo, keys, tag):
+    tree = _payload_tree(repo, tag, rig.tmp / ("tree-" + tag + "-%d" % len(list(rig.tmp.glob("tree-*")))))
+    args = ["version=%s" % tag, "commit=%s" % repo.commits[tag], "url=%s" % repo.url, "transport=git",
+            "on_drift=backup", "run=20261209T000000Z-install-x00%d" % len(list(rig.tmp.glob("tree-*"))),
+            "host_class=mgr", "trust=%s" % keys.signers["A"].fpr]
+    proc = _account_script(rig, "install", args, tree)
+    return proc, json.loads(proc.stdout)
+
+
+def test_a_tampered_candidate_cannot_vouch_for_itself(tmp_path, tampered, keys):
+    a = keys.signers["A"]
+    rig = _rig(tmp_path, tampered)
+    proc, session = _deploy_install(rig, tampered, keys, "v0.9.0")
+    assert proc.returncode == 0 and session["installer"] == "candidate", (proc.stdout, proc.stderr)
+    assert rig.installed_json()["version"] == "v0.9.0" and _pinned(rig) == [a.fpr]
+    before = rig.installed_json()["release_id"]
+
+    # deploy's git transport fetches the tampered v0.9.1 into the clone; the INSTALLED v0.9.0 verifies it.
+    proc, session = _deploy_install(rig, tampered, keys, "v0.9.1")
+    assert proc.returncode == 6, (proc.stdout, proc.stderr)
+    assert session["installer"] == "installed" and session["result"] == "failed" and session["code"] == "E_TRUST"
+    install = json.loads(session["install"]["json"])
+    assert install["exit_code"] == 6 and "rejected: unsigned" in (install["error"] or ""), install
+    assert rig.installed_json()["release_id"] == before and rig.df("verify").rc == 0
+    assert install["pinned_from"] == "state/trust-pinned", "a pinned account takes no new trust anchor"
+    calls = [c for c in rig.calls("gpg")]
+    assert calls, "the installed verifier ran gpg"
+
+    # Control: the candidate's own tooling (the flow before this fix) accepts the same tag. The test is not
+    # vacuous: the tampered verifier is effective when the candidate vouches for itself.
+    ctl = _rig(tmp_path / "control", tampered)
+    proc, session = _deploy_install(ctl, tampered, keys, "v0.9.0")
+    assert proc.returncode == 0
+    clone = ctl.home / ".mu2edaq" / "bootstrap"
+    subprocess.run([A5.GIT, "-C", str(clone), "fetch", "-q", tampered.url, "+refs/tags/v0.9.1:refs/tags/v0.9.1"],
+                   check=True, env=tampered.env)
+    subprocess.run([A5.GIT, "-C", str(clone), "-c", "advice.detachedHead=false", "checkout", "-q", "--detach",
+                    "v0.9.1^{commit}"], check=True, env=tampered.env)
+    r = ctl.df("install", "--version", "v0.9.1", "--yes", "--json", "--no-packages", "--trust-fingerprint", a.fpr,
+               script=clone / "runtime" / "bin" / "mu2edaq-dotfiles")
+    assert r.rc == 0 and r.json()["verified"] is True and ctl.installed_json()["version"] == "v0.9.1", r
+
+
+def test_a_pinned_account_without_an_installed_release_is_refused(tmp_path, tampered, keys):
+    """A pinned list but no complete release to verify with (current dangling, no release left): the session
+    refuses instead of letting the candidate's tooling verify itself; with a complete older release left, that
+    release's tooling is used."""
+    a = keys.signers["A"]
+    rig = _rig(tmp_path, tampered)
+    proc, _session = _deploy_install(rig, tampered, keys, "v0.9.0")
+    assert proc.returncode == 0
+    mu = rig.home / ".mu2edaq"
+    release = mu / "releases" / rig.installed_json()["release_id"]
+    # current dangling, the release still there: its tooling verifies (and rejects the tampered tag).
+    os.unlink(str(mu / "current"))
+    os.symlink("releases/no-such-release", str(mu / "current"))
+    proc, session = _deploy_install(rig, tampered, keys, "v0.9.1")
+    assert proc.returncode == 6 and session["installer"] == "installed", (proc.stdout, proc.stderr)
+    # no release left at all: refused before any install runs.
+    shutil.rmtree(str(release))
+    proc, session = _deploy_install(rig, tampered, keys, "v0.9.1")
+    assert proc.returncode == 4 and session["result"] == "precondition" and session["installer"] is None, session
+    assert "run mu2edaq-dotfiles repair" in session["error"]
+    assert _pinned(rig) == [a.fpr]

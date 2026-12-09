@@ -565,7 +565,10 @@ df_latest_tag() {
 
 # df_build_pinned SOURCE_TREE: write $df_tmp/pinned.fpr (INTERFACES 11): state/trust-pinned
 # plus --trust-fingerprint; for a first install without either, the --source tree's
-# config/release-signers.fpr. Sets df_pinned_from.
+# config/release-signers.fpr, unless that tree is the account's own clone ~/.mu2edaq/bootstrap:
+# the clone holds the candidate, and a pinned list taken from the candidate is never used (deploy
+# runs "current/bin/mu2edaq-dotfiles install --source ~/.mu2edaq/bootstrap --version V").
+# Sets df_pinned_from.
 df_build_pinned() {
   df_pinned=$df_tmp/pinned.fpr
   : >"$df_pinned"
@@ -579,8 +582,12 @@ df_build_pinned() {
     df_pinned_from=${df_pinned_from:+$df_pinned_from+}--trust-fingerprint
   fi
   if [ ! -s "$df_pinned" ] && [ -n "${1:-}" ] && [ -r "$1/config/release-signers.fpr" ]; then
-    df_fpr_list "$1/config/release-signers.fpr" >>"$df_pinned"
-    df_pinned_from="--source config/release-signers.fpr"
+    _df_bp_src=$(cd -P "$1" 2>/dev/null && pwd -P) || _df_bp_src=$1
+    _df_bp_clone=$(cd -P "$df_clone_def" 2>/dev/null && pwd -P) || _df_bp_clone=$df_clone_def
+    if [ "$_df_bp_src" != "$_df_bp_clone" ]; then
+      df_fpr_list "$1/config/release-signers.fpr" >>"$df_pinned"
+      df_pinned_from="--source config/release-signers.fpr"
+    fi
   fi
   sort -u "$df_pinned" -o "$df_pinned"
   [ -s "$df_pinned" ]

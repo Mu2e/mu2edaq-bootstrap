@@ -10,9 +10,17 @@
 #   2. transport: git (clone or fetch URL into ~/.mu2edaq/bootstrap) or bundle (the payload's
 #      bundle/mu2edaq-bootstrap.bundle, then origin points at URL); checkout --detach of the tag;
 #      HEAD must equal SHA (else exit 6, E_TAG_MISMATCH);
-#   3. ~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles install --version vX.Y.Z --yes --json
-#      --on-drift P --deploy-run ID [--host-class C] [--allow-downgrade] --trust-fingerprint FPR...
-#      (run with /bin/sh; the trust list is the deploy checkout's config/release-signers.fpr);
+#   3. the install, run with /bin/sh by the tooling that anchors trust (INTERFACES 11, A4 hand-off R7):
+#      - a release is installed (~/.mu2edaq/current, else the newest complete release when current is
+#        broken): ITS ~/.mu2edaq/current/bin/mu2edaq-dotfiles install --source ~/.mu2edaq/bootstrap
+#        --version vX.Y.Z ..., so the installed verifier and the pinned list state/trust-pinned check the
+#        candidate; a tampered candidate (say, a mu2edaq-verify-tag that always says ok) cannot vouch for
+#        itself. --trust-fingerprint is passed only when no pinned list exists yet (a dev install);
+#      - a first install: the clone's own ~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles install
+#        --version vX.Y.Z ... --trust-fingerprint FPR... (the deploy checkout's config/release-signers.fpr:
+#        the only time the deploy checkout's list is used); with a pinned list but no installed release
+#        to verify with, the session refuses (exit 4; run mu2edaq-dotfiles repair);
+#      common options: --yes --json --on-drift P --deploy-run ID [--host-class C] [--allow-downgrade];
 #   4. the staged status --json --no-network (post-state) and the installed verify --json.
 # Dry-run mode (dry_run=1): no clone and no change; the staged tool runs
 #   install --dry-run --json --yes --source <payload tree> --allow-unsigned-dev --no-network ...
@@ -68,6 +76,8 @@ esac
 _i_clone=$HOME/.mu2edaq/bootstrap
 _i_staged=$(_mdq_staged)
 _i_w=''
+# installed: the trusted tooling of an installed release verifies; candidate: a first install (step 3).
+_i_installer=''
 # Set by _mdq_transport (lib.sh).
 _mdq_clone_action='' _mdq_head=''
 
@@ -76,7 +86,8 @@ _i_install_rc='' _i_post_rc='' _i_verify_rc=''
 _i_out() {
     printf '{"schema":"mu2edaq-bootstrap/install-session/1","account":%s,"version":%s,"transport":%s,"dry_run":%s,' \
         "$(_mdq_jopt "${USER:-}")" "$(_mdq_jstr "$_i_version")" "$(_mdq_jstr "$_i_tr")" "$(_mdq_jbool "$_i_dry")"
-    printf '"result":%s,"code":%s,"error":%s,' "$(_mdq_jstr "$1")" "$(_mdq_jopt "$2")" "$(_mdq_jopt "$3")"
+    printf '"result":%s,"code":%s,"error":%s,"installer":%s,' "$(_mdq_jstr "$1")" "$(_mdq_jopt "$2")" \
+        "$(_mdq_jopt "$3")" "$(_mdq_jopt "$_i_installer")"
     if [ -n "$_mdq_clone_action" ]; then
         printf '"clone":{"action":%s,"head":%s},' "$(_mdq_jstr "$_mdq_clone_action")" "$(_mdq_jopt "$_mdq_head")"
     else
@@ -151,14 +162,58 @@ case $_i_trc in
     ;;
 esac
 
+# _i_release_ok DIR: DIR is a complete activated release with the installer and the verifier.
+_i_release_ok() {
+    [ -f "$1/INSTALLED.sh" ] && [ -f "$1/MANIFEST" ] && [ -f "$1/bin/mu2edaq-dotfiles" ] &&
+        [ -f "$1/libexec/mu2edaq-verify-tag" ]
+}
+# Step 3: which tooling verifies and installs (see the header). The newest complete release by the UTC
+# suffix of its id stands in for a broken current, as "mu2edaq-dotfiles repair" would pick it.
+_i_rel=''
+if [ -d "$HOME/.mu2edaq/current" ] && _i_release_ok "$HOME/.mu2edaq/current"; then
+    _i_rel=$HOME/.mu2edaq/current
+else
+    _i_best='' _i_bn=0
+    for _i_d in "$HOME"/.mu2edaq/releases/*; do
+        if [ ! -d "$_i_d" ] || [ -L "$_i_d" ] || ! _i_release_ok "$_i_d"; then continue; fi
+        # <tag>-YYYYMMDDTHHMMSSZ: the stamp as a 14-digit number
+        _i_n=${_i_d##*-}
+        _i_n=${_i_n%Z}
+        _i_n=${_i_n%%T*}${_i_n#*T}
+        case $_i_n in *[!0-9]* | '') continue ;; esac
+        [ ${#_i_n} -eq 14 ] || continue
+        if [ "$_i_n" -gt "$_i_bn" ]; then
+            _i_best=$_i_d _i_bn=$_i_n
+        fi
+    done
+    _i_rel=$_i_best
+fi
+_i_pinned=0
+grep -Eq '^[0-9A-Fa-f]{40}' "$HOME/.mu2edaq/state/trust-pinned/signers.fpr" 2>/dev/null && _i_pinned=1
 set -- install --version "$_i_version" --yes --json --on-drift "$_i_drift"
+if [ -n "$_i_rel" ]; then
+    _i_installer=installed
+    _i_tool=$_i_rel/bin/mu2edaq-dotfiles
+    set -- "$@" --source "$_i_clone"
+elif [ "$_i_pinned" = 1 ]; then
+    _i_out precondition E_INSTALL_FAILED \
+        "a pinned signer list but no installed release to verify the candidate with: run mu2edaq-dotfiles repair"
+    exit 4
+else
+    _i_installer=candidate
+    _i_tool=$_i_clone/runtime/bin/mu2edaq-dotfiles
+fi
 [ -z "$_i_run" ] || set -- "$@" --deploy-run "$_i_run"
 [ -z "$_i_class" ] || set -- "$@" --host-class "$_i_class"
 [ "$_i_down" = 0 ] || set -- "$@" --allow-downgrade
-for _i_f in $_i_trust; do
-    set -- "$@" --trust-fingerprint "$_i_f"
-done
-/bin/sh "$_i_clone/runtime/bin/mu2edaq-dotfiles" "$@" >"$_i_w/install.json" 2>"$_i_w/install.err"
+if [ "$_i_pinned" = 0 ]; then
+    # Only an account without a pinned list yet takes the deploy checkout's fingerprints (INTERFACES 11).
+    for _i_f in $_i_trust; do
+        set -- "$@" --trust-fingerprint "$_i_f"
+    done
+fi
+_mdq_log "install $_i_version with the $_i_installer tooling ($_i_tool)"
+/bin/sh "$_i_tool" "$@" >"$_i_w/install.json" 2>"$_i_w/install.err"
 _i_install_rc=$?
 cat "$_i_w/install.err" >&2
 

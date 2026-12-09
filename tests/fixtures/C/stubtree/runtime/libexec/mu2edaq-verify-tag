@@ -1,0 +1,6 @@
+#!/bin/sh
+# Test fixture (stream C): stand-in for runtime/libexec/mu2edaq-verify-tag (stream A5, INTERFACES 7). The stub
+# installer never calls it; it is here because a complete release carries a verifier, which deploy's install
+# session requires before it lets an installed release verify a candidate (share/remote/install.sh).
+printf 'reject stub-verifier\n'
+exit 6

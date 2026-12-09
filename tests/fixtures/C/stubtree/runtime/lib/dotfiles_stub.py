@@ -221,13 +221,15 @@ class Lock:
 
 
 def cmd_install(ns, home):
-    if ns.source:
+    if ns.source and not ns.version:
         src = Path(ns.source)
         if not ns.allow_unsigned_dev or ns.trust_fingerprint:
             raise Fail(6, "trust", "an install from --source needs --allow-unsigned-dev and no --trust-fingerprint")
         version = "dev-0000000"
     else:
-        src = mdq(home) / "bootstrap"
+        # A tag install from the default clone, or (INTERFACES 8, A4) from the repository --source DIR: deploy
+        # runs the INSTALLED release's tool as "install --source ~/.mu2edaq/bootstrap --version V".
+        src = Path(ns.source) if ns.source else mdq(home) / "bootstrap"
         if not ns.version:
             raise Fail(2, "usage", "install needs --version without --source")
         version = ns.version
@@ -244,7 +246,7 @@ def cmd_install(ns, home):
         if rc_tag or rc_head or tag_commit != head:
             raise Fail(6, "trust", "the clone is not at the tag %s" % version)
     pinned_file = mdq(home) / "state" / "trust-pinned" / "signers.fpr"
-    if not pinned_file.exists() and not ns.trust_fingerprint and not ns.source:
+    if not pinned_file.exists() and not ns.trust_fingerprint and not (ns.source and not ns.version):
         raise Fail(6, "trust", "first install without --trust-fingerprint: no trust anchor")
     before = installed_info(home)
     if before and not ns.allow_downgrade and vkey(version) and vkey(before.get("version") or ""):
