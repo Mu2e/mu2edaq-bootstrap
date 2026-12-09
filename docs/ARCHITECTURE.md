@@ -239,7 +239,7 @@ interactive login shows the notice or the `[y/N]` prompt (15 s); `y` runs the **
 | `H/.gitconfig`, `H/.ssh/config` | 0644, 0600 | MANIFEST | local changes go to `.gitconfig.local`, `.ssh/config.local` |
 | `H/.mu2edaq/bootstrap/` | | no | git clone, detached at the installed tag; never read at login |
 | `H/.mu2edaq/current` | symlink | | → `releases/<tag>-<UTC>` |
-| `H/.mu2edaq/releases/<id>/` | 0755 | MANIFEST | immutable release: `init lib sh.d csh.d functions.d host.d account.d libexec bin generated ssh home trust`, `MANIFEST`, `INSTALLED.*` |
+| `H/.mu2edaq/releases/<id>/` | 0755 | MANIFEST | immutable release: `init lib sh.d csh.d functions.d host.d account.d libexec bin generated ssh home man trust`, `MANIFEST`, `INSTALLED.*` (`man/` since contract 1.5, on `MANPATH` as `current/man`) |
 | `H/.mu2edaq/state/` | 0750 | no | `install.lock/ check.lock/ latest update-snooze history.log trust-pinned/ home-id tty/` |
 | `H/.mu2edaq/gnupg/` | 0700 | no | private GnuPG home |
 | `H/.mu2edaq/backups/<UTC>/` | 0700 | no | displaced files and the index `.mu2edaq-backup`; never pruned automatically |

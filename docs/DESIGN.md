@@ -975,7 +975,8 @@ code and keeps only its own id form, OD-9):
 
 ### C.6 Canary checklist (for the user)
 1. Login prints no errors and shows the banner and version.
-2. PATH contains `~/bin` and `~/.local/bin`; `manpath` contains the user man directories.
+2. PATH contains `~/bin` and `~/.local/bin`; `manpath` contains the user man directories and
+   `~/.mu2edaq/current/man`; `man mu2edaq-dotfiles` shows the installed release's page (1.5).
 3. `klist` shows the group ticket in a private cache.
 4. `mu2e-whoami` shows your identity, and `git var GIT_AUTHOR_IDENT` is yours.
 5. `mu2e-identity <other>` and then `--clear` behave as expected.

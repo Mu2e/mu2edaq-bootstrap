@@ -248,7 +248,8 @@ def test_interactive_environment(inst, mode):
     assert path[0] == home + "/.local/bin", path
     assert path[-2:] == [home + "/bin", home + "/.mu2edaq/current/bin"], path
     assert len(path) == len(set(path)), "PATH has duplicates"
-    assert env["MANPATH"].startswith(home + "/.local/share/man:" + home + "/man"), env["MANPATH"]
+    assert env["MANPATH"].startswith(home + "/.local/share/man:" + home + "/man:" + home + "/.mu2edaq/current/man"), \
+        env["MANPATH"]
     assert env["PAGER"] == "less"
     assert env["VAULT_ADDR"] == env["BAO_ADDR"] == "https://vault.invalid:8200"
     if flavour != "csh":
@@ -263,6 +264,41 @@ def test_interactive_environment(inst, mode):
     assert env["MU2EDAQ_KRB_CC"] == env["KRB5CCNAME"] and env["MU2EDAQ_KRB_TTY"].startswith("/dev/")
     # The banner only in login shells (BANNER=login), from the real tail.
     assert bool(re.search(_banner_re(inst.doc["version"]), tr)) == login, tr
+
+
+@pytest.mark.pty
+@pytest.mark.parametrize("kind", ["bash", pytest.param("tcsh", marks=needs_tcsh)])
+def test_the_release_man_pages_resolve_in_a_login_shell(inst, kind):
+    """Contract 1.5 (BS-003): a release carries the man pages, under its MANIFEST, and 12-manpath puts
+    ~/.mu2edaq/current/man on MANPATH (after ~/.local/share/man and ~/man), so "man mu2edaq-dotfiles"
+    finds the installed page in a bash and a tcsh login shell. man -w is the check where man(1) exists
+    (macOS; the EL test images carry no man-db); MANPATH and the file are checked everywhere."""
+    home = inst.home
+    rel = home / ".mu2edaq" / "releases" / inst.doc["release_id"]
+    pages = sorted(p.relative_to(x.REPO) for p in (x.REPO / "man").rglob("*.[1-9]"))
+    assert pages, "the repository has man pages"
+    manifest = (inst.current / "MANIFEST").read_text()
+    for page in pages:
+        assert (rel / page).is_file(), page
+        assert "  .mu2edaq/releases/%s/%s\n" % (inst.doc["release_id"], page) in manifest, page
+        assert stat.S_IMODE((rel / page).stat().st_mode) == 0o644
+    out = inst.tmp / ("manw-%s.out" % kind)
+    if out.exists():
+        out.unlink()
+    redirect = ">& %s" % out if kind == "tcsh" else "> %s 2>&1" % out
+    inst.clear()
+    tr, env, _names = x.capture(kind, inst, login=True, extra=["man -w mu2edaq-dotfiles %s" % redirect],
+                                tag="man-" + kind)
+    assert "SAFE MODE" not in tr, tr
+    mandirs = env["MANPATH"].split(":")
+    want = [str(home) + "/.local/share/man", str(home) + "/man", str(home) + "/.mu2edaq/current/man"]
+    assert mandirs[:3] == want and env["MANPATH"].endswith(":"), env["MANPATH"]
+    found = [d for d in mandirs if d and os.path.isfile(os.path.join(d, "man1", "mu2edaq-dotfiles.1"))]
+    assert found == [want[2]], (found, env["MANPATH"])
+    if shutil.which("man", path=env["PATH"]):
+        lines = [line for line in out.read_text().splitlines() if line.strip()]
+        assert lines and os.path.realpath(lines[0]) == os.path.realpath(str(rel / "man" / "man1" /
+                                                                                 "mu2edaq-dotfiles.1")), lines
 
 
 @pytest.mark.pty

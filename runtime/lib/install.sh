@@ -18,8 +18,9 @@
 #   packages.
 #
 # Decisions taken here (see docs/rollout/handoff/A4.md):
-#   - Content is staged from "git archive <verified commit>", never from a working tree, for
-#     tag installs; a tree (--source DIR without --version) is a dev install.
+#   - Content is staged from "git archive <verified commit>" (runtime home ssh keys config man
+#     VERSION), never from a working tree, for tag installs; a tree (--source DIR without
+#     --version) is a dev install. runtime/ becomes the top of the release, man/ its man/.
 #   - The drivers carry only the release id (@ID@) and find the release as
 #     $HOME/.mu2edaq/releases/<id>, so a home reached through another path on another host works
 #     (contract 1.4). During the smoke tests releases/<id> is a temporary symlink to <id>.tmp, so
@@ -726,7 +727,7 @@ df_extract_commit() {
   set -- "$1" "$2" "$3"
   _df_ex_paths=
   for _df_ex_p in $(df_git -C "$1" ls-tree --name-only "$2" 2>/dev/null); do
-    case $_df_ex_p in runtime | home | ssh | keys | config | VERSION) _df_ex_paths="$_df_ex_paths $_df_ex_p" ;; esac
+    case $_df_ex_p in runtime | home | ssh | keys | config | man | VERSION) _df_ex_paths="$_df_ex_paths $_df_ex_p" ;; esac
   done
   case $_df_ex_paths in *runtime*) ;; *) return 1 ;; esac
   # shellcheck disable=SC2086  # a word list of fixed names
@@ -850,29 +851,52 @@ _df_is_junk() {
   return 1
 }
 
-# df_stage_runtime SRC STAGE: copy SRC/runtime into STAGE with one tar pipeline; files keep
-# only their executable bit (0755 or 0644), directories are 0755. Editor debris is skipped;
-# a path outside the INTERFACES 0 charset or a symlink stops the install.
-df_stage_runtime() {
-  (cd "$1/runtime" && find . \( -name .git -o -name __pycache__ \) -prune -o \( -type f -o -type l \) -print) |
-    sed 's|^\./||' | LC_ALL=C sort >"$df_tmp/runtime.all" || return 1
-  : >"$df_tmp/runtime.list"
+# df_stage_dir SRCDIR DEST LABEL: copy the files under SRCDIR into DEST (created if needed) with
+# one tar pipeline; files keep only their executable bit (0755 or 0644), directories are 0755.
+# Editor debris is skipped; a path outside the INTERFACES 0 charset or a symlink stops the
+# install (LABEL names SRCDIR in the message). Sets df_stage_n to the number of files copied
+# (0: nothing to copy, not an error here).
+df_stage_dir() {
+  mkdir -p "$2" || return 1
+  (cd "$1" && find . \( -name .git -o -name __pycache__ \) -prune -o \( -type f -o -type l \) -print) |
+    sed 's|^\./||' | LC_ALL=C sort >"$df_tmp/stage.all" || return 1
+  : >"$df_tmp/stage.list"
+  df_stage_n=0
   while IFS= read -r _df_sr_rel; do
     _df_is_junk "$_df_sr_rel" && continue
-    df_safe_path "$_df_sr_rel" || df_die 4 "release path outside the INTERFACES 0 charset: runtime/$_df_sr_rel"
-    [ -L "$1/runtime/$_df_sr_rel" ] && df_die 4 "symlinks are not allowed in a release: runtime/$_df_sr_rel"
-    printf '%s\n' "$_df_sr_rel" >>"$df_tmp/runtime.list"
-  done <"$df_tmp/runtime.all"
-  [ -s "$df_tmp/runtime.list" ] || return 1
-  (cd "$1/runtime" && tar -cf - -T "$df_tmp/runtime.list") | (cd "$2" && tar -xf -) || return 1
+    df_safe_path "$_df_sr_rel" || df_die 4 "release path outside the INTERFACES 0 charset: $3/$_df_sr_rel"
+    [ -L "$1/$_df_sr_rel" ] && df_die 4 "symlinks are not allowed in a release: $3/$_df_sr_rel"
+    printf '%s\n' "$_df_sr_rel" >>"$df_tmp/stage.list"
+    df_stage_n=$((df_stage_n + 1))
+  done <"$df_tmp/stage.all"
+  [ "$df_stage_n" -gt 0 ] || return 0
+  (cd "$1" && tar -cf - -T "$df_tmp/stage.list") | (cd "$2" && tar -xf -) || return 1
   (cd "$2" && find . -type d -exec chmod 755 {} + && find . -type f -exec chmod 644 {} +) || return 1
-  (cd "$1/runtime" && find . -type f -perm -u+x) | sed 's|^\./||' >"$df_tmp/runtime.exec"
+  (cd "$1" && find . -type f -perm -u+x) | sed 's|^\./||' >"$df_tmp/stage.exec"
   while IFS= read -r _df_sr_rel; do
     [ -f "$2/$_df_sr_rel" ] && printf '%s\n' "$_df_sr_rel"
-  done <"$df_tmp/runtime.exec" >"$df_tmp/runtime.x"
-  if [ -s "$df_tmp/runtime.x" ]; then
-    (cd "$2" && xargs chmod 755 <"$df_tmp/runtime.x") || return 1
+  done <"$df_tmp/stage.exec" >"$df_tmp/stage.x"
+  if [ -s "$df_tmp/stage.x" ]; then
+    (cd "$2" && xargs chmod 755 <"$df_tmp/stage.x") || return 1
   fi
+  return 0
+}
+
+# df_stage_runtime SRC STAGE: SRC/runtime becomes the top of the release STAGE (init/ lib/ sh.d/
+# ... bin/ generated/); a release without runtime files is refused.
+df_stage_runtime() {
+  df_stage_dir "$1/runtime" "$2" runtime || return 1
+  [ "$df_stage_n" -gt 0 ]
+}
+
+# df_stage_man SRC STAGE: the man pages, SRC/man/man[1-9]/*, become STAGE/man (contract 1.5): the
+# release carries its own documentation, which 12-manpath puts on MANPATH as
+# $HOME/.mu2edaq/current/man, and the MANIFEST covers it like every other release file. A
+# source without man/ (a release before 1.5, a deploy payload tree) stages none.
+df_stage_man() {
+  [ -d "$1/man" ] || return 0
+  df_stage_dir "$1/man" "$2/man" man || return 1
+  [ "$df_stage_n" -gt 0 ] || rmdir "$2/man" 2>/dev/null || :
   return 0
 }
 
@@ -888,6 +912,7 @@ df_stage_build() {
   df_checkpoint stage
   df_stage_runtime "$df_src" "$df_stage" || df_die 4 "cannot copy runtime/ into $df_stage"
   [ -d "$df_stage/lib" ] || df_die 4 "the release has no lib/ directory"
+  df_stage_man "$df_src" "$df_stage" || df_die 4 "cannot copy man/ into $df_stage"
   # 4. render @ID@, @RT@ and @HOME@.
   df_render_id_e=$(df_sed_escape "$df_id")
   df_render_rt_e=$(df_sed_escape "$df_final")
@@ -1029,7 +1054,7 @@ df_dialect() {
   case $1 in
     home/bashrc | home/bash_profile | home/bash_logout | home/profile) echo sh ;;
     home/cshrc | home/login | home/logout) echo csh ;;
-    home/* | generated/*.tsv | generated/*.txt | generated/README | trust/* | ssh/* | MANIFEST | INSTALLED.json) ;;
+    home/* | generated/*.tsv | generated/*.txt | generated/README | trust/* | ssh/* | man/* | MANIFEST | INSTALLED.json) ;;
     libexec/mu2edaq-tail | *.bash) echo bash ;;
     *.sh) echo sh ;;
     *.csh) echo csh ;;

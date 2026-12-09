@@ -4,9 +4,10 @@ This file defines the boundaries between the components and the parallel work st
 When `docs/DESIGN.md` and this file disagree, **this file wins**. Change it only through the merge captain,
 and update every consumer named in the affected section in the same change.
 
-Contract version: **1.4** (the 0.9.x/1.x series; 1.1, 1.2 and 1.3 fold in the Phase-1 and Phase-2 hand-offs, 1.4 the
-fixes of the adversarial review and of OD-3, OD-4, OD-9 and OD-14 (stream R-FIX), see §16;
-decisions still open are in §17). "Stub API 1" (§3) stays frozen for the whole 1.x major series.
+Contract version: **1.5** (the 0.9.x/1.x series; 1.1, 1.2 and 1.3 fold in the Phase-1 and Phase-2 hand-offs, 1.4 the
+fixes of the adversarial review and of OD-3, OD-4, OD-9 and OD-14 (stream R-FIX), 1.5 the release preparation of
+v0.9.0 (man pages in the release), see §16; decisions still open are in §17). "Stub API 1" (§3) stays frozen for
+the whole 1.x major series.
 
 ---------------------------------------------------------------------------------------------------------
 
@@ -91,8 +92,11 @@ working tree it is `dev-<sha7>-<UTCcompact>`: `<sha7>` is HEAD of a git tree, el
 the tree's file list and contents (a plain tree; A4 §3.11).
 
 **Contents of a release directory:**
-`init/ lib/ sh.d/ csh.d/ functions.d/ host.d/ account.d/ libexec/ bin/ generated/ ssh/ home/`, plus `MANIFEST`,
-`INSTALLED.sh`, `INSTALLED.csh`, `INSTALLED.json` and `trust/{signers.fpr,release-signers.asc}`.
+`init/ lib/ sh.d/ csh.d/ functions.d/ host.d/ account.d/ libexec/ bin/ generated/ ssh/ home/ man/`, plus
+`MANIFEST`, `INSTALLED.sh`, `INSTALLED.csh`, `INSTALLED.json` and `trust/{signers.fpr,release-signers.asc}`.
+- `man/` (1.5) holds the release's man pages, `man/man{1,3,5,7}/*` of the repository, files 0644; `12-manpath` puts
+  `$HOME/.mu2edaq/current/man` on MANPATH (§4) and the MANIFEST covers them like every release file. A release made
+  from a source without `man/` (before 1.5, or deploy's payload tree, §14.4) has none.
 - The `*.in` files in `init/` are rendered: `@ID@` becomes the release id, `@RT@` the absolute release directory and
   `@HOME@` the absolute home. The drivers carry **only `@ID@`** and build `$HOME/.mu2edaq/releases/<id>` (csh:
   `$home/...`) at run time (1.4): an absolute `@RT@` is the installing host's physical path, which an NFS client that
@@ -207,7 +211,7 @@ Fixed fragment names. The parity test requires each to exist in both `sh.d` and 
 | NN-name | Phase | Responsibility |
 |---|---|---|
 | `10-path` | ENV | Prepend `PATH_PREPEND` (default `$HOME/.local/bin`). Append `PATH_APPEND` (default `$HOME/bin`) and `$HOME/.mu2edaq/current/bin`. Deduplicate, keeping the first occurrence. Idempotent |
-| `12-manpath` | ENV | If MANPATH is unset or empty, set it to `MANPATH_PREPEND` + `:` (the trailing colon keeps the man-db defaults). Otherwise prepend the missing directories and keep the rest verbatim. Default prepend is `$HOME/.local/share/man:$HOME/man`. Exported |
+| `12-manpath` | ENV | The directories are those of `MANPATH_PREPEND` (default `$HOME/.local/share/man:$HOME/man`), then `$HOME/.mu2edaq/current/man`, the release's man pages (1.5), added by the fragment as `10-path` adds `current/bin`; relative and empty entries are ignored. If MANPATH is unset or empty, set it to those directories + `:` (the trailing colon keeps the man-db defaults). Otherwise prepend the missing ones, in that order, and keep the rest verbatim. Exported. Idempotent |
 | `14-env` | ENV | `PAGER=less` if unset or empty. `ENV=$HOME/.mu2edaq/current/init/shrc.sh` (sh/bash), always. `CETPKG_J` only if unset or empty: sh/bash count the CPUs in `/sys/devices/system/cpu/online` with builtins (plain decimals only; untouched when the file is missing or odd, e.g. macOS); csh only in interactive shells, from `getconf _NPROCESSORS_ONLN` by absolute path, `1` when getconf is missing or prints anything but a positive integer. `EDITOR` is untouched |
 | `20-session` | INT | Once per process (`_mu2edaq_session_done`, not exported): `mu2edaq-session --sh\|--csh [--login]` (§10); skipped silently when the helper is not executable; output consumed by the §7 convention (sh: eval only on exit 0; csh: `lib/evalcode.csh`) |
 | `30-identity` | INT | Defines `mu2e-identity`, `mu2e-krb`, `mu2e-vault-login` and `mu2e-whoami`: real functions in bash (`30-identity.bash`; `declare -F mu2e-identity` works), aliases over the helper function `_mu2edaq_id` in POSIX sh (dash rejects `-` in a function name), aliases in csh. Status rules in §7 |
@@ -536,7 +540,9 @@ refused when `--home` is the real `$HOME` unless `--yes` is also given. A dry ru
 **Idempotence:** the same version, commit and host class, with `current` intact, is a no-op (`changed:false`, no
 release, no backup, no `history.log` line); the packages step still runs (itself idempotent). The no-op finishes what
 an install killed after the swap left undone (1.4): the trust pin when the verified signer is pinned and the list
-differs, a `history.log` line when none names the current release, `home-id` when absent.
+differs, a `history.log` line when none names the current release, `home-id` when absent. A missing or empty
+`state/trust-pinned` differs too, so an identical reinstall with `--trust-fingerprint` re-pins it by the §11 rule and
+clears `error:no-pinned`; without the flag there is nothing to pin from and it is exit 6 (1.5 states this; BS-004).
 
 **Choosing a tag (1.4):** `install` without `--version` and `update` without `--to` take the newest **annotated**
 strict tag (newer than the installed one, for update) that verifies, at most 3 candidates newest first, as the update
@@ -546,11 +552,12 @@ tags.
 **Install sequence** (abort before step 8 leaves the account unchanged; checkpoint names of A4 §1 in brackets):
 1. Take the lock, `df_lock_acquire install 0` (busy: exit 3) [`lock`].
 2. Resolve and verify the tag (§11); the release content is taken from `git archive <verified commit>` (`runtime home
-   ssh keys config VERSION`) of exactly the commit the verifier named, never from the clone's work tree, and
-   `VERSION` must equal the tag again; when `refs/tags/<tag>` no longer names the verified tag object after the
-   extraction, nothing is installed (exit 6; 1.4) [`verify`].
-3. Stage `releases/<id>.tmp`: one tar pipeline; files 0644/0755, directories 0755; editor debris skipped; a
-   symlink or a path outside the §0 charset stops the install (exit 4) [`stage`].
+   ssh keys config man VERSION`; `man` since 1.5) of exactly the commit the verifier named, never from the clone's
+   work tree, and `VERSION` must equal the tag again; when `refs/tags/<tag>` no longer names the verified tag object
+   after the extraction, nothing is installed (exit 6; 1.4) [`verify`].
+3. Stage `releases/<id>.tmp`: one tar pipeline each for `runtime/` (the top of the release) and `man/` (its `man/`,
+   1.5); files 0644/0755, directories 0755; editor debris skipped; a symlink or a path outside the §0 charset stops
+   the install (exit 4) [`stage`].
 4. Render `@ID@`, `@RT@` (the final `releases/<id>` path) and `@HOME@` in `init/*.in` and every `home/` stub; select the
    ssh fragments (§13): the release's `ssh/config` is `chmod 0644` whatever the umask; a missing `ssh-classes.tsv`
    table or row installs no fragments and warns (exit 1) [`render`].
@@ -1443,6 +1450,26 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
     fork savings [performance-failure-modes-3, -4, -5] and the unwritable-snooze notice [-6]; the measurement rig's
     `secrets.env` [-7]; OD-14 in A3's hand-off.
   - DESIGN changes requested from the captain (DESIGN is not edited by R-FIX): RFIX.md section 4.
+
+- **1.5 (2026-12-09, release preparation of v0.9.0: the findings BS-001..BS-005 of `docs/package.yaml`).** Branch
+  `release/0.9.0-prep`. DESIGN changed with it (the RFIX section 4 items, and B.15 below).
+  - §2, §8: **releases ship the man pages** (captain, BS-003). `man` joins the installer's `git archive` list
+    (`runtime home ssh keys config man VERSION`) and is staged as `releases/<id>/man/` (files 0644, directories 0755,
+    editor debris skipped), so the pages are part of the release and of its MANIFEST: integrity checks them at login
+    like every release file, and a hand edit is drift. A source without `man/` (a release before 1.5) installs
+    without one. Deploy's payload tree (§14.4 `tree.tar.gz`, for dry runs and the staged status) stays without
+    `man/`, so a deploy dry run's release has no man pages.
+  - §4 `12-manpath`: `$HOME/.mu2edaq/current/man` after the `MANPATH_PREPEND` directories, added by the fragment as
+    `10-path` adds `current/bin`, in sh and csh. The unset or empty case now builds the list as the other case
+    always did (absolute entries only, no duplicates) and adds the trailing `:`; the parity test compares csh with
+    the sh fragment itself [BS-003].
+  - §8 idempotence: a missing or empty `state/trust-pinned` counts as a differing list, so an identical reinstall
+    with `--trust-fingerprint` re-pins it (the 1.4 behaviour, now stated and pinned by regression tests) [BS-004].
+  - Closes the 1.3 item "the 1.2 out-of-band line is still printed by the stub comments": `home/bashrc` names
+    `'exec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 bash -l'` [BS-001].
+  - Not part of the contract text: `tests/helpers/README.md` names the container user `dfbuild` [BS-002]; doctor's
+    key-expiry note stays a note: no C.2 code, and an expired key that is still pinned stays a trust rejection
+    (captain's decision, DESIGN B.15) [BS-005].
 
 ## 17. Open decisions
 

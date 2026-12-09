@@ -24,7 +24,7 @@ first signed tag.
 
 | Done | Pending |
 |---|---|
-| Contract 1.4 (`docs/INTERFACES.md`, decisions of section 17.1) | Gate G0: CI green on GitHub, then the signed tag `v0.9.0` |
+| Contract 1.5 (`docs/INTERFACES.md`, decisions of section 17.1) | Gate G0: CI green on GitHub, then the signed tag `v0.9.0` |
 | Login runtime (sh/bash, tcsh), helpers, installer, verifier, ssh and git configuration | Gate G1: baseline report of the whole fleet (S-09) and its review (OD-8) |
 | Fleet core, deploy and report tools; test harness, fake fleet, containers, CI | Live sandboxes S-01..S-10, canaries C-01..C-06, user pause (G3), waves W1..W7 |
 | End-to-end integration (stream X) and the review fix pass (stream R-FIX: 31 findings, one integrity rule set OD-3, verifier exit codes OD-4, one home-domain implementation OD-9) | D-6 (a)/(b): deploy's pre-state through the report's account script, `report-raw/1` records in deploy runs (optional) |
@@ -101,6 +101,8 @@ broken), never from the clone `~/.mu2edaq/bootstrap`, whose work tree is not ver
 
 Read the man pages from the checkout with `man -l man/man1/mu2edaq-dotfiles.1` (Linux) or
 `man man/man1/mu2edaq-dotfiles.1` (macOS), or install them (`cmake --install build --prefix ~/.local`, INSTALL.md).
+On a DAQ account they come with the release (`~/.mu2edaq/current/man` is on `MANPATH` in every managed shell):
+`man mu2edaq-dotfiles`.
 
 ## Repository layout
 

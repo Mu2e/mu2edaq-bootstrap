@@ -152,6 +152,7 @@ the tag is verified by
 .BR mu2edaq-verify-tag (1)
 against the pinned release signers, and the release content is taken from
 .B git archive
+(\fBruntime home ssh keys config man VERSION\fP)
 of exactly the commit the verifier named, never from the clone's work tree;
 when the tag ref moved during the verification nothing is installed (exit 6).
 Without
@@ -627,10 +628,20 @@ Symlink to
 .TP
 .B ~/.mu2edaq/releases/<release\-id>/
 An immutable release:
-.BR init/ " " lib/ " " sh.d/ " " csh.d/ " " functions.d/ " " host.d/ " " account.d/ " " libexec/ " " bin/ " " generated/ " " ssh/ " " home/ ,
+.BR init/ " " lib/ " " sh.d/ " " csh.d/ " " functions.d/ " " host.d/ " " account.d/ " " libexec/ " " bin/ " " generated/ " " ssh/ " " home/ " " man/ ,
 .BR MANIFEST ,
 .BR INSTALLED.{sh,csh,json} ,
 .BR trust/ .
+.B man/
+holds the release's man pages (since 0.9.0), which
+.B 12\-manpath
+puts on
+.B MANPATH
+as
+.BR ~/.mu2edaq/current/man ,
+so
+.B man mu2edaq\-dotfiles
+works in every managed shell.
 The id is
 .B <tag>\-<UTCcompact>
 or

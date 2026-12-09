@@ -162,6 +162,10 @@ def test_signed_update_cycle(tmp_path, release, keys):
                           universal_newlines=True, env=release.env).stdout.strip()
     assert head == release.commits["v0.9.0"]
     assert json.loads(session["verify"]["json"])["clean"] is True
+    # Contract 1.5 (BS-003): the git archive of the verified commit carries man/, and the MANIFEST covers it.
+    assert (rig.current / "man" / "man1" / "mu2edaq-dotfiles.1").is_file()
+    assert "  .mu2edaq/releases/%s/man/man1/mu2edaq-dotfiles.1\n" % info["release_id"] in \
+        (rig.current / "MANIFEST").read_text()
 
     # 2. The background check finds v0.9.1 and verifies it.
     r = rig.df("version")  # sanity: the installed tool runs
@@ -180,6 +184,7 @@ def test_signed_update_cycle(tmp_path, release, keys):
     assert info["version"] == "v0.9.1" and info["commit"] == release.commits["v0.9.1"] and info["signer_fpr"] == a.fpr
     r = rig.df("verify")
     assert (r.rc, r.out) == (0, ""), r
+    assert (rig.current / "man" / "man7" / "mu2edaq-bootstrap.7").is_file(), "the update carries man/ too"
     assert _pinned(rig) == sorted([a.fpr, b.fpr]), "a release signed by a pinned key re-pins its signer list"
     history = [line.split() for line in (rig.home / ".mu2edaq" / "state" / "history.log").read_text().splitlines()]
     assert [h[1] for h in history] == ["install", "update"]

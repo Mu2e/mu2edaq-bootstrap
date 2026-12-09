@@ -514,6 +514,52 @@ def test_dev_install_from_a_tree(tmp_path):
     assert h.installed_vars(_release(home))["SIGNER_FPR"] == ""
 
 
+MAN_PAGES = ("man/man1/mu2edaq-dotfiles.1", "man/man7/mu2edaq-bootstrap.7")
+
+
+def test_a_release_carries_the_man_pages_of_its_commit(tmp_path):
+    """Contract 1.5 (BS-003): the git archive of the verified commit includes man/, which becomes
+    releases/<id>/man (files 0644, directories 0755, editor debris skipped) under the MANIFEST like
+    every release file, so a hand edit is drift. A commit without man/ (a release before 1.5)
+    installs without one."""
+    repo = h.Repo(tmp_path / "repo")
+    repo.release("0.9.0")
+    edits = {page: ".TH PAGE 1\n.SH NAME\npage \\- fixture\n" for page in MAN_PAGES}
+    edits["man/man1/.mu2edaq-dotfiles.1.swp"] = "editor debris\n"
+    repo.release("0.9.1", edits=edits)
+    home = _home_with_clone(tmp_path, repo)
+    r = h.install(home, tmp_path)
+    assert r.rc == 0, r
+    assert not (_release(home) / "man").exists()
+    r = h.install(home, tmp_path, version="v0.9.1")
+    assert r.rc == 0, r
+    rel = _release(home)
+    assert sorted(str(p.relative_to(rel)) for p in (rel / "man").rglob("*") if p.is_file()) == sorted(MAN_PAGES)
+    assert {h.mode(rel / page) for page in MAN_PAGES} == {0o644}
+    assert {h.mode(rel / "man"), h.mode(rel / "man" / "man1"), h.mode(rel / "man" / "man7")} == {0o755}
+    manifest = (rel / "MANIFEST").read_text()
+    for page in MAN_PAGES:
+        assert "  .mu2edaq/releases/%s/%s\n" % (rel.name, page) in manifest, page
+    assert layout.check_manifest(home) == []
+    tool = rel / "bin" / "mu2edaq-dotfiles"
+    assert h.run_df(home, ["verify"], tmp_path, script=tool).rc == 0
+    page = rel / "man" / "man1" / "mu2edaq-dotfiles.1"
+    page.chmod(0o644)
+    page.write_text(page.read_text() + "hand edit\n")
+    r = h.run_df(home, ["verify"], tmp_path, script=tool)
+    assert r.rc == 1 and "man/man1/mu2edaq-dotfiles.1" in r.out, r
+
+
+def test_a_dev_install_of_a_tree_carries_its_man_pages(tmp_path):
+    tree = h.build_tree(tmp_path / "tree", edits={MAN_PAGES[0]: ".TH PAGE 1\n"})
+    home = h.new_home(tmp_path)
+    r = h.run_df(home, ["install", "--source", str(tree), "--allow-unsigned-dev", "--json", "--no-packages"],
+                 tmp_path, script=tree / "runtime" / "bin" / "mu2edaq-dotfiles")
+    assert r.rc == 0, r
+    assert (_release(home) / MAN_PAGES[0]).read_text() == ".TH PAGE 1\n"
+    assert layout.check_manifest(home) == []
+
+
 def test_dev_install_from_a_git_tree_uses_its_head(tmp_path, a4repo):
     home = h.new_home(tmp_path)
     script = a4repo.path / "runtime" / "bin" / "mu2edaq-dotfiles"

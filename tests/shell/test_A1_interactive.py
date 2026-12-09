@@ -109,10 +109,11 @@ def test_environment(mode, home, tmp_path):
     system = [p for p in path[1:-2]]
     assert [p for p in system if p in layout.BASE_PATH.split(":")] == layout.BASE_PATH.split(":")
     assert len(path) == len(set(path)), "no duplicates"
-    # MANPATH: our two directories first; the trailing ":" when it started empty (non-login).
-    assert got["MANPATH"].startswith(h + "/.local/share/man:" + h + "/man")
+    # MANPATH: our two directories, then the release's man pages (1.5), first; the trailing ":"
+    # when it started empty (non-login).
+    assert got["MANPATH"].startswith(h + "/.local/share/man:" + h + "/man:" + h + "/.mu2edaq/current/man")
     if not mode[2]:
-        assert got["MANPATH"] == h + "/.local/share/man:" + h + "/man:"
+        assert got["MANPATH"] == h + "/.local/share/man:" + h + "/man:" + h + "/.mu2edaq/current/man:"
     assert got["ENV"] == h + "/.mu2edaq/current/init/shrc.sh"
     assert got["PAGER"] == "less"
     assert got["PROMPT_COMMAND"] == "echo a1-pc", "PROMPT_COMMAND is never touched"

@@ -127,7 +127,8 @@ bin/mu2edaq-dotfiles-deploy canary --resume <run-id> --decision rollback   # run
 The checklist (DESIGN C.6), done by a person on a real terminal of the canary account:
 
 1. Login prints no errors and shows the banner and version.
-2. `PATH` contains `~/bin` and `~/.local/bin`; `manpath` contains the user man directories.
+2. `PATH` contains `~/bin` and `~/.local/bin`; `manpath` contains the user man directories and
+   `~/.mu2edaq/current/man`; `man mu2edaq-dotfiles` shows the installed release's page.
 3. `klist` shows the group ticket in a private cache (`FILE:/tmp/krb5cc_<uid>_mu2e_*`).
 4. `mu2e-whoami` shows your identity, and `git var GIT_AUTHOR_IDENT` is yours.
 5. `mu2e-identity <other>` and then `mu2e-identity --clear` behave as expected.
@@ -720,5 +721,6 @@ commit ids) at each merge and re-renders; the published tracker artifact is refr
   calls needs GNU `timeout(1)` (EL has it).
 - Deploy: after an `E_OUTCOME_UNKNOWN` session it does not re-read the target's state (run `deploy verify`); an
   install that exits 4 for an environment failure of the verifier is reported as `E_INSTALL_FAILED`, not `E_TRUST`.
-- The release does not carry the man pages; install them with CMake (INSTALL.md section 4).
+- A deploy dry run stages deploy's payload tree, which carries no `man/` (INTERFACES 1.5): its release lists no man
+  pages; real installs take `man/` from the verified commit.
 - macOS only: `df_timeout`'s fallback (no `timeout(1)`) signals only the command, not its children.

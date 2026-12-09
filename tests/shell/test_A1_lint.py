@@ -362,7 +362,7 @@ def test_nothing_forks_with_rlimit_nproc_1(entry, tmp_path):
     if entry[0] != "bash-logout":
         got = a1.kv_lines(r.stdout.decode())
         assert got["PATH"].startswith("%s/.local/bin:" % home)
-        assert got["MANPATH"] == "%s/.local/share/man:%s/man:" % (home, home)
+        assert got["MANPATH"] == "%s/.local/share/man:%s/man:%s/.mu2edaq/current/man:" % (home, home, home)
         want = a1.proc_online_cpus()
         assert got["CETPKG_J"] == ("<unset>" if want is None else str(want))
 

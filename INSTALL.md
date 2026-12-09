@@ -128,8 +128,9 @@ man mu2edaq-dotfiles-deploy          # ~/.local/share/man is on MANPATH (in the 
 This installs `~/.local/bin/mu2edaq-dotfiles-{deploy,report}` (symlinks to the launchers in
 `~/.local/share/mu2edaq-bootstrap/bin/`), the tree they need, the man pages and the documentation. An installed
 copy is not a git checkout: give the deploy tool a clone with `--checkout DIR` and a `--runs-dir DIR`. It does
-**not** install the login environment into any account. On a DAQ account the same command is the way to get the
-man pages there (`MANPATH_PREPEND` includes `~/.local/share/man`).
+**not** install the login environment into any account. A DAQ account needs no CMake for the man pages: every release
+carries them (`~/.mu2edaq/current/man`, on `MANPATH` in every managed shell, contract 1.5), so `man mu2edaq-dotfiles`
+and `man mu2edaq-bootstrap` work there after the install.
 
 ## 5. Install into one account by hand (DAQ account)
 

@@ -5,7 +5,7 @@ Managed, signed, hash-manifested login environment (bash, sh, csh/tcsh at parity
 accounts on the DAQ cluster, plus Python operator tools that deploy it to one account or the whole fleet
 (`mu2edaq-dotfiles-deploy`) and report its state (`mu2edaq-dotfiles-report`). Production infrastructure: a broken
 rc file locks shifters out and any output from a non-interactive shell breaks scp and otsdaq, so correctness beats
-features. Status: 0.9.0 pre-release (contract 1.3), rollout gated (G0 signed tag, G1 baseline, G2 sandboxes, G3
+features. Status: 0.9.0 release candidate (contract 1.5), rollout gated (G0 signed tag, G1 baseline, G2 sandboxes, G3
 canaries and user pause, G4 waves); progress in `docs/rollout/ROLLOUT-TRACKER.html`.
 
 **Read first:** `docs/INTERFACES.md` (binding contract, wins over everything else; section 17.1 holds the captain's

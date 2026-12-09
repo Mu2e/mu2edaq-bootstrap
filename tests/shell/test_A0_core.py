@@ -276,8 +276,11 @@ def test_cfg_load_does_not_consume_stdin(tmp_path, shell):
 TEN_PATH = ('df_path_prepend PATHV "$MU2EDAQ_DOTFILES_PATH_PREPEND"; '
             'df_path_append PATHV "$MU2EDAQ_DOTFILES_PATH_APPEND" "$HOME/.mu2edaq/current/bin"; '
             'df_path_dedup PATHV; printf "%s\\n" "$PATHV"')
-TWELVE_MANPATH = ('if [ -z "${MANP:-}" ]; then MANP="$MU2EDAQ_DOTFILES_MANPATH_PREPEND:"; '
-                  'else df_path_prepend MANP "$MU2EDAQ_DOTFILES_MANPATH_PREPEND"; fi; '
+# sh.d/12-manpath (contract 1.5: ~/.mu2edaq/current/man after the knob's directories).
+TWELVE_MANPATH = ('if [ -z "${MANP:-}" ]; then MANP=; '
+                  'df_path_prepend MANP "$MU2EDAQ_DOTFILES_MANPATH_PREPEND" "$HOME/.mu2edaq/current/man"; '
+                  'MANP=$MANP:; '
+                  'else df_path_prepend MANP "$MU2EDAQ_DOTFILES_MANPATH_PREPEND" "$HOME/.mu2edaq/current/man"; fi; '
                   'printf "%s\\n" "$MANP"')
 
 
@@ -293,19 +296,34 @@ def test_path_fragment_logic_is_idempotent(tmp_path, shell):
 
 @shells
 @pytest.mark.parametrize("start,expected", [
-    (None, "{h}/.local/share/man:{h}/man:"),
-    ("", "{h}/.local/share/man:{h}/man:"),
-    ("/usr/share/man:", "{h}/.local/share/man:{h}/man:/usr/share/man:"),
-    (":/opt/man", "{h}/.local/share/man:{h}/man::/opt/man"),
-    ("{h}/man:/usr/share/man", "{h}/.local/share/man:{h}/man:/usr/share/man"),
-    (":", "{h}/.local/share/man:{h}/man::"),
-], ids=["unset", "empty", "trailing-colon", "leading-colon", "one-present", "colon-only"])
+    (None, "{h}/.local/share/man:{h}/man:{c}:"),
+    ("", "{h}/.local/share/man:{h}/man:{c}:"),
+    ("/usr/share/man:", "{h}/.local/share/man:{h}/man:{c}:/usr/share/man:"),
+    (":/opt/man", "{h}/.local/share/man:{h}/man:{c}::/opt/man"),
+    ("{h}/man:/usr/share/man", "{h}/.local/share/man:{c}:{h}/man:/usr/share/man"),
+    (":", "{h}/.local/share/man:{h}/man:{c}::"),
+    ("{c}:/usr/share/man", "{h}/.local/share/man:{h}/man:{c}:/usr/share/man"),
+], ids=["unset", "empty", "trailing-colon", "leading-colon", "one-present", "colon-only", "current-present"])
 def test_manpath_fragment_logic(tmp_path, shell, start, expected):
     home, env = _setup(tmp_path)
-    init = "" if start is None else "MANP=%s; " % h.sq(start.format(h=home))
+    cur = "%s/.mu2edaq/current/man" % home
+    init = "" if start is None else "MANP=%s; " % h.sq(start.format(h=home, c=cur))
     res = _core(shell, "df_cfg_load env; %s\n%s" % (init, "\n".join([TWELVE_MANPATH] * 3)), env)
     assert res.returncode == 0 and res.stderr == ""
-    assert res.stdout.splitlines() == [expected.format(h=home)] * 3
+    assert res.stdout.splitlines() == [expected.format(h=home, c=cur)] * 3
+
+
+@shells
+def test_the_manpath_fragment_is_the_tested_logic(tmp_path, shell):
+    """sh.d/12-manpath.sh itself gives what TWELVE_MANPATH gives (the fragment, not a copy)."""
+    home, env = _setup(tmp_path)
+    frag = h.REPO / "runtime" / "sh.d" / "12-manpath.sh"
+    body = ("df_cfg_load env; MANPATH=/usr/share/man:; . %s; . %s; printf '%%s\\n' \"$MANPATH\"; "
+            "MANPATH=; . %s; printf '%%s\\n' \"$MANPATH\"" % (h.sq(str(frag)), h.sq(str(frag)), h.sq(str(frag))))
+    res = _core(shell, body, env)
+    assert (res.returncode, res.stderr) == (0, ""), res
+    pre = "%s/.local/share/man:%s/man:%s/.mu2edaq/current/man" % (home, home, home)
+    assert res.stdout.splitlines() == [pre + ":/usr/share/man:", pre + ":"]
 
 
 @shells

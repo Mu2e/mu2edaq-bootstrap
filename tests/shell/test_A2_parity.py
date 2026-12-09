@@ -163,7 +163,7 @@ def test_bash_side_parsing_and_normalisation():
     home = Path("/h")
     benv = {"PATH": "/usr/bin:/bin", "TERM": "xterm", "HOME": "/elsewhere"}
     environ = {"PATH": "/h/.local/bin:/usr/bin:/bin:/h/bin:/h/.mu2edaq/current/bin", "TERM": "xterm",
-               "HOME": "/h", "MANPATH": "/h/.local/share/man:/h/man:", "CETPKG_J": "8",
+               "HOME": "/h", "MANPATH": "/h/.local/share/man:/h/man:/h/.mu2edaq/current/man:", "CETPKG_J": "8",
                "MU2EDAQ_KRB_TTY": "/dev/pts/3", "ENV": "/h/.mu2edaq/current/init/shrc.sh"}
     got = _normalise("bash", home, environ, benv)
     assert got == {"PATH": "ok", "MANPATH": "ok", "CETPKG_J": "int", "MU2EDAQ_KRB_TTY": "tty",

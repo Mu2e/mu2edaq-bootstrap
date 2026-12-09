@@ -323,8 +323,9 @@ def capture(kind: str, rig: Rig, env: Optional[Dict[str, Optional[str]]] = None,
 # ------------------------------------------------------------------------------------------------------------
 # Signed release repositories (throwaway keys only; never the release key)
 # ------------------------------------------------------------------------------------------------------------
-#: What a release commit carries (DESIGN C.1: git archive <tag> VERSION runtime home ssh config keys).
-RELEASE_PATHS = ("runtime", "home", "ssh", "config", "keys")
+#: What a release commit carries for the installer's git archive (INTERFACES 8 step 2: runtime home ssh
+#: keys config man VERSION; man/ since contract 1.5). Deploy's payload tree is narrower (no man/).
+RELEASE_PATHS = ("runtime", "home", "ssh", "config", "keys", "man")
 
 
 def _junk(_dir: str, names: List[str]) -> List[str]:
@@ -343,7 +344,7 @@ def a5():
 
 def release_tree(repo, version: str, signers_asc: str, fprs: Sequence[str], mutate=None) -> None:
     """Write this tree's release content into the work tree of an A5 ReleaseRepo: runtime/ home/ ssh/
-    config/ keys/ and VERSION, with the throwaway signers in config/release-signers.fpr and
+    config/ keys/ man/ and VERSION, with the throwaway signers in config/release-signers.fpr and
     keys/release-signers.asc. ``mutate(work, version)`` may change files before the commit."""
     for name in RELEASE_PATHS:
         dest = repo.work / name

@@ -340,15 +340,18 @@ def expected_path(home, base_path, prepend=None, append=None):
 
 def expected_manpath(home, manpath=None):
     # type: (str, Optional[str]) -> str
-    """MANPATH after 12-manpath (INTERFACES 4)."""
-    pre = knob_defaults(home)["MU2EDAQ_DOTFILES_MANPATH_PREPEND"]
-    if not manpath:
-        return pre + ":"
-    have = manpath.split(":")
+    """MANPATH after 12-manpath (INTERFACES 4): the absolute directories of MANPATH_PREPEND, then
+    ~/.mu2edaq/current/man (contract 1.5), those MANPATH lacks prepended in that order; an unset
+    or empty MANPATH becomes them plus a trailing ":"."""
+    pre = knob_defaults(home)["MU2EDAQ_DOTFILES_MANPATH_PREPEND"].split(":")
+    pre.append(home + "/.mu2edaq/current/man")
+    have = manpath.split(":") if manpath else []
     new = []  # type: List[str]
-    for d in pre.split(":"):
+    for d in pre:
         if d.startswith("/") and d not in have and d not in new:
             new.append(d)
+    if not manpath:
+        return ":".join(new) + ":"
     return ":".join(new + [manpath]) if new else manpath
 
 

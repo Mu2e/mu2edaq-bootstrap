@@ -159,7 +159,7 @@ def test_generated_files_missing_use_builtin_defaults(home, tmp_path):
     env = a2.stub_env(tmp_path)
     _, environ, _ = a2.capture_interactive("tcsh", home, env=env)
     assert environ["PATH"].split(":")[0] == "%s/.local/bin" % home
-    assert environ["MANPATH"] == "%s/.local/share/man:%s/man:" % (home, home)
+    assert environ["MANPATH"] == "%s/.local/share/man:%s/man:%s/.mu2edaq/current/man:" % (home, home, home)
     assert environ["VAULT_ADDR"] == a2.knob_defaults(str(home))["MU2EDAQ_DOTFILES_VAULT_ADDR"]
     res = run_shell("tcsh", home, "echo $PATH", env=env)
     assert res.out.split(":")[0] == "%s/.local/bin" % home and res.err == ""

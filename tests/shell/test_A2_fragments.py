@@ -117,10 +117,11 @@ def test_12_manpath_matches_core_sh(manpath, knob, tmp_path, home):
     env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "K": knob}
     if manpath is not None:
         env["MANPATH"] = manpath.replace("H/", "%s/" % home)
+    # The sh fragment itself, three times, is the reference the csh twin must equal (contract 1.5:
+    # ~/.mu2edaq/current/man after the knob's directories).
     script = (". %s/runtime/lib/core.sh\nMU2EDAQ_DOTFILES_MANPATH_PREPEND=$K\nfor i in 1 2 3; do "
-              "if [ -z \"${MANPATH:-}\" ]; then MANPATH=\"$MU2EDAQ_DOTFILES_MANPATH_PREPEND:\"; else "
-              "df_path_prepend MANPATH \"$MU2EDAQ_DOTFILES_MANPATH_PREPEND\"; fi; export MANPATH; done\n"
-              "printf '%%s' \"$MANPATH\"" % a2.REPO)
+              ". %s/runtime/sh.d/12-manpath.sh; done\n"
+              "printf '%%s' \"$MANPATH\"" % (a2.REPO, a2.REPO))
     expected = subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True, env=env).stdout
     rc, out, err = source_frags(tmp_path, home, ["12-manpath"] * 3, 'printf "%s" "$MANPATH"', env=env,
                                 interactive=False, pre="set MU2EDAQ_DOTFILES_MANPATH_PREPEND=$K:q")
