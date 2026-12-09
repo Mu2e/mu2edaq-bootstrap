@@ -25,7 +25,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Dict, List, Mapping, NamedTuple, Optional, Sequence
+from typing import Dict, List, Mapping, NamedTuple, Optional, Sequence, Tuple
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -65,6 +65,13 @@ PERSON_VARS = ("MU2EDAQ_PERSON", "MU2EDAQ_PERSON_SRC", "MU2EDAQ_PERSON_TTY", "GI
                "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL", "GIT_SSH_COMMAND")
 VAULT_VARS = ("VAULT_TOKEN", "BAO_TOKEN", "MU2EDAQ_VAULT_TTY")
 KRB_VARS = ("KRB5CCNAME", "MU2EDAQ_KRB_CC", "MU2EDAQ_KRB_TTY")
+GIT_IDENT_VARS = ("GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL")
+GIT = shutil.which("git", path=BASE_PATH)    # the consumers find git on BASE_PATH too
+
+# Consumer code, the same in sh and tcsh: commit in a new repository below HOME (the consumer's
+# cwd) with whatever identity the eval left, and print the identity git recorded.
+GIT_COMMIT_AFTER = ("git init -q gitrepo && cd gitrepo && git commit -q --allow-empty -m a3 && "
+                    "git log -1 '--format=GITID:%an|%ae|%cn|%ce'")
 
 
 def which(name: str, extra: Sequence[str] = ()) -> Optional[str]:
@@ -331,6 +338,24 @@ def code_lines_are_eval_only(code: str, mode: str) -> bool:
                          r"|unsetenv [A-Za-z_][A-Za-z0-9_]*; unset [A-Za-z_][A-Za-z0-9_]*;"
                          r"|set [A-Za-z_][A-Za-z0-9_]*='[^'!\\`$]*';)$")
     return all(pat.match(l) for l in code.splitlines() if l)
+
+
+def git_env(tmp_path: Path, home: Path) -> Dict[str, str]:
+    """Environment entries for running git hermetically after an eval: HOME/.gitconfig holds
+    the setting of the managed .gitconfig (A6) that the identity has to satisfy,
+    user.useConfigOnly=true, and no name or email; no system or XDG configuration, no
+    prompt, no pager, no editor."""
+    (home / ".gitconfig").write_text("[user]\n\tuseConfigOnly = true\n[init]\n\tdefaultBranch = main\n")
+    xdg = tmp_path / "xdg"
+    xdg.mkdir(exist_ok=True)
+    return {"GIT_CONFIG_NOSYSTEM": "1", "XDG_CONFIG_HOME": str(xdg), "GIT_TERMINAL_PROMPT": "0",
+            "GIT_PAGER": "cat", "GIT_EDITOR": "false"}
+
+
+def git_recorded(out: str) -> Optional[Tuple[str, ...]]:
+    """(author name, author email, committer name, committer email) printed by GIT_COMMIT_AFTER."""
+    m = re.search(r"^GITID:([^|\n]*)\|([^|\n]*)\|([^|\n]*)\|([^|\n]*)$", out, re.M)
+    return m.groups() if m else None
 
 
 def cc_class(cc: Optional[str], uid: str = UID, ssh_connection: bool = False) -> str:

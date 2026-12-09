@@ -215,6 +215,22 @@ def test_identity_emit_and_tokens(shell, rt, env):
         "rc=0", "rc=1", "tok-yes", "tok-yes", "tok-no", "tok-no", "tok-no", "tok-no", "tok-no", "tok-no"]
 
 
+@pytest.mark.parametrize("shell", SHELLS, ids=[s[0] for s in SHELLS])
+def test_person_lookup_ignores_fields_csh_cannot_quote(shell, env, tmp_path):
+    """A people.tsv field with ' ! \\ ` or $ (refused by the renderer; a hand edit) is ignored in
+    every shell, so the identity is the same in sh and csh and lib/emit.sh can never drop one of
+    the four GIT_* variables; df_person_bad names what was ignored."""
+    rt = h.make_rt(tmp_path, people="a\tAnn A\ta@example.org\nb\tB'b\tb@example.org\n"
+                                    "c\tC c\tc!@example.org\nd\t$d\t`d`@example.org\ne\tE\\e\t-\n")
+    body = ('for u in a b c d e f; do df_person_lookup "$u"; '
+            'printf "%s|%s|%s|%s\\n" "$u" "$df_person_name" "$df_person_email" "$df_person_bad"; done\n')
+    rc, out, err = _lib(shell[1], rt, body, env)
+    assert rc == 0 and err == "", err
+    assert out.splitlines() == [
+        "a|Ann A|a@example.org|", "b|b|b@example.org|name", "c|C c|c@fnal.gov|email",
+        "d|d|d@fnal.gov|name and email", "e|e|e@fnal.gov|name", "f|f|f@fnal.gov|"]
+
+
 def test_spnego_token_parsing(rt, env, tmp_path):
     """client_token is taken from the login answer without any fork, and checked."""
     cases = [

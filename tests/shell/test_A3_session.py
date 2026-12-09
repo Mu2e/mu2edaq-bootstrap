@@ -357,6 +357,21 @@ def test_session_through_the_installed_current_symlink(installed_home, tmp_path,
     assert h.read_cache_principal(tmp_path / "krb", r.env["KRB5CCNAME"]) == h.GROUP_P
 
 
+@pytest.mark.skipif(h.GIT is None, reason="git not installed")
+@pytest.mark.parametrize("consumer", h.CONSUMERS)
+def test_captured_person_commits_under_use_config_only(consumer, rt, tmp_path, shim_env):
+    """A6 binding: the person captured from the delegated login ticket comes with all four of
+    GIT_AUTHOR_NAME/EMAIL and GIT_COMMITTER_NAME/EMAIL, and git records exactly them under the
+    managed .gitconfig's user.useConfigOnly=true (no name or email in any configuration)."""
+    home, _, env, _ = _setup(ROWS[0], tmp_path, shim_env)
+    env.update(h.git_env(tmp_path, home))
+    mode = "--csh" if consumer == "tcsh" else "--sh"
+    r = h.run_helper(consumer, rt, h.SESSION, [mode, "--login"], env, tmp_path / "w", after=h.GIT_COMMIT_AFTER)
+    assert r.rc == 0 and r.consumer_rc == 0, (r.err, r.out)
+    assert r.env.get("MU2EDAQ_PERSON_SRC") == "krb5-login"
+    assert h.git_recorded(r.out) == ("Test Persona", h.PERSON + "@example.org") * 2, r.out + r.err
+
+
 @pytest.mark.parametrize("consumer", h.CONSUMERS)
 def test_nested_shells_are_idempotent(consumer, rt, tmp_path, shim_env):
     """Login, then three nested shells and a re-source on the same tty: nothing changes after

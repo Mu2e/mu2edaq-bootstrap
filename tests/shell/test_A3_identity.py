@@ -9,6 +9,7 @@ mu2edaq-kerberos is the get-kerberos-ticket stub of tests/fixtures/A3/gkt-bin (1
 """
 
 import re
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -129,6 +130,49 @@ def test_clear_unsets_every_person_variable(consumer, rt, home, tmp_path, shim_e
     for var in h.PERSON_VARS:
         assert var not in r.env, var
     assert _notes(r) == ["mu2edaq-identity: identity testpersona cleared"]
+
+
+# --------------------------------------------------------------------------------------------
+# A6 binding: GIT_AUTHOR_NAME/EMAIL and GIT_COMMITTER_NAME/EMAIL always go out together
+# --------------------------------------------------------------------------------------------
+
+@pytest.mark.skipif(h.GIT is None, reason="git not installed")
+@pytest.mark.parametrize("consumer", h.CONSUMERS)
+def test_git_commits_under_use_config_only(consumer, rt, home, tmp_path, shim_env):
+    """The managed .gitconfig sets user.useConfigOnly=true and has no name or email (A6), so git
+    must take all four identity variables from the environment mu2e-identity leaves, in every
+    shell. Control: without any one of the four the same commit fails."""
+    env = _env(tmp_path, home, shim_env, **h.git_env(tmp_path, home))
+    r = h.run_helper(consumer, rt, h.IDENTITY, [_mode(consumer), "identity", h.PERSON], env, tmp_path / "w",
+                     after=h.GIT_COMMIT_AFTER)
+    assert r.rc == 0 and r.consumer_rc == 0, (r.err, r.out)
+    want = ("Test Persona", "testpersona@example.org") * 2
+    assert tuple(r.env.get(k) for k in h.GIT_IDENT_VARS) == want
+    assert h.git_recorded(r.out) == want, r.out + r.err
+    for var in h.GIT_IDENT_VARS:
+        e = {k: v for k, v in r.env.items() if k != var}
+        p = subprocess.run([h.GIT, "commit", "-q", "--allow-empty", "-m", "control"], env=e,
+                           cwd=str(home / "gitrepo"), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           universal_newlines=True, timeout=60)
+        assert p.returncode != 0 and "auto-detection is disabled" in p.stderr, (var, p.stderr)
+
+
+@pytest.mark.parametrize("consumer", h.CONSUMERS)
+def test_unquotable_people_tsv_fields_give_the_defaults_in_every_shell(consumer, tmp_path, shim_env):
+    """A hand-edited people.tsv (the renderer refuses these characters) whose name and email csh
+    cannot quote: rather than lib/emit.sh dropping GIT_AUTHOR_NAME and GIT_COMMITTER_NAME in
+    csh only, every shell gets the defaults <user> and <user>@fnal.gov for all four, with one
+    note."""
+    rt = h.make_rt(tmp_path, people="%s\tO'Brien Test\to$brien@example.org\n" % h.PERSON)
+    home = h.make_home(tmp_path)
+    r = _run(consumer, rt, ["identity", h.PERSON], _env(tmp_path, home, shim_env), tmp_path)
+    assert r.rc == 0 and h.code_lines_are_eval_only(r.code, _mode(consumer)[2:]), (r.code, r.err)
+    assert tuple(r.env.get(k) for k in h.GIT_IDENT_VARS) == (h.PERSON, h.PERSON + "@fnal.gov") * 2
+    assert _notes(r) == [
+        "mu2edaq-identity: people.tsv entry of testpersona: name and email ignored (a character csh "
+        "cannot quote); default used",
+        "mu2edaq-identity: identity testpersona <testpersona@fnal.gov> for this shell (tty %s); "
+        "ssh key %s/.ssh/id_testpersona_ed25519" % (h.TTY, home)]
 
 
 def test_identity_without_argument_is_whoami(rt, home, tmp_path, shim_env):
@@ -400,6 +444,9 @@ READY = (None, "echo READY-$((40+2))\n")
 SH_RESULT = ('echo "RES:$?:${MU2EDAQ_PERSON-}:${KRB5CCNAME-}:${MU2EDAQ_IDENTITY_CC-}:'
              '${MU2EDAQ_KRB_PREV-unset}:${MU2EDAQ_PERSON_TTY-}:$(tty):${VAULT_TOKEN:+tok}:'
              '${MU2EDAQ_VAULT_TTY-}:END"\n')
+# The marker is computed so that the echoed command line itself never matches "GIT-4:".
+GIT_RESULT = ('echo "GIT-$((2+2)):${GIT_AUTHOR_NAME-}|${GIT_AUTHOR_EMAIL-}|${GIT_COMMITTER_NAME-}|'
+              '${GIT_COMMITTER_EMAIL-}|${MU2EDAQ_PERSON_SRC-}:END"\n')
 
 
 @pytest.mark.pty
@@ -410,9 +457,10 @@ def test_identity_krb_password_on_the_terminal(rt, home, tmp_path, shim_env):
     helper = rt / h.IDENTITY
     script = [
         READY,
-        (r"READY-42", 'eval "$(%s --sh identity %s --krb)"; %s' % (helper, h.PERSON, SH_RESULT)),
+        (r"READY-42", 'eval "$(%s --sh identity %s --krb)"; %s; %s'
+         % (helper, h.PERSON, SH_RESULT.rstrip("\n"), GIT_RESULT)),
         (r"identity --krb: kinit testpersona@FNAL\.GOV into a new private cache", PASSWORD + "\n"),
-        (r"RES:0:.*:END", "exit\n"),
+        (r"GIT-4:.*:END", "exit\n"),
     ]
     t = run_pty("bash", home, script, env=env, timeout=40)
     m = re.search(r"RES:0:([^:]*):(FILE:[^:]*):(FILE:[^:]*):(FILE:[^:]*):([^:]*):([^:]*):", t)
@@ -420,6 +468,9 @@ def test_identity_krb_password_on_the_terminal(rt, home, tmp_path, shim_env):
     person, cc, icc, prev, ptty, real_tty = m.groups()
     assert person == h.PERSON and cc == icc and h.OURS_RE.match(cc) and prev == h.OURS
     assert ptty == real_tty and real_tty.startswith("/dev/")
+    # A6 binding: all four git identity variables, as for "identity <user>"
+    g = re.search(r"GIT-4:([^|\r\n]*)\|([^|\r\n]*)\|([^|\r\n]*)\|([^|\r\n]*)\|([^:\r\n]*):END", t)
+    assert g and g.groups() == ("Test Persona", "testpersona@example.org") * 2 + ("mu2e-identity-krb",), t
     assert h.read_cache_principal(krb_root, cc) == h.PERSON_P
     kinit = h.calls(shim_env["SHIM_LOG"], "kinit")
     assert [(c["argv"], c["env"]["KRB5CCNAME"]) for c in kinit] == [([h.PERSON_P], cc)]
