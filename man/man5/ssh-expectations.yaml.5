@@ -1,0 +1,94 @@
+.TH SSH-EXPECTATIONS.YAML 5 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+ssh-expectations.yaml \- what the managed ssh configuration must resolve, per
+ssh class
+.SH SYNOPSIS
+.B config/ssh\-expectations.yaml
+.SH DESCRIPTION
+Each row states what
+.B ssh \-G
+must print for one destination under one ssh class.
+The install smoke test checks the rows of this host's class against the
+configuration ssh
+will read after the swap (exit 7 and nothing activated on a mismatch);
+.B mu2edaq-dotfiles status
+checks them against
+.B \(ti/.ssh/config
+(so an override in
+.B \(ti/.ssh/config.local
+shows as
+.BR W_SSH_EXPECTATION ,
+by design).
+Rendered to
+.B runtime/generated/ssh\-expectations.tsv
+.RI ( "sshclass dest keyword value" ;
+the rows of one destination adjacent).
+.SS Format
+.EX
+expectations:
+  \- {class: mc2, dest: mu2e\-trk\-01.fnal.gov,
+     expect: {gssapidelegatecredentials: "no", proxyjump: none}}
+.EE
+.TP
+.B class
+An ssh class
+.RB ( mc2 ,
+.BR mc1 ,
+.BR gateway ,
+.BR teststand ).
+.TP
+.B dest
+The host name given to ssh, lower case, starting with a letter or digit.
+.TP
+.B expect
+Keywords as
+.B ssh \-G
+prints them:
+.BR "user hostname port proxyjump gssapiauthentication gssapidelegatecredentials" ,
+.BR "gssapikeyexchange pubkeyauthentication warnweakcrypto" .
+Values are quoted (YAML would read yes/no as booleans).
+.SS Evaluation
+.B ssh \-G \-T \-F
+.I cfg dest
+.B true </dev/null
+once per destination.
+The trailing command and
+.B \-T
+are required: without them OpenSSH 9.9 and later print "Pseudo-terminal will
+not be
+allocated" on stderr.
+A destination passes with exit 0,
+.BR "empty stderr" ,
+and every row matching:
+.B yes
+and
+.B no
+also match
+.B true
+and
+.BR false ;
+.B proxyjump none
+means no proxyjump and no proxycommand line; a keyword this ssh never prints
+is unknown to the
+build and skipped
+.RB ( warnweakcrypto
+before OpenSSH 10.1,
+.B gssapikeyexchange
+without the GSSAPI patch).
+Every Host block of every class must be exercised by some row (tested).
+.SH FILES
+.BR config/ssh\-expectations.yaml ,
+.BR runtime/generated/ssh\-expectations.tsv .
+.SH EXAMPLES
+.EX
+ssh \-G \-T \-F \(ti/.ssh/config mu2e\-mc1\-worker\-05 true </dev/null | grep proxyjump
+.EE
+.SH SEE ALSO
+.BR host\-classes.yaml (5),
+.BR ssh_config (5),
+.BR mu2edaq-dotfiles (1)
+.PP
+.B docs/INTERFACES.md
+section 13.
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

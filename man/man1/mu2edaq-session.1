@@ -1,0 +1,345 @@
+.TH MU2EDAQ-SESSION 1 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+mu2edaq-session \- Kerberos, identity and Vault critical section of an
+interactive Mu2e DAQ shell
+.SH SYNOPSIS
+.B eval \(dq$(~/.mu2edaq/current/libexec/mu2edaq-session \-\-sh
+.RB [ \-\-login ]\fB)\(dq\fP
+.br
+.B eval \(dq\(ga~/.mu2edaq/current/libexec/mu2edaq-session \-\-csh
+.RB [ \-\-login ]\fB\(ga\(dq\fP
+.br
+.B mu2edaq-session
+.BR \-h | \-\-help | \-\-version
+.SH DESCRIPTION
+.B mu2edaq-session
+runs once per interactive shell, from fragment
+.B 20\-session
+of the login runtime, on the DAQ account.
+It decides what happens to the Kerberos credential cache the shell inherited,
+captures the person
+who logged in, optionally logs in to Vault, and prints the resulting
+environment as code for the
+calling shell to evaluate.
+It never runs in a non-interactive shell.
+.PP
+stdout carries nothing but eval-able code, and all of it is printed at the
+very end, so a helper
+that dies half-way changes nothing.
+Every message goes to stderr, one line each, prefixed
+.BR "mu2edaq-session: " ;
+notes name variables, never values or tokens.
+The helper ignores HUP, INT, QUIT and TSTP, reads
+.BR tty (1)
+first and then only
+.BR /dev/null ,
+and bounds every external command with
+.B df_timeout
+.RB ( KRB_TIMEOUT ,
+.BR VAULT_TIMEOUT ),
+so it never prompts and never hangs a login.
+It never writes
+.BR ~/.vault\-token ,
+never runs
+.BR ssh\-add ,
+never runs
+.B kdestroy \-A
+and never destroys an
+.B ours
+or
+.B other
+cache.
+.PP
+The calling shells evaluate the code only on exit 0 (sh, bash), or through
+.B lib/evalcode.csh
+(tcsh), which refuses output that is not one statement per line ending in
+.BR ; .
+.SS Cache classes
+.TP
+.B shared
+An empty
+.BR KRB5CCNAME ,
+.BR FILE:/tmp/krb5cc_<uid> ,
+.BR /tmp/krb5cc_<uid> ,
+.BR KCM: ,
+.BR KCM:<uid> ,
+.BR KEYRING:persistent:<uid> .
+.TP
+.B delegated
+.B FILE:/tmp/krb5cc_<uid>_
+followed by exactly six of
+.B [A\-Za\-z0\-9]
+(made by sshd), or
+.B KCM:<uid>:*
+when
+.B SSH_CONNECTION
+is set.
+.TP
+.B ours
+.BR FILE:/tmp/krb5cc_<uid>_mu2e_* .
+.TP
+.B other
+Anything else.
+.PP
+A person is a principal
+.B name@KRB_REALM
+whose name has no
+.B /
+and is not a group account of
+.BR generated/accounts.tsv .
+If that table cannot be read nothing counts as a person (fail closed: a
+delegated cache is then
+kept).
+.SS What happens
+.B T
+is the output of
+.BR tty ,
+or
+.BR notty .
+.IP 0. 4
+Binding
+.RB ( IDENTITY_BIND=tty ,
+also with
+.BR KRB=off ):
+when
+.B MU2EDAQ_PERSON_TTY
+is set and differs from
+.BR T ,
+the person variables
+.RB ( MU2EDAQ_PERSON ,
+.BR _SRC ,
+.BR _TTY ,
+.BR GIT_AUTHOR_* ,
+.BR GIT_COMMITTER_* ,
+.BR GIT_SSH_COMMAND ,
+.BR MU2EDAQ_IDENTITY_CC )
+are unset; when
+.B MU2EDAQ_VAULT_TTY
+differs from
+.BR T ,
+.BR VAULT_TOKEN ,
+.B BAO_TOKEN
+and
+.B MU2EDAQ_VAULT_TTY
+are unset.
+Variables without the markers are never touched.
+.IP 1. 4
+.BR KRB=off ,
+no
+.B klist
+on
+.BR PATH ,
+or an unknown uid: nothing else.
+.IP 2. 4
+.B T
+equals
+.B MU2EDAQ_KRB_TTY
+and the class is not
+.BR shared :
+the cache is kept (nested shell or re-source).
+.IP 3. 4
+.B delegated
+and holding a person P: capture P
+.RB ( IDENTITY_AUTO=on ),
+Vault SPNEGO login with P's ticket
+.RB ( VAULT_LOGIN=on ),
+.B kdestroy
+the delegated cache, a new private cache, the group kinit unless
+.BR KRB_GROUP_KINIT=never .
+.IP 4. 4
+.B delegated
+without a person: left to sshd (which removes it at logout); a new private
+cache; group kinit as
+in 5.
+.IP 5. 4
+.B shared
+and holding a person: purged unless
+.BR KRB_PURGE_SHARED=never ;
+a new private cache; group kinit when
+.B KRB_GROUP_KINIT=always
+or
+.B login
+in a login shell.
+.IP 6. 4
+.B shared
+without a person (or empty): purged if
+.BR KRB_PURGE_SHARED=always ;
+then as in 5.
+.IP 7. 4
+.B ours
+or
+.B other
+inherited from another tty: never destroyed.
+With a person and
+.BR IDENTITY_BIND=tty :
+a new private cache and group kinit as in 5; otherwise kept.
+.PP
+The name of the new private cache
+.B FILE:/tmp/krb5cc_<uid>_mu2e_<16 hex>
+is made before anything is destroyed; if none can be had, nothing is destroyed
+or emitted.
+The group kinit is
+.B kinit \-k \-t
+.I KT PRINC
+with
+.I KT
+=
+.B KRB_KEYTAB_DIR/<keytab>.keytab
+(the
+.B accounts.tsv
+keytab column, else the account), else
+.B KRB_FALLBACK_KEYTAB
+(the value
+.B none
+disables it), and
+.I PRINC
+=
+.BR KRB_PRINCIPAL ,
+else the first
+.B "klist \-k"
+entry in
+.BR KRB_REALM .
+A failed kinit is one warning line and leaves the private cache empty.
+.SS Emitted variables
+.TP
+Kerberos
+.BR KRB5CCNAME ,
+.BR MU2EDAQ_KRB_CC ,
+.B MU2EDAQ_KRB_TTY
+for a new cache; with them
+.B MU2EDAQ_KRB_PREV
+and
+.B MU2EDAQ_IDENTITY_CC
+are unset.
+.TP
+Person
+.BR MU2EDAQ_PERSON ,
+.BR MU2EDAQ_PERSON_SRC=krb5\-login ,
+.BR MU2EDAQ_PERSON_TTY ,
+the four
+.B GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL
+(always together; from
+.BR generated/people.tsv ,
+else
+.I user
+and
+.IR user@fnal.gov ),
+and
+.B GIT_SSH_COMMAND
+when
+.BR ~/.ssh/id_<user>_ed25519 ,
+.B _rsa
+or
+.B id_<user>
+exists.
+.TP
+Vault
+.BR VAULT_TOKEN ,
+.BR BAO_TOKEN ,
+.B MU2EDAQ_VAULT_TTY
+after a successful SPNEGO login
+.RB ( "curl \-\-negotiate \-\-delegation none"
+against
+.BR VAULT_ADDR/v1/VAULT_AUTH_PATH ).
+.SH OPTIONS
+.TP
+.B \-\-sh
+Print sh code
+.RB ( "export NAME=\(aqvalue\(aq;" ).
+.TP
+.B \-\-csh
+Print csh code
+.RB ( "setenv NAME \(aqvalue\(aq;" ).
+A value csh cannot carry (\(aq ! \e \(ga $ or a newline) is dropped with a note.
+.TP
+.B \-\-login
+The calling shell is a login shell (bash
+.BR "shopt \-q login_shell" ,
+the sh driver's
+.BR _mu2edaq_login ,
+csh
+.BR $?loginsh );
+matters for
+.BR KRB_GROUP_KINIT=login .
+.TP
+.BR \-h ", " \-\-help
+Usage.
+.TP
+.B \-\-version
+.B mu2edaq-session (mu2edaq-bootstrap)
+.I version
+(from
+.BR INSTALLED.sh ,
+else
+.B ../VERSION
+"(working tree)", else
+.BR unknown ).
+.SH FILES
+.TP
+.B ~/.mu2edaq/current/generated/accounts.tsv
+Group accounts and their keytab names.
+.TP
+.B ~/.mu2edaq/current/generated/people.tsv
+Display names and e-mail addresses for git.
+.TP
+.B ~/.krb5/<account>.keytab
+The group keytab
+.RB ( KRB_KEYTAB_DIR ).
+.TP
+.B /tmp/krb5cc_<uid>_mu2e_*
+Private caches; they accumulate, one per interactive tty
+.RB ( "mu2edaq-dotfiles doctor \-\-clean\-caches" ).
+.SH ENVIRONMENT
+Knobs
+.B MU2EDAQ_DOTFILES_<KNOB>
+(environment >
+.B ~/.mu2edaq/dotfiles.env
+> defaults):
+.BR KRB ,
+.BR KRB_GROUP_KINIT ,
+.BR KRB_PURGE_SHARED ,
+.BR KRB_KEYTAB_DIR ,
+.BR KRB_FALLBACK_KEYTAB ,
+.BR KRB_PRINCIPAL ,
+.BR KRB_REALM ,
+.B KRB_TIMEOUT
+(0 or a non-integer falls back to 5),
+.BR IDENTITY_AUTO ,
+.BR IDENTITY_BIND ,
+.BR VAULT_ADDR ,
+.BR VAULT_AUTH_PATH ,
+.BR VAULT_LOGIN ,
+.B VAULT_TIMEOUT
+(0 or a non-integer falls back to 3).
+Also read:
+.BR KRB5CCNAME ,
+.BR SSH_CONNECTION ,
+.B MU2EDAQ_KRB_TTY
+and the
+.B MU2EDAQ_*_TTY
+markers,
+.B DF_RT
+(runtime directory).
+.SH EXIT STATUS
+0; 2 on a usage error (nothing on stdout).
+.SH EXAMPLES
+What fragment 20-session does, by hand:
+.PP
+.EX
+eval "$(~/.mu2edaq/current/libexec/mu2edaq-session \-\-sh \-\-login)"
+klist
+.EE
+.SH SEE ALSO
+.BR mu2edaq-bootstrap (7),
+.BR mu2edaq-identity (1),
+.BR krb.sh (3),
+.BR dotfiles.env (5),
+.BR klist (1),
+.BR kinit (1)
+.PP
+.B docs/INTERFACES.md
+section 10,
+.B docs/DESIGN.md
+B.6.
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

@@ -1,0 +1,39 @@
+.TH KERBEROS-PRINCIPALS.YAML 5 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+kerberos-principals.yaml \- the valid Mu2e DAQ group (service) principals
+.SH SYNOPSIS
+.B config/kerberos\-principals.yaml
+.SH DESCRIPTION
+Lists the group service principals a DAQ keytab may hold.
+.B status
+and the report count the keytab entries that are in this list and of the
+group-principal form
+.RI ( primary / instance ...@ REALM );
+every other entry is only counted as unknown
+.RB ( W_KEYTAB_PRINCIPAL_UNKNOWN )
+and never printed.
+Rendered to
+.B runtime/generated/kerberos\-principals.txt
+(one per line).
+.PP
+Never list a person principal here: this is a public repository, and the
+renderer rejects
+person principals.
+.B realm
+must equal the
+.B KRB_REALM
+knob.
+.SS Format
+.EX
+realm: FNAL.GOV
+group_principals:
+\- mu2eshift/mu2edaq/mu2e.fnal.gov@FNAL.GOV
+.EE
+.SH FILES
+.BR config/kerberos\-principals.yaml ,
+.BR runtime/generated/kerberos\-principals.txt .
+.SH SEE ALSO
+.BR accounts.yaml (5),
+.BR mu2edaq-dotfiles-report (1)
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

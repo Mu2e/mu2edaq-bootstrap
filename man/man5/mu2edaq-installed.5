@@ -1,0 +1,105 @@
+.TH MU2EDAQ-INSTALLED 5 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+mu2edaq-installed \- INSTALLED.sh, INSTALLED.csh and INSTALLED.json of a
+mu2edaq-bootstrap release
+.SH SYNOPSIS
+.B \(ti/.mu2edaq/releases/<release\-id>/INSTALLED.{sh,csh,json}
+.SH DESCRIPTION
+Three renderings of the same record, written by
+.B mu2edaq-dotfiles install
+(step 5).
+Interactive shells source
+.B INSTALLED.sh
+or
+.B INSTALLED.csh
+(variables
+.BR MU2EDAQ_DF_* );
+the tools read
+.B INSTALLED.sh
+without sourcing it, and the fleet tools read
+.BR INSTALLED.json .
+.SS Keys
+.TP
+.B VERSION
+The tag
+.RB ( v0.9.0 )
+or
+.B dev\-<sha7>
+for a development install.
+.TP
+.B COMMIT
+40 hex digits; empty only for a development install from a plain tree (no git).
+.TP
+.B RELEASE_ID
+.B <tag>\-<UTCcompact>
+or
+.BR dev\-<sha7>\-<UTCcompact> .
+.TP
+.B INSTALLED_AT
+ISO-8601 UTC
+.RB ( 2026\-12\-08T15:04:05Z ),
+the instant of the release id's stamp.
+.TP
+.B INSTALLED_BY
+.BR <person|unknown>@<shorthost> .
+.TP
+.BR ACCOUNT ", " HOST_CLASS ", " STUB_API
+The account, the host class the ssh fragments were chosen for, and the stub
+API (1).
+.TP
+.B SIGNER_FPR
+The verified signer's fingerprint; empty for a development install.
+.TP
+.B DEPLOY_RUN
+The deploy run id, if a deploy installed it.
+.SS Encodings
+.TP
+.B INSTALLED.sh
+.B MU2EDAQ_DF_<KEY>=\(aq<value>\(aq
+lines.
+.TP
+.B INSTALLED.csh
+.B set MU2EDAQ_DF_<KEY>=\(aq<value>\(aq
+lines.
+.TP
+.B INSTALLED.json
+The keys lower-cased without the prefix, plus
+.B \(dqschema\(dq: \(dqmu2edaq-dotfiles/installed/1\(dq
+and
+.BR \(dqmanifest_sha256\(dq ,
+the sha256 of the complete MANIFEST.
+Empty
+.BR signer_fpr ,
+.B deploy_run
+and
+.B commit
+are JSON
+.BR null ;
+.B commit
+may be null only for a
+.B dev\-*
+version.
+Schema:
+.BR share/schema/installed\-v1.json .
+.PP
+.B INSTALLED.json
+is not covered by the MANIFEST (no circularity); the
+.B .sh
+and
+.B .csh
+files are, and carry no hash.
+.SH FILES
+.BR \(ti/.mu2edaq/current/INSTALLED.{sh,csh,json} ,
+.BR share/schema/installed\-v1.json .
+.SH EXAMPLES
+.EX
+jq \-r .version \(ti/.mu2edaq/current/INSTALLED.json
+.EE
+.SH SEE ALSO
+.BR mu2edaq-manifest (5),
+.BR mu2edaq-dotfiles (1)
+.PP
+.B docs/INTERFACES.md
+section 9.2.
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

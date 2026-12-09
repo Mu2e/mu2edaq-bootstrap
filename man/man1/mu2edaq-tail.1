@@ -1,0 +1,230 @@
+.TH MU2EDAQ-TAIL 1 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+mu2edaq-tail \- last step of an interactive Mu2e DAQ shell start: banner,
+integrity, update notice and prompt
+.SH SYNOPSIS
+.B mu2edaq-tail
+.BR \-\-shell=bash | sh | csh
+.BR \-\-login=0 | 1
+.br
+.B mu2edaq-tail
+.BR \-h | \-\-help | \-\-version
+.SH DESCRIPTION
+.B mu2edaq-tail
+(bash 3.2 to 5.2) runs once per interactive process, after every fragment and
+.BR local/interactive.* ,
+started by the drivers
+.RB ( init/bash.sh ,
+.BR init/sh.sh ,
+.BR init/shrc.sh ,
+.BR init/csh.csh ,
+.BR init/login.csh )
+in the foreground with the terminal as stdin, stdout and stderr.
+It is never run inside
+.BR $(...) ,
+never with
+.BR </dev/null ,
+never under a timeout, and never in a non-interactive shell.
+Every message goes to stderr, the prompt to
+.BR /dev/tty ;
+nothing is read from stdin, every external call is bounded, and no lock is
+taken.
+.PP
+Steps, in this order:
+.IP 1. 4
+Banner (knob
+.BR BANNER :
+.B login
+= login shells only,
+.BR always ,
+.BR never ):
+.br
+.B mu2edaq-dotfiles
+.I ver
+.B |
+.I acct@short
+.B | person
+.IR p " (" src )|none
+.B | krb5
+.IR principal |none|off
+.B | vault
+.BR off | token | no\-token .
+The principal comes from a
+.B klist
+bounded to 2 s; control characters are shown as
+.BR ? .
+.IP 2. 4
+Install lock: held prints
+.B install in progress by
+.I who@host
+and skips the integrity check and the prompt; stale prints
+.BR "previous install interrupted; run mu2edaq-dotfiles repair" .
+A lock held by
+.B mu2edaq-update-check
+only blocks the prompt.
+.IP 3. 4
+Integrity (knob
+.BR INTEGRITY )
+through
+.BR mu2edaq-integrity (1),
+bounded to 10 s.
+In a login shell, the first time drift is shown in this terminal session: the
+full list and
+.BR "Restore: mu2edaq-dotfiles repair (local copies are backed up) / local changes belong in ~/.mu2edaq/local/" .
+Otherwise one line,
+.I n
+.BR "managed file(s) differ from release" " \fIver\fP " "(mu2edaq-dotfiles verify)" .
+Any exit 4 of the helper prints
+.BR "manifest missing: run mu2edaq-dotfiles repair" .
+.IP 4. 4
+Update notice from
+.BR state/latest :
+.B ok\-verified
+and newer than the installed version gives
+.I tag
+.B is available (signature verified): mu2edaq-dotfiles update \-\-to
+.IR tag ,
+unless snoozed, or the prompt of step 6.
+Without the clone
+.B ~/.mu2edaq/bootstrap
+(also
+.BR error:no\-clone ):
+.I tag
+.BR "is available, but the clone ~/.mu2edaq/bootstrap is missing: run mu2edaq-dotfiles repair" ,
+in every interactive shell.
+.BI rejected: reason
+gives, in login shells only,
+.B SECURITY: release tag
+.I tag
+.B was rejected
+.RI ( reason )
+.BR "and is not offered; tell the DAQ experts" .
+.IP 5. 4
+Start
+.BR mu2edaq-update-check (1)
+detached
+.RB ( setsid
+when available, stdio on
+.BR /dev/null )
+when a check is due.
+.IP 6. 4
+The prompt, always last, only if stdin and stdout are terminals,
+.B TERM
+is set and not
+.BR dumb ,
+.B INSIDE_EMACS
+is unset,
+.B MU2EDAQ_DOTFILES_NO_PROMPT
+is empty or 0,
+.BR UPDATE_MODE=prompt ,
+the install lock is free, the clone is present and the version is not snoozed:
+.br
+.B mu2edaq-dotfiles: install
+.I vX
+.B now? (signature verified[;
+.I N
+.B locally modified file(s) will be backed up]) [y/N]
+.br
+read with
+.B read \-t
+.B PROMPT_TIMEOUT
+from
+.BR /dev/tty .
+.BR y ,
+.BR Y ,
+.BR yes ,
+.B Yes
+or
+.B YES
+runs
+.B ~/.mu2edaq/current/bin/mu2edaq-dotfiles update \-\-to
+.I vX
+.B \-\-from\-prompt
+in the foreground (exit 0: "start a new shell"; another status is reported).
+Anything else, a timeout, EOF or Ctrl-C writes
+.B state/update\-snooze
+.RI ( "tag until who@short" ,
+for
+.B SNOOZE_H
+hours).
+A snooze covers its tag and older ones; a newer candidate ignores it.
+Ctrl-\e and Ctrl-Z are ignored while the question is open.
+.SH OPTIONS
+.TP
+.BR \-\-shell=bash | sh | csh
+The calling shell's flavour:
+.B bash
+for bash outside posix mode (also
+.B sh
+on EL, which is bash),
+.B sh
+for dash and bash in posix mode,
+.B csh
+for tcsh.
+.TP
+.BR \-\-login=0 | 1
+Whether the calling shell is a login shell.
+.TP
+.BR \-h ", " \-\-help ", " \-\-version
+Usage and version.
+.SH FILES
+.TP
+.B ~/.mu2edaq/state/latest
+The update check's result (see
+.BR mu2edaq-update-check (1)).
+.TP
+.B ~/.mu2edaq/state/update\-snooze
+.IR "tag until\-epoch who@shorthost" .
+.TP
+.B ~/.mu2edaq/state/tty/<shorthost>.<tty>
+The id of the terminal session that already saw the full integrity list (from
+.BR /proc ;
+without
+.B /proc
+every login shell shows the full list).
+.TP
+.B ~/.mu2edaq/state/install.lock/
+Read only, never taken.
+.SH ENVIRONMENT
+Knobs
+.BR BANNER ,
+.BR INTEGRITY ,
+.BR UPDATE_MODE ,
+.BR UPDATE_INTERVAL_H ,
+.BR UPDATE_RETRY_H ,
+.BR PROMPT_TIMEOUT ,
+.BR SNOOZE_H .
+.TP
+.B MU2EDAQ_DOTFILES_NO_PROMPT
+Any value but empty or 0: never prompt (environment or
+.BR dotfiles.env ).
+.TP
+.BR TERM ", " INSIDE_EMACS
+See step 6.
+.TP
+.BR MU2EDAQ_PERSON ", " USER
+Recorded in the snooze file.
+.TP
+.BR MU2EDAQ_KRB_TTY ", " MU2EDAQ_PERSON_SRC ", " VAULT_TOKEN
+Used for the banner.
+.SH EXIT STATUS
+Always 0; 2 on a usage error.
+.SH EXAMPLES
+Silence the prompt for one account, keeping the notice:
+.PP
+.EX
+echo \(aqMU2EDAQ_DOTFILES_UPDATE_MODE=notify\(aq >> ~/.mu2edaq/dotfiles.env
+.EE
+.SH SEE ALSO
+.BR mu2edaq-integrity (1),
+.BR mu2edaq-update-check (1),
+.BR mu2edaq-dotfiles (1),
+.BR dotfiles.env (5),
+.BR mu2edaq-bootstrap (7)
+.PP
+.B docs/DESIGN.md
+B.9,
+.B docs/INTERFACES.md
+section 7.
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

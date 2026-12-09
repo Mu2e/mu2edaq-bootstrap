@@ -1,0 +1,224 @@
+.TH MU2EDAQ-VERIFY-TAG 1 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+mu2edaq-verify-tag \- verify a signed mu2edaq-bootstrap release tag against
+pinned signers
+.SH SYNOPSIS
+.B mu2edaq-verify-tag
+.I CLONE TAG
+.B \-\-pinned
+.I FILE
+.RB [ \-\-keys
+.IR FILE ]...
+.RB [ \-\-home
+.IR DIR ]
+.br
+.B mu2edaq-verify-tag
+.BR \-h | \-\-help | \-\-version
+.SH DESCRIPTION
+.B mu2edaq-verify-tag
+decides whether
+.BI refs/tags/ TAG
+in the git clone
+.I CLONE
+is a release that may be installed.
+.BR mu2edaq-dotfiles (1)
+runs it for every signed install, and the update check applies the same rules.
+It prints
+.B ok
+.I fingerprint
+and exits 0, or
+.B reject
+.I reason
+and exits 6; a one-line explanation of a rejection goes to stderr.
+.PP
+Before verifying, the armored public keys of every
+.B \-\-keys
+file (missing ones are skipped) and the tagged commit's
+.B keys/release\-signers.asc
+(read from the commit, never from the work tree) are imported into the private
+keyring
+.BR DIR/.mu2edaq/gnupg .
+Imported keys never confer trust: only the pinned list does, and the
+candidate's own
+.B config/release\-signers.fpr
+is never read.
+.SS Rules, checked in this order
+.IP 1. 4
+The name matches
+.BR ^v[0\-9]+\e.[0\-9]+\e.[0\-9]+$ .
+.IP 2. 4
+The tag is annotated and the tag object's
+.B tag
+header equals the name.
+.IP 3. 4
+The tagged commit's
+.B VERSION
+equals the tag without its
+.BR v ;
+trailing newlines are tolerated, nothing else (no blanks, no CR).
+.IP 4. 4
+.B git verify\-tag \-\-raw
+succeeds with a
+.B VALIDSIG
+and none of
+.BR EXPKEYSIG ,
+.BR REVKEYSIG ,
+.BR EXPSIG ,
+.BR BADSIG ,
+.BR ERRSIG ,
+.BR NO_PUBKEY ;
+an SSH or X.509 signature counts as unsigned.
+git runs with
+.B \-c gpg.format=openpgp \-c gpg.program=gpg \-c gpg.openpgp.program=gpg
+.BR "\-c gpg.minTrustLevel=undefined" ,
+so no git configuration can substitute gpg.
+.IP 5. 4
+The primary-key fingerprint (the last field of every
+.BR VALIDSIG )
+is in the pinned list.
+.SS Reject reasons
+.TP
+rule 1
+.B not\-strict\-tag
+.TP
+environment
+.BR no\-clone ,
+.BR no\-git ,
+.BR no\-gpg ,
+.B no\-pinned
+(the pinned list is unreadable or holds no fingerprint)
+.TP
+rule 2
+.BR no\-tag ,
+.BR lightweight ,
+.B bad\-tag\-object
+(unreadable or larger than 9999999 bytes),
+.BR name\-mismatch ,
+.B not\-a\-commit
+.TP
+rule 3
+.B no\-commit
+(the tagged commit is not in the clone),
+.BR no\-version ,
+.B version\-mismatch
+.TP
+rule 4
+.BR unsigned ,
+.BR gnupg\-init ,
+.BR revoked\-key ,
+.BR expired\-key ,
+.BR expired\-sig ,
+.BR bad\-sig ,
+.BR no\-pubkey ,
+.BR err\-sig ,
+.B verify\-failed
+(git verify-tag failed without one of those),
+.B no\-validsig
+.TP
+rule 5
+.B unpinned
+.TP
+any step
+.B timeout
+.PP
+Environment reasons (the update check records them as
+.BR error: ,
+every other reason as
+.BR rejected: ):
+.BR "timeout no\-clone no\-git no\-gpg no\-pinned no\-tag no\-commit gnupg\-init" .
+.SS git isolation
+.B GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+.B GIT_ASKPASS=/bin/false SSH_ASKPASS=/bin/false GIT_OPTIONAL_LOCKS=0 LC_ALL=C ;
+.BR DISPLAY ,
+.B GIT_SSH_COMMAND
+and the repository-redirecting
+.B GIT_*
+variables unset; hooks, fsmonitor, the
+.B ext::
+transport, auto gc and credential helpers off; ssh in BatchMode; stdin
+.BR /dev/null .
+.SS GnuPG home
+Mode 0700.
+.B gpg.conf
+holds exactly
+.BR batch ,
+.BR no\-tty ,
+.BR no\-autostart ,
+.B no\-auto\-key\-retrieve
+and
+.BR "trust\-model always" ;
+.B common.conf
+holds only a comment (keyboxd stays off on GnuPG 2.4);
+.B trustdb.gpg
+is created once.
+No agent, dirmngr or keyboxd socket appears.
+GnuPG's own dotlocks stay on.
+.SH OPTIONS
+.TP
+.BI \-\-pinned " FILE"
+Pinned fingerprints: 40 (or 64) hex digits per line, blanks inside allowed,
+.B #
+comments
+.RB ( state/trust\-pinned/signers.fpr ,
+or for a first install the deploy checkout's
+.BR config/release\-signers.fpr ).
+.TP
+.BI \-\-keys " FILE"
+Armored public keys to import (repeatable).
+.TP
+.BI \-\-home " DIR"
+Home whose
+.B .mu2edaq/gnupg
+is used (default
+.BR $DF_HOME ,
+else
+.BR $HOME ).
+.TP
+.BR \-h ", " \-\-help ", " \-\-version
+Usage and version.
+.SH FILES
+.TP
+.B ~/.mu2edaq/gnupg/
+The private GnuPG home.
+.TP
+.BR keys/release\-signers.asc ", " config/release\-signers.fpr
+The public keys and the pinned list in the repository; see
+.BR release\-signers.fpr (5).
+.SH ENVIRONMENT
+.TP
+.B DF_HOME
+Home whose GnuPG directory is used (default
+.BR $HOME ;
+.B \-\-home
+wins).
+.TP
+.B DF_TRUST_TIMEOUT
+Seconds per git or gpg call (default 20).
+.TP
+.B DF_VERBOSE
+More messages on stderr.
+.SH EXIT STATUS
+0 accepted; 6 rejected; 2 usage.
+.SH EXAMPLES
+Check a tag by hand in the account's clone:
+.PP
+.EX
+cd ~/.mu2edaq/bootstrap && git fetch origin tag v0.9.1
+~/.mu2edaq/current/libexec/mu2edaq-verify-tag ~/.mu2edaq/bootstrap v0.9.1 \e
+    \-\-pinned ~/.mu2edaq/state/trust\-pinned/signers.fpr \e
+    \-\-keys ~/.mu2edaq/current/trust/release\-signers.asc
+.EE
+.SH SEE ALSO
+.BR mu2edaq-dotfiles (1),
+.BR mu2edaq-update-check (1),
+.BR release\-signers.fpr (5),
+.BR trust.sh (3),
+.BR git\-verify\-tag (1),
+.BR gpg (1)
+.PP
+.B docs/INTERFACES.md
+section 11;
+.B docs/OPERATIONS.md
+(releases and key rotation).
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

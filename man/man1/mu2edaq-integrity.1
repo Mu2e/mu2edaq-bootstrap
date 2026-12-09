@@ -1,0 +1,135 @@
+.TH MU2EDAQ-INTEGRITY 1 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+mu2edaq-integrity \- compare the managed files of an account with its release
+MANIFEST
+.SH SYNOPSIS
+.B mu2edaq-integrity
+.RB [ \-\-json ]
+.RB [ \-\-home
+.IR DIR ]
+.RB [ \-\-release
+.IR DIR ]
+.br
+.B mu2edaq-integrity
+.BR \-h | \-\-help | \-\-version
+.SH DESCRIPTION
+.B mu2edaq-integrity
+checks every file listed in the MANIFEST of the current release (or
+.BR \-\-release )
+and prints one line per finding, sorted by path, then status:
+.TP
+.BI missing " path"
+A MANIFEST file that is absent, unreadable or not a regular file.
+A FIFO in place of a stub is never opened, so it cannot hang a login.
+.TP
+.BI modified " path"
+Its sha256 differs.
+.TP
+.BI unexpected " path"
+A non-directory (symlinks not followed) in the release's
+.BR sh.d ,
+.BR csh.d ,
+.BR functions.d ,
+.BR host.d ,
+.BR account.d ,
+.BR init ,
+.BR lib ,
+.B libexec
+or
+.B bin
+that the MANIFEST does not list; or
+.B ~/.tcshrc
+(it shadows
+.BR ~/.cshrc ).
+.PP
+Paths are relative to the home.
+Never scanned or read:
+.BR ~/.mu2edaq/{local/,secrets.env,dotfiles.env,state/,gnupg/,backups/,packages/}
+and
+.BR *.local ;
+MANIFEST lines naming them are ignored.
+Regular files are hashed in one
+.B sha256sum
+(or
+.BR "shasum \-a 256" )
+run.
+The MANIFEST is validated with builtins (see
+.BR mu2edaq-manifest (5));
+one malformed line makes it corrupt.
+It never writes anything.
+Its own local commands are not wrapped one by one; callers bound the whole run
+(the login tail:
+10 s).
+.PP
+The login tail and
+.B mu2e-whoami
+use it.
+.B mu2edaq-dotfiles status
+and
+.B verify
+use the installer's own scan
+.RB ( df_integrity_scan ),
+which also compares
+.B INSTALLED.json
+.BR manifest_sha256 ;
+the two rule sets are to be merged (INTERFACES section 17, OD-3).
+.SH OPTIONS
+.TP
+.B \-\-json
+One object instead of the lines, schema
+.BR mu2edaq-dotfiles/integrity/1 :
+.BR "schema home release release_id status clean counts{missing modified unexpected} files[{status path}]" ,
+.B status
+one of
+.BR "clean drift no\-release manifest\-missing manifest\-corrupt outside\-home no\-hash\-tool no\-home" .
+Same exit status.
+.TP
+.BI \-\-home " DIR"
+The account's home (default
+.BR $HOME ).
+.TP
+.BI \-\-release " DIR"
+Check this release directory (default
+.BR HOME/.mu2edaq/current );
+it must lie inside the home, because MANIFEST paths are relative to the home.
+.TP
+.BR \-h ", " \-\-help ", " \-\-version
+Usage and version.
+.SH FILES
+.TP
+.B ~/.mu2edaq/current/MANIFEST
+See
+.BR mu2edaq-manifest (5).
+.SH ENVIRONMENT
+.BR HOME ,
+.BR DF_RT .
+.SH EXIT STATUS
+.TP
+.B 0
+Clean.
+.TP
+.B 1
+Drift.
+.TP
+.B 2
+Usage.
+.TP
+.B 4
+Nothing to check against: no release
+.RB ( current
+missing or dangling), MANIFEST missing or corrupt, release outside the home,
+no sha256 tool.
+.SH EXAMPLES
+.EX
+~/.mu2edaq/current/libexec/mu2edaq-integrity
+~/.mu2edaq/current/libexec/mu2edaq-integrity \-\-json | jq .counts
+.EE
+.SH SEE ALSO
+.BR mu2edaq-manifest (5),
+.BR mu2edaq-dotfiles (1),
+.BR mu2edaq-tail (1)
+.PP
+.B docs/INTERFACES.md
+section 9.1.
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

@@ -1,0 +1,153 @@
+.TH TRUST.SH 3 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+trust.sh \- release-tag trust and update-state helpers of mu2edaq-bootstrap
+.SH SYNOPSIS
+.B .
+.B \(dq$RT/lib/common.sh\(dq;
+.B .
+.B \(dq$RT/lib/trust.sh\(dq
+.br
+.B df_verify_tag
+.I CLONE TAG PINNED_FPR_FILE
+.RI [ KEYFILE ...]
+.SH DESCRIPTION
+.B runtime/lib/trust.sh
+is sourced by
+.BR mu2edaq-verify-tag (1),
+.BR mu2edaq-update-check (1),
+.BR mu2edaq-tail (1)
+and
+.BR mu2edaq-dotfiles (1),
+always after
+.BR common.sh .
+It is never sourced by a login shell: its functions fork and may block, always
+bounded (gpg
+never runs at login).
+Sourcing only defines functions and two constants.
+POSIX sh (dash,
+.BR "bash \-\-posix" ,
+bash 3.2 to 5.2).
+.SH FUNCTIONS
+.TP
+.B df_gnupg_init
+Prepare the private GnuPG home
+.B $DF_HOME/.mu2edaq/gnupg
+(0700) and export
+.BR GNUPGHOME :
+.B gpg.conf
+with exactly
+.BR "batch no\-tty no\-autostart no\-auto\-key\-retrieve" " and " "trust\-model always" ;
+a
+.B common.conf
+that does not enable keyboxd; a
+.BR trustdb.gpg ,
+created once (with
+.B trust\-model always
+gpg never creates it, and importing a revocation certificate then fails and
+skips the rest of
+the file).
+Files are rewritten only when they differ.
+Status 1 if the directory cannot be prepared.
+.TP
+.B df_git \fISECS ARG\fP...
+git isolated and bounded by
+.B df_timeout
+.IR SECS :
+no global or system config, no prompts or askpass,
+.B LC_ALL=C ,
+.BR DISPLAY ,
+.B GIT_SSH_COMMAND
+and the repository-redirecting
+.B GIT_*
+variables unset; hooks, fsmonitor, the
+.B ext::
+transport, auto gc and credential helpers off; ssh in BatchMode; stdin
+.BR /dev/null .
+Status: git's, 124 on timeout.
+.TP
+.B df_pinned_fprs \fIFILE\fP
+Print the fingerprints of a pinned list (40 or 64 hex per line, blanks inside
+allowed,
+.B #
+comments), upper case, one per line; status 1 if
+.I FILE
+is unreadable or holds none.
+.TP
+.B df_verify_tag \fICLONE TAG PINNED KEYFILE\fP...
+Apply the five rules of
+.BR mu2edaq-verify-tag (1)
+to
+.BI refs/tags/ TAG
+of
+.IR CLONE ;
+.IR KEYFILE s
+and the tagged commit's
+.B keys/release\-signers.asc
+are imported first, trust comes only from
+.IR PINNED .
+Prints
+.B ok
+.I fpr
+(status 0) or
+.B reject
+.I reason
+(status 6), and leaves
+.B _df_vt_why
+(the reason),
+.B _df_vt_detail
+(one line) and
+.BR _df_vt_fpr .
+.TP
+.B df_trust_reason_is_env \fIREASON\fP
+Status 0 for a reason that describes the environment rather than the tag:
+.BR "timeout no\-clone no\-git no\-gpg no\-pinned no\-tag no\-commit gnupg\-init"
+(and the internal
+.BR "no\-lib usage" ).
+.TP
+.B df_installed_value \fIRELEASE_DIR KEY\fP
+Print
+.BI MU2EDAQ_DF_ KEY
+from
+.BR INSTALLED.sh ,
+which is read, never sourced.
+.TP
+.B df_latest_read \fIFILE\fP
+Parse
+.B state/latest
+into
+.BR _df_latest_{status,tag,obj,commit,epoch,host} .
+.TP
+.B df_check_due \fIFILE INTERVAL_H RETRY_H\fP [\fINOW\fP]
+Status 0 when a check is due (epochs from the content, never from mtimes; an
+epoch more than
+300 s in the future is due).
+.TP
+.B df_snoozed \fIFILE TAG\fP [\fINOW\fP]
+Status 0 when
+.B update\-snooze
+covers
+.I TAG
+(its tag and older ones).
+.SH ENVIRONMENT
+.TP
+.B DF_HOME
+Home whose
+.B .mu2edaq/gnupg
+is used (default
+.BR $HOME ).
+.TP
+.B DF_TRUST_TIMEOUT
+Seconds per local git or gpg call (default 20).
+.TP
+.B DF_NET_TIMEOUT
+Seconds for ls-remote and each fetch (default 30).
+.SH SEE ALSO
+.BR mu2edaq-verify-tag (1),
+.BR mu2edaq-update-check (1),
+.BR common.sh (3),
+.BR release\-signers.fpr (5)
+.PP
+.B docs/INTERFACES.md
+sections 6, 9.3 and 11.
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

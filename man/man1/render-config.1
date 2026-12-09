@@ -1,0 +1,244 @@
+.TH RENDER-CONFIG 1 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+render-config.py \- render config/*.yaml into runtime/generated/
+.SH SYNOPSIS
+.B python3 tools/render-config.py
+.RB [ \-\-config\-dir
+.IR DIR ]
+.RB [ \-\-out
+.IR DIR ]
+.RB [ \-\-ssh\-dir
+.IR DIR ]
+.RB [ \-\-fingerprints
+.IR FILE ]
+.RB [ \-\-check ]
+.RB [ \-q ]
+.br
+.B python3 tools/render-config.py
+.BR \-h | \-\-help | \-\-version
+.SH DESCRIPTION
+The login runtime is POSIX sh and tcsh and never parses YAML (decision D24).
+.B render-config.py
+turns the YAML configuration into small sh, csh and TSV files at release time.
+The output is deterministic and committed; CI runs
+.BR \-\-check ,
+so
+.B runtime/generated/
+is always a rendering of
+.BR config/ .
+It runs on a developer or operator machine (Python 3.9 or later with PyYAML),
+never on a DAQ
+account.
+.PP
+After every change to
+.BR config/*.yaml ,
+.B ssh/config.d/*
+or
+.BR share/legacy\-fingerprints.json ,
+re-render and commit
+.B runtime/generated/
+in the same change.
+A hand edit of a generated file is overwritten by the next render, fails the
+CI check, and
+shows up as drift on every account that installs the release (the files are in
+its MANIFEST).
+.SS Outputs
+.TP
+.BR env.sh ", " env.csh
+ENV-phase knob defaults
+.RB ( defaults.yaml " section " env ),
+sourced in every shell.
+.TP
+.BR config.sh ", " config.csh
+Interactive knob defaults
+.RB ( defaults.yaml " section " interactive ).
+Every assignment applies only if the variable is unset or empty.
+.TP
+.BR hostgroups.sh ", " hostgroups.csh
+The host groups of the short host name
+.RB ( hosts.yaml ).
+.TP
+.B hostclass.tsv
+.I "pattern class sshclass"
+.RB ( host\-classes.yaml );
+first match wins; the last row
+.B *
+carries
+.BR default_class .
+.TP
+.B accounts.tsv
+.I "account kind keytab expected_on"
+.RB ( accounts.yaml ).
+.TP
+.B people.tsv
+.I "user name email"
+.RB ( people.yaml ).
+.TP
+.B secrets.tsv
+.I "ENV name field accounts"
+.RB ( secrets.yaml ).
+.TP
+.B tools.tsv
+.I "name required min_version method version url sha256 bin_relpath"
+.RB ( tools.yaml ).
+.TP
+.B packages.tsv
+.I "name repo ref install_cmd post_install status_cmd"
+.RB ( packages.yaml ).
+.TP
+.B kerberos\-principals.txt
+One group principal per line
+.RB ( kerberos\-principals.yaml ).
+.TP
+.B ssh\-classes.tsv
+.I "sshclass frag,frag,..."
+.RB ( host\-classes.yaml " " ssh_fragments ).
+.TP
+.B ssh\-expectations.tsv
+.I "sshclass dest keyword value"
+.RB ( ssh\-expectations.yaml ).
+.TP
+.B legacy\-fingerprints.tsv
+.I "sha256 installed_as source path commit date"
+.RB ( share/legacy\-fingerprints.json ),
+sorted with
+.BR LC_ALL=C .
+.TP
+.B README
+The file list and the TSV conventions: one TAB between fields,
+.B \-
+for an empty value, no header, rows sorted by the first column (except
+.BR hostclass.tsv ).
+.SS Validation
+Nothing is written when the configuration is invalid (exit 3).
+Knob names and sections are checked against INTERFACES section 5
+.RB ( DISABLE ,
+.B NO_PROMPT
+and
+.B NO_NETWORK
+are refused); values must use the
+.B dotfiles.env
+character set, with
+.BR $HOME ,
+.B ${HOME}
+and a leading
+.B \(ti/
+allowed; booleans must be quoted
+.RB ( \(dqon\(dq );
+enum, integer, path, URL and realm types are checked; an empty default only
+where the built-in
+default is empty
+.RB ( SKIP ,
+.BR KRB_PRINCIPAL ).
+Duplicate YAML keys and person principals are rejected; package refs must not
+start with
+.BR \- ;
+account kinds are
+.BR "expert shifter subsystem console batch hwtest" ;
+host-group names match
+.BR [a\-z0\-9][a\-z0\-9\-]* .
+.B ssh_fragments
+keys are exactly the ssh classes; names are
+.B NN\-name
+without
+.BR .conf ,
+unique and ascending; each file exists, is ASCII, non-empty and
+newline-terminated, and every
+.B *.conf
+is selected by some class.
+Expectation rows need an ssh class, a lower-case
+.BR dest ,
+keywords from the fixed list and quoted values; every ssh class is covered.
+Fingerprint keys are sha256 hex with the five string fields; duplicate JSON
+keys are refused.
+It reads neither
+.B config/fleet.yaml
+nor
+.BR config/inventory\-overrides.yaml .
+.SH OPTIONS
+.TP
+.BI \-\-config\-dir " DIR"
+Read the YAML from
+.I DIR
+(default
+.BR <repo>/config ).
+.TP
+.BI \-\-out " DIR"
+Write to (or, with
+.BR \-\-check ,
+compare against)
+.I DIR
+(default
+.BR <repo>/runtime/generated ).
+.TP
+.BI \-\-ssh\-dir " DIR"
+The
+.B ssh/config.d
+fragments named by
+.B ssh_fragments
+(default
+.BR <config\-dir>/../ssh/config.d ).
+.TP
+.BI \-\-fingerprints " FILE"
+The legacy fingerprint table (default
+.BR <config\-dir>/../share/legacy\-fingerprints.json ).
+.TP
+.B \-\-check
+Do not write; exit 1 if
+.I DIR
+differs from a fresh render (stale, missing or unexpected files).
+.TP
+.BR \-q ", " \-\-quiet
+Print only errors and differences.
+.TP
+.BR \-h ", " \-\-help ", " \-\-version
+Usage and version.
+.SH FILES
+.TP
+.B config/*.yaml
+The sources; see
+.BR defaults.yaml (5)
+and the other section 5 pages.
+.TP
+.B runtime/generated/
+The output (committed).
+.SH ENVIRONMENT
+Precedence: command line > environment > built-in default.
+.TP
+.B MU2EDAQ_RENDER_CONFIG_DIR
+Default for
+.BR \-\-config\-dir .
+.TP
+.B MU2EDAQ_RENDER_OUT
+Default for
+.BR \-\-out .
+.TP
+.B MU2EDAQ_RENDER_SSH_DIR
+Default for
+.BR \-\-ssh\-dir .
+.TP
+.B MU2EDAQ_RENDER_FINGERPRINTS
+Default for
+.BR \-\-fingerprints .
+.SH EXIT STATUS
+0 success (or up to date with
+.BR \-\-check );
+1
+.B \-\-check
+found differences; 2 usage error; 3 invalid or unreadable configuration
+(nothing written);
+4 cannot write the output.
+.SH EXAMPLES
+.EX
+$EDITOR config/defaults.yaml
+python3 tools/render-config.py
+python3 tools/render-config.py \-\-check && git add config runtime/generated
+.EE
+.SH SEE ALSO
+.BR defaults.yaml (5),
+.BR host\-classes.yaml (5),
+.BR ssh\-expectations.yaml (5),
+.BR gen\-legacy\-fingerprints (1),
+.BR mu2edaq-bootstrap (7)
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

@@ -1,0 +1,42 @@
+.TH PEOPLE.YAML 5 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+people.yaml \- optional git display names and e-mail addresses for mu2e-identity
+.SH SYNOPSIS
+.B config/people.yaml
+.SH DESCRIPTION
+When a person is captured at login or set with
+.BR "mu2e\-identity user" ,
+the four variables
+.BR GIT_AUTHOR_NAME ,
+.BR GIT_AUTHOR_EMAIL ,
+.B GIT_COMMITTER_NAME
+and
+.B GIT_COMMITTER_EMAIL
+are exported together.
+Their values come from this file, rendered to
+.B runtime/generated/people.tsv
+.RI ( "user name email" );
+without an entry the name is the user and the e-mail
+.IR user@fnal.gov .
+.PP
+This is a public repository: keep entries minimal, with information the person
+already
+publishes in git history.
+Names and e-mail addresses may not contain \(aq \(dq ! \e \(ga $ (csh could
+not carry
+them; the renderer refuses them, and a hand-edited table entry with one is
+ignored in every
+shell).
+.SS Format
+.EX
+people:
+  edcallaghan: {name: edcallaghan, email: ejc3@lbl.gov}
+.EE
+.SH FILES
+.BR config/people.yaml ,
+.BR runtime/generated/people.tsv .
+.SH SEE ALSO
+.BR mu2edaq-identity (1),
+.BR mu2edaq-session (1)
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

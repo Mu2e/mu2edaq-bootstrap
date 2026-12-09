@@ -1,0 +1,103 @@
+.TH MU2EDAQ-MANIFEST 5 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+mu2edaq-manifest \- the sha256 MANIFEST of an installed mu2edaq-bootstrap
+release
+.SH SYNOPSIS
+.B \(ti/.mu2edaq/releases/<release\-id>/MANIFEST
+.SH DESCRIPTION
+Written by
+.B mu2edaq-dotfiles install
+(step 5) and read by
+.BR mu2edaq-integrity (1),
+.BR "mu2edaq-dotfiles verify" ,
+.B status
+and
+.BR repair .
+.SS Format
+Each line is
+.PP
+.EX
+<sha256>  <path>
+.EE
+.PP
+64 lower-case hex digits, two spaces, and a path relative to
+.BR $HOME ,
+using only the characters
+.BR [A\-Za\-z0\-9._/@+\-] ,
+with no empty,
+.B .
+or
+.B ..
+component.
+Lines are sorted by path in byte order
+.RB ( LC_ALL=C ).
+Release files are named through the physical release directory,
+.BR .mu2edaq/releases/<release\-id>/<path> ,
+never through
+.BR .mu2edaq/current/ .
+One malformed line makes the whole MANIFEST corrupt.
+.SS Coverage
+Covered: every stub
+.RB ( .bashrc ,
+.BR .bash_profile ,
+.BR .bash_logout ,
+.BR .profile ,
+.BR .cshrc ,
+.BR .login ,
+.BR .logout ),
+.BR .gitconfig ,
+.BR .ssh/config ,
+and every regular file of the release directory except
+.B MANIFEST
+and
+.B INSTALLED.json
+.RB ( INSTALLED.sh
+and
+.B INSTALLED.csh
+are covered).
+.PP
+Never scanned:
+.BR local/ ,
+.BR secrets.env ,
+.BR dotfiles.env ,
+.BR state/ ,
+.BR gnupg/ ,
+.BR backups/ ,
+.BR packages/ ,
+.BR *.local ;
+a line naming one of them is ignored unread.
+.SS Findings
+.B missing
+(absent or unreadable; in
+.B mu2edaq-integrity
+also any non-regular file),
+.B modified
+(hash differs),
+.B unexpected
+(a file in the release's
+.B sh.d csh.d functions.d host.d account.d init lib libexec bin
+not listed, or
+.BR \(ti/.tcshrc ).
+Manifest states:
+.BR manifest\-missing ,
+.B manifest\-corrupt
+(a malformed line; in the installer's scan also a sha256 of MANIFEST that
+differs from
+.B INSTALLED.json
+.BR manifest_sha256 ).
+.SH FILES
+.BR \(ti/.mu2edaq/current/MANIFEST ,
+.BR \(ti/.mu2edaq/current/INSTALLED.json .
+.SH EXAMPLES
+.EX
+cd \(ti && sha256sum \-c \-\-quiet .mu2edaq/current/MANIFEST
+.EE
+.SH SEE ALSO
+.BR mu2edaq-integrity (1),
+.BR mu2edaq-installed (5),
+.BR mu2edaq-dotfiles (1)
+.PP
+.B docs/INTERFACES.md
+section 9.1.
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

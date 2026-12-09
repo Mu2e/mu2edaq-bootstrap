@@ -1,0 +1,362 @@
+.TH MU2EDAQ-DOTFILES-REPORT 1 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+mu2edaq-dotfiles-report \- read-only fleet report of the managed Mu2e DAQ
+login environment
+.SH SYNOPSIS
+.B mu2edaq-dotfiles-report
+.I SELECTION
+.RB [ \-\-checks
+.IR LIST ]
+.RB [ \-\-fail\-on
+.BR never | warn | error ]
+.RB [ \-\-out
+.IR DIR ]
+.RB [ \-\-json ]
+.RB [ \-\-compare
+.IR PREV.json ]
+.RI [ OPTIONS ]
+.br
+.B mu2edaq-dotfiles-report \-\-local
+.RI [ OPTIONS ]
+.br
+.B mu2edaq-dotfiles-report \-\-from\-dir
+.I DIR
+.RB [ \-\-compare
+.IR PREV.json ]
+.RB [ \-\-out
+.IR DIR ]
+.RB [ \-\-json ]
+.br
+.B mu2edaq-dotfiles-report
+.BR \-h | \-\-help | \-\-version
+.SH DESCRIPTION
+.B mu2edaq-dotfiles-report
+collects the state of the managed login environment of every selected account,
+evaluates it
+against one rules table (the 48 issue codes of DESIGN C.2), and writes a text
+summary, a JSON
+document and a self-contained HTML page.
+It runs on an operator laptop or an operator host, from a checkout of
+mu2edaq-bootstrap, with
+the operator's Kerberos ticket.
+.PP
+It is read-only on every target.
+Each session stages its own copy of
+.B mu2edaq-dotfiles status
+(from
+.BR \-\-source ,
+default this checkout) inside the payload and runs it as
+.B status \-\-json \-\-source
+.I <staged tree>
+.BR \-\-no\-network ,
+so every target answers with the same schema
+.RB ( share/schema/status-v1.json )
+and never-installed homes work.
+The payload's temporary directory under
+.B /tmp
+is the only trace, removed when the session ends.
+.PP
+Selection, access, concurrency and settings follow the same rules as
+.BR mu2edaq-dotfiles-deploy (1);
+without an account option the report takes every managed account.
+Login mode first runs one probe session per host as a
+.B probe_accounts
+account, which also lists which other accounts exist, so absent accounts cost
+no failed login.
+The root path is used only after
+.BR auth_denied .
+.PP
+Every output is redacted: person principals, e-mail addresses (except
+.BR account@host ),
+token shapes, secret-looking
+.B NAME=value
+pairs and the
+.B \-\-operator\-principal
+value never appear; group service principals, hosts, paths and digests stay.
+.SS Modes
+.TP
+(default)
+Collect over ssh from the selected targets.
+.TP
+.B \-\-local
+This host only, without ssh: the current account in login mode, or, as root,
+the selected accounts
+in root mode.
+.TP
+.BI \-\-from\-dir " DIR"
+Offline: aggregate
+.B DIR/raw/*.json
+(an earlier
+.BR "\-\-out DIR" )
+or
+.BR DIR/*.json :
+raw records, the run file and bare
+.B status \-\-json
+documents.
+The rules are re-evaluated, so old raw data gets new rules.
+Selection options are refused (exit 64).
+.TP
+.BI \-\-compare " PREV.json"
+List what changed since an earlier
+.B report.json
+(per target: version, symbol, new and resolved issue codes; added and removed
+targets).
+.SS Text matrix
+A group by account matrix with one symbol per cell, the worst of its targets
+in the order
+.BR x " " N " " ~ " " d " " u " " . " " \- :
+.B x
+an error (or not collected for another reason),
+.B N
+access denied,
+.B \(ti
+jump host down,
+.B d
+drift,
+.B u
+update available or not installed yet,
+.B .
+ok,
+.B \-
+absent; a blank cell had no selected target.
+.SH OPTIONS
+.SS Report
+.TP
+.BI \-\-checks " LIST"
+.B all
+(default:
+.BR "dotfiles home packages shells kerberos ssh git vault secrets network" ),
+or a comma list of those groups and the opt-ins
+.B keytab\-kinit
+.RB ( "kinit \-k \-t"
+with the group keytab into a
+.B MEMORY:
+cache, bounded to 10 s) and
+.B ssh\-probe
+(BatchMode connections that write nothing, to each
+.BR \-\-ssh\-probe\-dest ).
+Coverage, the root path, broken tools and active sessions are always reported.
+A disabled check also removes its section from the target records.
+With
+.BR network ,
+one account per host probes Vault health (the staged tree's address only) and
+GitHub.
+.TP
+.BR \-\-fail\-on " never|warn|error"
+Exit-code threshold (default
+.BR warn ).
+.TP
+.BI \-\-out " DIR"
+Write
+.BR report.json ,
+.BR report.txt ,
+.B report.html
+and
+.B raw/
+to
+.I DIR
+(created 0700, files 0600, written atomically).
+Raw records of targets that are not in the run are removed from
+.BR raw/ ;
+nothing else is touched.
+.TP
+.B \-\-json
+Print the JSON document instead of the text summary.
+.TP
+.BI \-\-source " DIR"
+Tree whose
+.B runtime/
+provides the staged status (default: this checkout).
+.TP
+.BI \-\-operator\-principal " P"
+Check
+.B ~/.k5login
+for
+.I P
+.RB ( auto :
+the default principal of
+.BR klist );
+reported as a flag, never written out.
+.TP
+.BI \-\-ssh\-probe\-dest " DEST"
+Destination of the
+.B ssh\-probe
+check (repeatable).
+.TP
+.B \-\-skip\-release\-check
+Do not ask the release repository for its tags
+.RB ( "git ls\-remote" ).
+.TP
+.BI \-\-run\-id " ID"
+Run id (default: the UTC start time).
+.TP
+.BR \-v ", " \-\-verbose
+One line per finished session on stderr.
+.SS Target selection, access, configuration
+.BR \-\-hosts ,
+.BR \-\-groups ,
+.BR \-\-host\-class ,
+.BR \-\-accounts ,
+.BR \-\-all\-accounts ,
+.BR \-\-targets ,
+.BR \-\-exclude\-* ,
+.BR \-\-access ,
+.BR \-\-jump\-user ,
+.BR \-\-connect\-timeout ,
+.B \-\-command\-timeout
+(seconds per account on a target; default
+.BR timeouts.verify ),
+.BR \-\-parallel ,
+.BR \-\-per\-jump ,
+.BR \-\-per\-host ,
+.BR \-\-config ,
+.BR \-\-env\-file ,
+.BR \-\-inventory ,
+.B \-\-inventory\-override
+and
+.B \-\-show\-config
+behave as in
+.BR mu2edaq-dotfiles-deploy (1).
+.SH SETTINGS
+The fleet settings of
+.BR mu2edaq-dotfiles-deploy (1)
+.RB ( FLEET_DEFAULTS ,
+the same precedence and files), plus:
+.TP
+.B report_checks
+YAML
+.BR report.checks ,
+environment
+.BR MU2EDAQ_DOTFILES_REPORT_CHECKS ,
+option
+.BR \-\-checks .
+.TP
+.B report_fail_on
+YAML
+.BR report.fail_on ,
+environment
+.BR MU2EDAQ_DOTFILES_REPORT_FAIL_ON ,
+option
+.BR \-\-fail\-on .
+.PP
+Deploy's own keys
+.RB ( checkout ,
+.BR runs_dir ,
+.BR lock_retries ,
+.BR lock_retry_delay )
+in a shared YAML file never warn.
+.BR \-\-out ,
+.BR \-\-source ,
+.BR \-\-operator\-principal ,
+.B \-\-run\-id
+and
+.B \-\-ssh\-probe\-dest
+are command line only.
+.SH FILES
+.TP
+.B report.json
+.B mu2edaq-dotfiles/fleet-report/1
+.RB ( share/schema/fleet-report-v1.json ):
+.BR "schema run repo inventory hosts domains targets summary" .
+.TP
+.B report.txt
+The text summary: counts, versions, the matrix, the top issues with hints.
+.TP
+.B report.html
+One self-contained file: inline CSS and JavaScript, no external URL (no
+.B ://
+at all), CSP
+.BR "default\-src \(aqnone\(aq" ,
+light and dark themes.
+.TP
+.B raw/<account>@<fqdn>.json
+.BR mu2edaq-dotfiles/report-raw/1 :
+the observations of one target (attempts, reach, facts, the
+.B status/1
+document); issues, symbol and domain are re-evaluated on load.
+.TP
+.B raw/_run.json
+.BR mu2edaq-dotfiles/report-run/1 :
+the collecting run (mode, checks, repository releases, inventory).
+.TP
+.B share/report/collect.sh
+The account script sent to the targets (read-only; protocol
+.BR @@facts ,
+.BR @@exists ,
+.BR "@@status rc=N" ,
+.BR @@end ).
+.TP
+.B share/schema/status-v1.json
+The schema of
+.BR "mu2edaq-dotfiles status \-\-json" .
+.SH ENVIRONMENT
+.TP
+.B MU2EDAQ_DOTFILES_<SETTING>
+See
+.B SETTINGS
+and
+.BR mu2edaq-dotfiles-deploy (1).
+.TP
+.B MU2EDAQ_DOTFILES_INVENTORY
+Inventory file when
+.B \-\-inventory
+is not given (environment only).
+.TP
+.B SOURCE_DATE_EPOCH
+Fixes the run timestamps (reproducible output, golden tests).
+.SH EXIT STATUS
+.TP
+.B 0
+Clean (or
+.BR "\-\-fail\-on never" ).
+.TP
+.B 1
+Warnings (with
+.BR "\-\-fail\-on warn" ).
+.TP
+.B 2
+Errors.
+.TP
+.B 3
+Incomplete coverage: a selected target was neither collected nor known to be
+absent.
+Also an internal error or Ctrl-C before a report exists; Ctrl-C during
+collection still writes
+the partial report.
+.TP
+.B 64
+Usage or configuration error, found before any session starts.
+.PP
+The launcher exits 3 when no Python 3.9 or later with PyYAML is available.
+.SH EXAMPLES
+Baseline of the whole fleet (gate G1), then one wave against it:
+.PP
+.EX
+kinit you@FNAL.GOV
+bin/mu2edaq-dotfiles-report \-\-all\-accounts \-\-out reports/baseline
+bin/mu2edaq-dotfiles-report \-\-all\-accounts \e
+    \-\-hosts \(aqmu2e\-mc1\-worker\-{02..16}\(aq \e
+    \-\-compare reports/baseline/report.json \-\-out reports/W1
+.EE
+.PP
+Re-evaluate stored data offline, and check this host only:
+.PP
+.EX
+bin/mu2edaq-dotfiles-report \-\-from\-dir reports/W1 \-\-json | jq .summary
+bin/mu2edaq-dotfiles-report \-\-local
+.EE
+.SH SEE ALSO
+.BR mu2edaq-bootstrap (7),
+.BR mu2edaq-dotfiles-deploy (1),
+.BR mu2edaq-dotfiles (1),
+.BR mu2edaq_bootstrap.report (3),
+.BR fleet.yaml (5)
+.PP
+.B docs/OPERATIONS.md
+(issue codes and their fixes),
+.B docs/INTERFACES.md
+sections 9.4 and 14.5,
+.B docs/DESIGN.md
+C.2.
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

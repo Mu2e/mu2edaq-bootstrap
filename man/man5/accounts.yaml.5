@@ -1,0 +1,69 @@
+.TH ACCOUNTS.YAML 5 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+accounts.yaml \- the Mu2e DAQ group accounts that mu2edaq-bootstrap manages
+.SH SYNOPSIS
+.B config/accounts.yaml
+.SH DESCRIPTION
+The list of group accounts (decision D10).
+The fleet tools act on an account only where it exists on a host
+.RB ( getent );
+the login runtime uses the list to tell a group principal from a person, and
+to find the
+group keytab.
+It is rendered to
+.B runtime/generated/accounts.tsv
+.RI ( "account kind keytab expected_on" )
+by
+.BR render\-config (1).
+.SS Format
+.EX
+accounts:
+  mu2eshift: {kind: shifter, expected_on: [mgr, mc2], keytab: ""}
+.EE
+.TP
+.B kind
+One of
+.BR "expert shifter subsystem console batch hwtest"
+(required).
+.TP
+.B expected_on
+Host classes where the account should exist: there, deploy marks an absent
+account
+.B skipped
+(run exit 1) and the report says "config/accounts.yaml expects it on <class>
+hosts"; a
+missing home is
+.B E_HOME_MISSING
+instead of
+.BR I_NO_HOME .
+An empty list means info only.
+.TP
+.B keytab
+Identity whose
+.B \(ti/.krb5/<keytab>.keytab
+feeds the group kinit;
+.B \(dq\(dq
+(rendered as
+.BR \- )
+means the account name, then the
+.B KRB_FALLBACK_KEYTAB
+fallback.
+.PP
+Unknown per-account keys are ignored by the fleet tools; the mapping order is
+kept.
+Account names match
+.BR [A\-Za\-z0\-9._\-] .
+.SH FILES
+.BR config/accounts.yaml ,
+.BR runtime/generated/accounts.tsv .
+.SH EXAMPLES
+.EX
+grep mu2eshift runtime/generated/accounts.tsv
+.EE
+.SH SEE ALSO
+.BR host\-classes.yaml (5),
+.BR kerberos\-principals.yaml (5),
+.BR mu2edaq-session (1),
+.BR mu2edaq-dotfiles-deploy (1)
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

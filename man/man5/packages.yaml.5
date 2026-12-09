@@ -1,0 +1,79 @@
+.TH PACKAGES.YAML 5 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+packages.yaml \- supporting Mu2e DAQ packages installed by mu2edaq-dotfiles
+.SH SYNOPSIS
+.B config/packages.yaml
+.SH DESCRIPTION
+Other Mu2e DAQ repositories that
+.B mu2edaq-dotfiles install
+(its packages step, never at login) clones into
+.BR \(ti/.mu2edaq/packages/<name> ,
+checks out at
+.B ref
+and installs with the package's own installer.
+Rendered to
+.B runtime/generated/packages.tsv
+.RI ( "name repo ref install_cmd post_install status_cmd" ).
+.SS Keys per package
+.TP
+.B repo
+https clone URL.
+.TP
+.B ref
+The package's own release tag (these packages use
+.BR tMM.mm.pp ).
+A ref of
+.B \-
+(TBD) means not released yet: the package is skipped.
+Package tags are pinned but not signature-verified (no signer list exists for
+those
+repositories).
+.TP
+.B install_cmd
+Run from the checkout, stdin
+.BR /dev/null ,
+output to stderr,
+.BR "UV_NO_MODIFY_PATH=1 INSTALLER_NO_MODIFY_PATH=1" ,
+bounded to 900 s.
+A success is recorded in
+.B \(ti/.mu2edaq/packages/<name>.installed
+.RB ( "name= ref= commit= installed_at=" );
+a checkout already at that commit is skipped.
+.TP
+.B post_install
+Run after it, bounded to 300 s.
+.TP
+.B status_cmd
+Run by
+.B status
+.RB ( E_TOOL_BROKEN
+when it fails).
+.PP
+A failing package leaves the install successful with a warning (exit 1).
+States reported by
+.BR status :
+.BR not\-released ,
+.BR not\-installed ,
+.BR unknown ,
+.BR error ,
+.BR clean ,
+.B drift
+.RB ( W_DRIFT ).
+.SH FILES
+.BR config/packages.yaml ,
+.BR runtime/generated/packages.tsv ,
+.BR \(ti/.mu2edaq/packages/ .
+.SH EXAMPLES
+.EX
+packages:
+  mu2edaq\-cluster\-tools:
+    repo: https://github.com/Mu2e/mu2edaq\-cluster\-tools.git
+    ref: t01.01.01
+    install_cmd: "./install.sh"
+    status_cmd: "ssh\-selector \-\-version"
+.EE
+.SH SEE ALSO
+.BR tools.yaml (5),
+.BR mu2edaq-dotfiles (1)
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

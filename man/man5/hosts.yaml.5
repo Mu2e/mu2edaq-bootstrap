@@ -1,0 +1,45 @@
+.TH HOSTS.YAML 5 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+hosts.yaml \- host groups for the per-group login fragments of mu2edaq-bootstrap
+.SH SYNOPSIS
+.B config/hosts.yaml
+.SH DESCRIPTION
+Host groups select the fragments
+.B runtime/host.d/group\-<name>.{sh,csh}
+that fragment
+.B 80\-host
+sources in interactive shells, before
+.BR host.d/<shorthost>.* .
+Patterns are shell globs on the short host name; a host may be in several
+groups.
+.BR render\-config (1)
+renders the file to
+.B runtime/generated/hostgroups.sh
+(a function
+.B _mu2edaq_hostgroups
+.RI [ HOST ]
+that sets
+.B _mu2edaq_groups
+to the sorted, space-separated groups) and
+.B hostgroups.csh
+(a word list from
+.BR $HOST:ar ).
+Group names match
+.BR [a\-z0\-9][a\-z0\-9\-]* .
+.SS Format
+.EX
+groups:
+  dcs:        [mu2e\-dcs\-*]
+  gateways:   [mu2egateway*, g2gateway*, mu2edaq\-gateway*]
+  teststand:  ["mu2edaq[0\-9]*"]
+.EE
+.SH FILES
+.BR config/hosts.yaml ,
+.BR runtime/generated/hostgroups.{sh,csh} ,
+.BR runtime/host.d/ .
+.SH SEE ALSO
+.BR host\-classes.yaml (5),
+.BR render\-config (1),
+.BR mu2edaq-bootstrap (7)
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

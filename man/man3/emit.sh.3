@@ -1,0 +1,89 @@
+.TH EMIT.SH 3 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+emit.sh \- build sh or csh code for the caller of a mu2edaq-bootstrap helper
+to eval
+.SH SYNOPSIS
+.B exec 3>&1 1>&2
+.br
+.B .
+.B \(dq$RT/lib/emit.sh\(dq
+.br
+.B df_emit_init sh 3
+.br
+.B df_emit_export KRB5CCNAME \(dq$new\(dq
+.SH DESCRIPTION
+.B runtime/lib/emit.sh
+is sourced by the helpers that print
+.B \-\-sh
+or
+.B \-\-csh
+code
+.RB ( mu2edaq-session ,
+.BR mu2edaq-identity ,
+.BR mu2edaq-secrets ,
+.BR mu2edaq-dotenv ).
+POSIX sh, builtins only.
+Every statement is one line ending in
+.BR ; ,
+because tcsh consumes the code as
+.B eval \(dq\(gahelper \-\-csh\(ga\(dq
+(which joins the lines) and the login startup checks that form
+.RB ( lib/evalcode.csh ).
+sh consumes it as
+.BR "eval \(dq$(helper \-\-sh)\(dq" .
+.SH FUNCTIONS
+.TP
+.BR "df_emit_init sh" | csh " [\fIFD\fP]"
+Select the dialect and the file descriptor the code goes to (default 1).
+A helper that moved its stdout away with
+.B exec 3>&1 1>&2
+calls
+.BR "df_emit_init sh 3" .
+Status 2 on bad arguments.
+.TP
+.B df_emit_export \fINAME VALUE\fP
+sh:
+.BR "export NAME=\(aqVALUE\(aq;" ;
+csh:
+.BR "setenv NAME \(aqVALUE\(aq;" .
+.TP
+.B df_emit_var \fINAME VALUE\fP
+A variable that is not exported: sh
+.BR "NAME=\(aqVALUE\(aq;" ,
+csh
+.BR "set NAME=\(aqVALUE\(aq;" .
+.TP
+.B df_emit_unset \fINAME\fP
+sh:
+.BR "unset NAME;" ;
+csh:
+.BR "unsetenv NAME; unset NAME;" .
+.TP
+.B df_emit_note \fIMSG\fP...
+Write
+.IB prog ": " MSG
+to stderr, never to the code stream.
+.SS Quoting
+Values are always single-quoted; in sh a
+.B \(aq
+inside a value becomes
+.BR \(aq\e\(aq\(aq ,
+so every value, newlines included, can be represented.
+tcsh cannot quote some characters reliably: for csh a value containing \(aq !
+\e \(ga $ or a
+newline is dropped, nothing is emitted for that variable, a note names the
+variable (never the
+value, which may be a secret) and the status is 1.
+.I NAME
+must match
+.BR [A\-Za\-z_][A\-Za\-z0\-9_]* .
+.SH SEE ALSO
+.BR common.sh (3),
+.BR krb.sh (3),
+.BR mu2edaq-session (1),
+.BR mu2edaq-secrets (1)
+.PP
+.B docs/INTERFACES.md
+sections 6 and 7.
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

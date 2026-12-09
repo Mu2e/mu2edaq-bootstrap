@@ -1,0 +1,125 @@
+.TH GEN-LEGACY-FINGERPRINTS 1 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+gen-legacy-fingerprints.py \- hash every historical version of the legacy Mu2e
+DAQ login files
+.SH SYNOPSIS
+.B python3 tools/gen-legacy-fingerprints.py
+.RB [ \-\-shifter\-tools\-repo
+.IR DIR ]
+.RB [ \-\-bootstrap\-repo
+.IR DIR ]
+.RB [ \-o
+.IR FILE ]
+.RB [ \-\-check " | " \-\-stdout " | " \-\-validate
+.RI [ FILE ]]
+.br
+.B python3 tools/gen-legacy-fingerprints.py
+.BR \-h | \-\-help | \-\-version
+.SH DESCRIPTION
+.B gen-legacy-fingerprints.py
+writes
+.BR share/legacy\-fingerprints.json ,
+the sha256 of every historical version of the login files that earlier tools
+installed.
+The installer's adoption step and the report use it (rendered to
+.B runtime/generated/legacy\-fingerprints.tsv
+by
+.BR render\-config (1))
+to tell a pristine legacy template from a hand-edited file: both are backed
+up, and hand-edited
+files are listed for manual review.
+.PP
+Sources, read-only (only
+.BR "git log" ,
+.B git ls\-tree
+and
+.B git cat\-file
+run, with
+.BR GIT_OPTIONAL_LOCKS=0 ;
+no checkout, fetch or index write):
+.TP
+mu2edaq-shifter-tools
+.B login/{bashrc,bash_profile,bash_logout,aliases,profile}
+(installed by
+.B install\-login.sh
+as
+.BR \(ti/.<name> ).
+.TP
+Bootstrap
+.B dotFiles/{.bashrc,.bash_profile}
+(copied to the home by hand).
+.PP
+Every commit reachable from any ref that touches one of those paths is visited
+and its blob
+hashed; a content version is attributed to the earliest commit that carries it.
+The output is a JSON object keyed by lower-case sha256 hex, each value having
+exactly the
+string keys
+.BR "source path commit date installed_as" ;
+sorted keys, two-space indent, trailing newline.
+Python 3.9, standard library only.
+.SH OPTIONS
+.TP
+.BI \-\-shifter\-tools\-repo " DIR"
+mu2edaq-shifter-tools checkout (default: the sibling checkout).
+.TP
+.BI \-\-bootstrap\-repo " DIR"
+Collaboration Bootstrap checkout (default: the sibling checkout).
+.TP
+.BI \-o " FILE" "\fR, \fP\-\-output " FILE
+Output JSON (default
+.BR share/legacy\-fingerprints.json ).
+.TP
+.B \-\-check
+Write nothing; exit 1 if the output file is stale (needs the source
+repositories).
+.TP
+.B \-\-stdout
+Print the JSON to stdout and write nothing.
+.TP
+.BR \-\-validate " [\fIFILE\fP]"
+Only schema-check
+.I FILE
+(default: the output file); needs no source repositories (CI runs this).
+.TP
+.BR \-h ", " \-\-help ", " \-\-version
+Usage and version.
+.SH FILES
+.TP
+.B share/legacy\-fingerprints.json
+The table.
+.TP
+.B runtime/generated/legacy\-fingerprints.tsv
+Its rendering for the POSIX installer.
+.SH ENVIRONMENT
+.TP
+.B MU2EDAQ_SHIFTER_TOOLS_REPO
+Default for
+.BR \-\-shifter\-tools\-repo .
+.TP
+.B MU2EDAQ_BOOTSTRAP_REPO
+Default for
+.BR \-\-bootstrap\-repo .
+.TP
+.B MU2EDAQ_FINGERPRINTS
+Default for
+.BR \-o .
+.SH EXIT STATUS
+0 ok; 1
+.B \-\-check
+found a stale file; 2 usage, repository or schema error.
+.SH EXAMPLES
+.EX
+python3 tools/gen-legacy-fingerprints.py \-\-validate
+python3 tools/gen-legacy-fingerprints.py \e
+    \-\-shifter\-tools\-repo ../mu2edaq\-shifter\-tools \-\-check
+python3 tools/gen-legacy-fingerprints.py && python3 tools/render-config.py
+.EE
+.SH SEE ALSO
+.BR render\-config (1),
+.BR mu2edaq-dotfiles (1)
+.PP
+.B docs/INTERFACES.md
+section 12.
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

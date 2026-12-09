@@ -1,0 +1,205 @@
+.TH KRB.SH 3 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+krb.sh \- Kerberos cache, person and identity helpers of mu2edaq-bootstrap
+.SH SYNOPSIS
+.B .
+.B \(dq$RT/lib/common.sh\(dq;
+.B .
+.B \(dq$RT/lib/emit.sh\(dq;
+.B .
+.B \(dq$RT/lib/krb.sh\(dq;
+.B df_load_config
+.SH DESCRIPTION
+.B runtime/lib/krb.sh
+is sourced by
+.BR mu2edaq-session (1)
+and
+.BR mu2edaq-identity (1),
+after
+.BR common.sh ,
+.B emit.sh
+and
+.BR df_load_config .
+It is never sourced by a login shell.
+POSIX sh.
+Every external command started here runs under
+.BR df_timeout ,
+reads
+.B /dev/null
+and has fd 3 closed: the helpers write their code to fd 3, and a child that
+kept it open would
+make the caller's
+.B eval \(dq$(helper)\(dq
+wait for that child.
+.SH FUNCTIONS
+.TP
+.B df_cc_class \fICCNAME UID\fP
+Print
+.BR shared ,
+.BR delegated ,
+.B ours
+or
+.BR other :
+.RS
+.TP
+.B shared
+.BR \(dq\(dq ,
+.BR FILE:/tmp/krb5cc_<uid> ,
+.BR /tmp/krb5cc_<uid> ,
+.BR KCM: ,
+.BR KCM:<uid> ,
+.BR KEYRING:persistent:<uid> ;
+.TP
+.B delegated
+.B FILE:/tmp/krb5cc_<uid>_
+and exactly six of
+.B [A\-Za\-z0\-9]
+(sshd), or
+.B KCM:<uid>:*
+when
+.B SSH_CONNECTION
+is set;
+.TP
+.B ours
+.BR FILE:/tmp/krb5cc_<uid>_mu2e_* ;
+.TP
+.B other
+anything else.
+.RE
+.IP
+With an invalid
+.I UID
+everything but
+.B \(dq\(dq
+and
+.B KCM:
+is
+.BR other .
+.TP
+.B df_cc_principal \fICCNAME\fP
+Print the cache's default principal (MIT
+.BR "Default principal:" ,
+Heimdal
+.BR Principal: ),
+or nothing with status 1.
+.B klist
+runs under
+.B df_timeout KRB_TIMEOUT
+with
+.BR KRB5CCNAME=CCNAME ,
+or with
+.B KRB5CCNAME
+unset for an empty
+.I CCNAME
+(MIT reads an empty
+.B KRB5CCNAME
+as a FILE cache named "").
+.TP
+.B df_is_person \fIPRINCIPAL\fP
+Status 0 if
+.I PRINCIPAL
+is
+.IB name @ KRB_REALM
+with
+.I name
+matching
+.B [A\-Za\-z0\-9_][A\-Za\-z0\-9._\-]*
+(so no
+.BR / )
+and not a group account of
+.BR generated/accounts.tsv .
+Fails closed (status 1, no person) when that table cannot be read.
+.TP
+.B df_keytab_for \fIACCOUNT\fP
+Print two lines, the keytab and the principal of the group kinit, or fail with
+status 1 and the
+reason in
+.BR _df_kt_why .
+Keytab:
+.B KRB_KEYTAB_DIR/<name>.keytab
+with
+.I name
+from the
+.B accounts.tsv
+keytab column
+.RB ( \-
+or no row: the account), else
+.B KRB_FALLBACK_KEYTAB
+(relative to
+.B KRB_KEYTAB_DIR
+unless absolute;
+.B none
+disables it).
+Principal:
+.BR KRB_PRINCIPAL ,
+else the last word of the first
+.B "klist \-k"
+line that ends in
+.BR @KRB_REALM .
+.TP
+.B df_new_private_cc \fIUID\fP
+Print
+.B FILE:/tmp/krb5cc_<uid>_mu2e_<16 hex>
+(8 bytes of
+.BR /dev/urandom ,
+fallback pid and time) for a name that does not exist yet; MIT kinit then
+creates the file 0600
+with
+.BR O_EXCL .
+.TP
+.B df_person_lookup \fIUSER\fP
+Set
+.BR df_person_name ,
+.B df_person_email
+and
+.B df_person_bad
+(the
+.B people.tsv
+fields ignored because csh cannot quote them:
+.BR name ,
+.BR email ,
+.B name and email
+or empty).
+.TP
+.B df_identity_emit \fIUSER SRC TTY\fP
+Emit the person variables, always all four
+.B GIT_AUTHOR_*
+and
+.B GIT_COMMITTER_*
+together.
+.TP
+Also (internal, documented in the file)
+.BR df_with_cc ,
+.BR df_valid_name ,
+.B df_valid_token
+(the mu2edaq-kerberos token pattern),
+.BR df_ssh_key_for ,
+.B df_vault_spnego
+(SPNEGO login; the token is parsed without a fork),
+.B df_krb_timeout
+(0 or a non-integer gives 5),
+.BR df_person_vars ,
+.BR df_vault_vars .
+.SH ENVIRONMENT
+The knobs
+.BR KRB_REALM ,
+.BR KRB_TIMEOUT ,
+.BR KRB_KEYTAB_DIR ,
+.BR KRB_FALLBACK_KEYTAB ,
+.BR KRB_PRINCIPAL ,
+.BR VAULT_ADDR ,
+.BR VAULT_AUTH_PATH ,
+.BR VAULT_TIMEOUT ;
+.BR SSH_CONNECTION ,
+.BR KRB5CCNAME .
+.SH SEE ALSO
+.BR mu2edaq-session (1),
+.BR mu2edaq-identity (1),
+.BR common.sh (3),
+.BR emit.sh (3),
+.BR klist (1)
+.PP
+.B docs/INTERFACES.md
+sections 6 and 10.
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

@@ -1,0 +1,110 @@
+.TH FLEET.YAML 5 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+fleet.yaml \- shared settings of the mu2edaq-bootstrap fleet tools
+.SH SYNOPSIS
+.B config/fleet.yaml
+.br
+.B \(ti/.config/mu2edaq/bootstrap/fleet.yaml
+.SH DESCRIPTION
+Defaults of
+.BR mu2edaq-dotfiles-deploy (1)
+and
+.BR mu2edaq-dotfiles-report (1)
+on the operator side.
+Precedence, highest first: command line,
+.B MU2EDAQ_DOTFILES_*
+environment,
+.B .env
+files, YAML (the
+.B \-\-config
+file, then
+.BR \(ti/.config/mu2edaq/bootstrap/fleet.yaml ,
+then the repository's
+.BR config/fleet.yaml ),
+built-in default.
+Mapping-valued keys are merged per key across YAML files.
+A key that no tool reads is warned about;
+.B null
+means "not set in this file".
+.B \-\-show\-config
+prints every value and where it came from.
+.SS Keys
+.TP
+.B repo_url
+Release repository
+.RB ( https://github.com/Mu2e/mu2edaq\-bootstrap.git ).
+.TP
+.B probe_accounts
+Accounts discovery logs in as first
+.RB ( [mu2edaq, mu2eshift] ).
+.TP
+.B jump_users
+Jump host to the account used for the jump hop (independent of the target
+account), for
+example
+.BR "g2gateway01.fnal.gov: mu2edaq" .
+.TP
+.B access_order
+Host class to ordered access modes; root fallback only after
+.BR auth_denied .
+.TP
+.BR limits.total ", " limits.per_jump ", " limits.per_host ", " limits.per_domain
+Concurrency (12, 4, 2, 1);
+.B per_jump
+at most 8 (gateway
+.BR MaxStartups ).
+.TP
+.BR timeouts.connect ", " timeouts.probe ", " timeouts.install ", " timeouts.verify
+Seconds (15, 60, 900, 60).
+.TP
+.B min_ticket_minutes
+Minimum remaining Kerberos ticket lifetime at preflight (60).
+.TP
+.B transport
+.BR auto | git | bundle .
+.TP
+.B on_drift
+.BR abort | backup | keep ;
+the repository's file sets
+.BR abort .
+.TP
+.BR report.checks ", " report.fail_on
+The report's check list and exit threshold.
+.PP
+Also read when present (built-in defaults otherwise):
+.BR access ,
+.BR jump_user ,
+.BR command_timeout ,
+.BR control_dir .
+Deploy's own
+.BR checkout ,
+.BR runs_dir ,
+.B lock_retries
+and
+.B lock_retry_delay
+belong in the environment or
+.BR .env ,
+not in the shared file.
+.SH FILES
+.BR config/fleet.yaml ,
+.BR \(ti/.config/mu2edaq/bootstrap/fleet.yaml ,
+.BR <repo>/.env ,
+.BR \(ti/.config/mu2edaq/bootstrap/.env ,
+.BR .env.example .
+.SH EXAMPLES
+.EX
+access_order:
+  mgr: [login, root]
+  mc1\-worker: [login, root]
+  mc2: [login]
+limits: {total: 12, per_jump: 4, per_host: 2, per_domain: 1}
+report:
+  checks: [all, keytab\-kinit]
+  fail_on: error
+.EE
+.SH SEE ALSO
+.BR mu2edaq-dotfiles-deploy (1),
+.BR mu2edaq-dotfiles-report (1),
+.BR inventory\-overrides.yaml (5)
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

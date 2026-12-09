@@ -1,0 +1,162 @@
+.TH MU2EDAQ_BOOTSTRAP.REPORT 3 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+mu2edaq_bootstrap.report \- Python API and schemas of the mu2edaq-bootstrap
+fleet report
+.SH SYNOPSIS
+.EX
+from mu2edaq_bootstrap.report import cli, collect, model, rules, aggregate
+from mu2edaq_bootstrap.report import redact, render_text, render_json, render_html
+.EE
+.SH DESCRIPTION
+The package behind
+.BR mu2edaq-dotfiles-report (1)
+.RB ( "python \-m mu2edaq_bootstrap.report.cli" ).
+Pipeline:
+.PP
+.EX
+collect (ssh, \-\-local, \-\-from\-dir)  \-> raw target records
+evaluate against the rules table    \-> issues per target
+aggregate (domains, matrix, compare) \-> the report document
+render (text, JSON, HTML)            \-> stdout and \-\-out DIR
+.EE
+.PP
+Every output passes through
+.BR redact .
+.SH MODULES
+.TP
+.B cli
+.BR main() :
+options, settings
+.RB ( FLEET_DEFAULTS ,
+which includes
+.B report_checks
+and
+.BR report_fail_on ),
+exit codes.
+.TP
+.B collect
+Stages the release tree (from
+.BR \-\-source :
+.B VERSION runtime home ssh config keys share
+without
+.B share/report
+and
+.BR share/schema ;
+regular files only, deterministic gzip tar, at most 32 MiB), plans the
+sessions (probe
+session, login, root after
+.BR auth_denied ),
+runs them through
+.BR executor ,
+and parses the account script's frames
+.RB ( parse_body ).
+.TP
+.B model
+.BR Issue ,
+.BR Attempt ,
+.BR HostInfo ,
+.BR Target ,
+.BR RunInfo ;
+the raw record
+.B mu2edaq-dotfiles/report-raw/1
+.RB ( target_to_raw )
+and the run file
+.BR mu2edaq-dotfiles/report-run/1 .
+.TP
+.B rules
+.B RULES
+maps each of the 48 codes of DESIGN C.2 to a
+.B Rule
+with a fixed severity
+.RB ( E_
+error,
+.B W_
+warn,
+.B I_
+info), its check group, a title and a remediation hint;
+.B evaluate()
+derives the codes from a target's fields and keeps the status document's own
+issues.
+.BR CHECKS ,
+.BR DEFAULT_CHECKS ,
+.BR OPT_IN_CHECKS ,
+.BR BACKUPS_LARGE_BYTES " (256 MiB), " BACKUPS_LARGE_COUNT " (30)."
+.TP
+.B aggregate
+.BR compute_domains ,
+.BR symbol_of ,
+.BR matrix ,
+.BR summarize ,
+.BR compare ,
+.BR exit_code ,
+.BR build_report .
+.TP
+.B redact
+Whitelists for the closed status sections and scrubbing of every string:
+person principals
+become
+.BR <principal> ,
+e-mail addresses
+.B <email>
+(unless the local part is a managed account), secret-looking
+.B NAME=value
+pairs and token shapes (Vault, GitHub, API keys, AWS key ids, JWTs, PEM
+private keys) are
+replaced, and the
+.B \-\-operator\-principal
+value never appears.
+.TP
+.BR render_text ", " render_json ", " render_html
+The three outputs; the HTML has inline CSS and JavaScript, no URL scheme
+anywhere, and a CSP
+.BR "default\-src \(aqnone\(aq" .
+.SH SCHEMAS
+JSON Schema draft-07 files under
+.BR share/schema/ :
+.TP
+.B status\-v1.json
+.B mu2edaq-dotfiles/status/1
+(output of
+.BR "mu2edaq-dotfiles status \-\-json" ):
+34 required top-level keys in contract order, no others; the
+.BR kerberos ,
+.BR git ,
+.BR vault ,
+.B secrets_scan
+and
+.B issues
+sections are closed (no extra keys), because a principal, an identity or a
+secret could leak
+there; keytab principals must have the group-principal form; issue severities
+must match their
+codes.
+.TP
+.B fleet\-report\-v1.json
+.BR mu2edaq-dotfiles/fleet-report/1 :
+.BR "schema run repo inventory hosts domains targets summary" .
+.TP
+.B installed\-v1.json
+.B mu2edaq-dotfiles/installed/1
+.RB ( INSTALLED.json ;
+.B commit
+may be
+.B null
+only for a
+.B dev\-*
+version).
+.SH ENVIRONMENT
+.B SOURCE_DATE_EPOCH
+fixes the run timestamps.
+.SH SEE ALSO
+.BR mu2edaq-dotfiles-report (1),
+.BR mu2edaq_bootstrap (3),
+.BR mu2edaq-installed (5)
+.PP
+.B docs/INTERFACES.md
+sections 9.4 and 14.5;
+.B docs/DESIGN.md
+C.2;
+.B docs/rollout/handoff/D.md
+section 2.
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

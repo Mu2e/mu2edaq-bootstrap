@@ -1,0 +1,104 @@
+.TH RENDER-TRACKER 1 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+render-tracker.py \- render the mu2edaq-bootstrap rollout tracker
+.SH SYNOPSIS
+.B python3 tools/render-tracker.py
+.RB [ \-\-tracker
+.IR F ]
+.RB [ \-\-html
+.IR F ]
+.RB [ \-\-md
+.IR F ]
+.RB [ \-\-check " | " \-\-validate " | " \-\-stdout
+.BR html | md ]
+.br
+.B python3 tools/render-tracker.py
+.BR \-h | \-\-help | \-\-version
+.SH DESCRIPTION
+.B render-tracker.py
+reads
+.B docs/rollout/tracker.yaml
+(the single source of the project's phases, streams, gates, tests,
+compatibility matrix, user
+actions and deviations), validates it against its schema and writes two
+generated files:
+.TP
+.B docs/rollout/ROLLOUT-TRACKER.html
+One self-contained, accessible page: inline CSS, light and dark through
+.BR prefers\-color\-scheme ,
+no JavaScript, no external URL.
+.TP
+.B docs/rollout/compat-matrix.md
+The compatibility matrix (host class by account kind by invocation mode) and
+the OS by tools
+matrix.
+.PP
+The output is a pure function of the YAML (no clock, no environment), so it is
+deterministic.
+Edit
+.BR tracker.yaml ,
+run the tool, and commit the three files together; CI runs
+.BR \-\-check .
+Python 3.9, standard library plus PyYAML.
+.SH OPTIONS
+.TP
+.BI \-\-tracker " F"
+Tracker YAML (default
+.BR docs/rollout/tracker.yaml ).
+.TP
+.BI \-\-html " F"
+HTML output (default
+.BR docs/rollout/ROLLOUT\-TRACKER.html ).
+.TP
+.BI \-\-md " F"
+Markdown output (default
+.BR docs/rollout/compat\-matrix.md ).
+.TP
+.B \-\-check
+Write nothing; exit 1 if either output differs from a fresh render.
+.TP
+.B \-\-validate
+Only validate the YAML against the schema.
+.TP
+.BR \-\-stdout " html|md"
+Print one rendering to stdout and write nothing.
+.TP
+.BR \-h ", " \-\-help ", " \-\-version
+Usage and version.
+.SH FILES
+.BR docs/rollout/tracker.yaml ,
+.BR docs/rollout/ROLLOUT\-TRACKER.html ,
+.BR docs/rollout/compat\-matrix.md .
+.SH ENVIRONMENT
+Precedence: command line > environment > default.
+.TP
+.B MU2EDAQ_TRACKER_YAML
+Default for
+.BR \-\-tracker .
+.TP
+.B MU2EDAQ_TRACKER_HTML
+Default for
+.BR \-\-html .
+.TP
+.B MU2EDAQ_TRACKER_MD
+Default for
+.BR \-\-md .
+.SH EXIT STATUS
+0 ok; 1
+.B \-\-check
+found stale output; 2 usage error or invalid tracker.
+.SH EXAMPLES
+.EX
+$EDITOR docs/rollout/tracker.yaml
+python3 tools/render-tracker.py
+git add docs/rollout/tracker.yaml docs/rollout/ROLLOUT\-TRACKER.html \e
+    docs/rollout/compat\-matrix.md
+.EE
+.SH SEE ALSO
+.BR render\-config (1),
+.BR mu2edaq-bootstrap (7)
+.PP
+.B docs/OPERATIONS.md
+(tracker workflow).
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

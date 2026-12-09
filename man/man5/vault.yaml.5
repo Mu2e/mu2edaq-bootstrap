@@ -1,0 +1,77 @@
+.TH VAULT.YAML 5 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+vault.yaml \- the OpenBao server that mu2edaq-bootstrap uses
+.SH SYNOPSIS
+.B config/vault.yaml
+.SH DESCRIPTION
+Describes the OpenBao (Vault-compatible) server on mu2e-mgr-01 (decisions D6,
+D13, D19).
+It is not rendered by itself:
+.BR render\-config (1)
+cross-checks it against
+.BR defaults.yaml (5)
+and refuses to render (exit 3) when they disagree.
+.SS Keys
+.TP
+.B addr
+Must equal the
+.B VAULT_ADDR
+knob
+.RB ( https://mu2e\-mgr\-01.fnal.gov:8200 ).
+.TP
+.B kv_mount
+Must equal
+.B VAULT_KV_MOUNT
+.RB ( mu2edaq ,
+a kv-v2 mount).
+.TP
+.B auth_path
+Must equal
+.B VAULT_AUTH_PATH
+.RB ( auth/kerberos/login ).
+.TP
+.B kerberos_base_path
+.BR kerberos :
+.B mu2edaq/kerberos/<identity>
+holds
+.B principal
+and
+.B keytab_b64
+for mu2edaq-kerberos and
+.BR mu2e\-krb .
+.TP
+.B secrets_base_path
+.BR secrets :
+.BR mu2edaq/secrets/<account>/<name> .
+.TP
+.B login_at_session_start
+Boolean; must agree with the
+.B VAULT_LOGIN
+knob (true = on).
+.TP
+.B secrets_enabled
+Boolean; must agree with the
+.B VAULT_SECRETS
+knob.
+.PP
+Both flags are
+.B false
+until the server-side setup of mu2edaq-kerberos
+.B docs/OPENBAO.md
+(kv-v2 mount, Kerberos auth) has been done and verified with
+.BR "mu2edaq-dotfiles doctor \-\-vault" .
+To switch on fleet-wide, change the flag here and the knob in
+.B defaults.yaml
+in the same commit, re-render, and release.
+.SH FILES
+.BR config/vault.yaml ,
+.BR config/defaults.yaml .
+.SH SEE ALSO
+.BR defaults.yaml (5),
+.BR secrets.yaml (5),
+.BR mu2edaq-identity (1),
+.BR mu2edaq-session (1)
+.PP
+.BR docs/OPENBAO.md .
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

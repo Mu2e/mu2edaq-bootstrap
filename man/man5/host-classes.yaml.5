@@ -1,0 +1,95 @@
+.TH HOST-CLASSES.YAML 5 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+host-classes.yaml \- host classes, ssh classes and ssh fragments of
+mu2edaq-bootstrap
+.SH SYNOPSIS
+.B config/host\-classes.yaml
+.SH DESCRIPTION
+Classifies every DAQ host.
+The fleet tools use the class for access order, home-domain primaries and the
+report matrix;
+the installer uses it, through the ssh class, to pick the
+.B ssh/config.d
+fragments of the release's
+.BR ssh/config .
+.SS Keys
+.TP
+.B classes
+A list of
+.BR "{class, patterns}" ;
+shell globs on the short host name, first match wins.
+Classes:
+.BR "mgr mc2 mc1\-worker mc1\-console gateway mc1\-gateway teststand" .
+.TP
+.B default_class
+The class of a host no pattern matches
+.RB ( mc2 ).
+.TP
+.B ssh_class
+Host class to ssh class.
+.B mgr
+and
+.B mc2
+share the ssh class
+.B mc2
+because they share mu2e-mgr-01's NFS home; the others are
+.BR mc1 ,
+.B gateway
+and
+.BR teststand .
+.TP
+.B ssh_fragments
+ssh class to the list of fragments, in concatenation order (ascending
+.BR NN ),
+names without
+.BR .conf .
+Every list starts with
+.B 00\-ignore\-unknown
+and
+.BR 10\-mgr01\-live ;
+every file in
+.B ssh/config.d
+must be selected by at least one class.
+ssh keeps the first value it reads for each option, so the live mgr-01 options
+come before
+the routes.
+.PP
+Rendered to
+.B runtime/generated/hostclass.tsv
+.RI ( "pattern class sshclass" ,
+in YAML order, a final
+.B *
+row for
+.BR default_class )
+and
+.B ssh\-classes.tsv
+.RI ( "sshclass frag,frag,..." ).
+The installer concatenates the fragments byte for byte and installs the result
+mode 0644
+whatever the umask: ssh refuses a group-writable included file, and every ssh
+of the account
+would fail.
+.SH FILES
+.BR config/host\-classes.yaml ,
+.BR ssh/config.d/*.conf ,
+.BR runtime/generated/{hostclass,ssh\-classes}.tsv ,
+.BR \(ti/.mu2edaq/current/ssh/config .
+.SH EXAMPLES
+.EX
+classes:
+  \- {class: mgr, patterns: [mu2e\-mgr\-*]}
+default_class: mc2
+ssh_class: {mgr: mc2, mc2: mc2}
+ssh_fragments:
+  mc2: [00\-ignore\-unknown, 10\-mgr01\-live, 20\-routes\-mc2]
+.EE
+.SH SEE ALSO
+.BR ssh\-expectations.yaml (5),
+.BR hosts.yaml (5),
+.BR render\-config (1),
+.BR ssh_config (5)
+.PP
+.B docs/INTERFACES.md
+section 13.
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

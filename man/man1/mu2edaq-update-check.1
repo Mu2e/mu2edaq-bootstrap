@@ -1,0 +1,210 @@
+.TH MU2EDAQ-UPDATE-CHECK 1 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+mu2edaq-update-check \- background check for a newer signed mu2edaq-bootstrap
+release
+.SH SYNOPSIS
+.B mu2edaq-update-check
+.RB [ \-\-force ]
+.RB [ \-\-home
+.IR DIR ]
+.br
+.B mu2edaq-update-check
+.BR \-h | \-\-help | \-\-version
+.SH DESCRIPTION
+.B mu2edaq-update-check
+looks for a newer signed release and records the result in
+.BR ~/.mu2edaq/state/latest .
+The login tail starts it detached
+.RB ( setsid ,
+stdio on
+.BR /dev/null )
+when a check is due: 24 h
+.RB ( UPDATE_INTERVAL_H )
+after a successful check, 4 h
+.RB ( UPDATE_RETRY_H )
+after an error, or when the recorded epoch lies more than 300 s in the future.
+It never prompts.
+.PP
+Sequence:
+.IP 1. 4
+Unless
+.BR \-\-force ,
+return at once with
+.B UPDATE_MODE=off
+(no lock taken, nothing written).
+Take
+.B state/check.lock
+without waiting (busy: exit 3, nothing written).
+.IP 2. 4
+Unless
+.BR \-\-force ,
+return quietly if a check is no longer due (the epochs come from the content of
+.BR state/latest ,
+never from mtimes).
+.IP 3. 4
+.B git ls\-remote \-\-tags
+.B $UPDATE_REMOTE \(aqrefs/tags/v*\(aq
+(isolated git, bounded by
+.BR DF_NET_TIMEOUT );
+keep strict
+.B vX.Y.Z
+tags with a peeled
+.B ^{}
+line (annotated) that are newer than the installed version (a
+.B dev\-*
+install counts as v0.0.0).
+.IP 4. 4
+If
+.B install.lock
+can be taken without waiting (owner
+.BR cmd=mu2edaq-update-check ),
+fetch up to 3 of them, newest first, into
+.B ~/.mu2edaq/bootstrap
+.RB ( +refs/tags/T:refs/tags/T ,
+.BR \-\-no\-tags )
+and verify each as
+.BR mu2edaq-verify-tag (1)
+does, with the pinned list
+.BR state/trust\-pinned/signers.fpr .
+The first that verifies is the result, otherwise the newest rejection; an
+environment reason stops
+the check as
+.BI error: reason .
+If
+.B install.lock
+is busy, the newest candidate is recorded
+.B ok\-unverified
+(no prompt).
+While the check holds
+.BR install.lock ,
+an install exits 3.
+.IP 5. 4
+Write
+.B state/latest
+atomically, mode 0644.
+.PP
+It ignores SIGHUP, runs from
+.B /
+and releases its locks on EXIT, INT and TERM.
+.SS state/latest
+One line:
+.I status tag tagobj commit checked\-epoch checking\-shorthost
+.RB ( \-
+for an empty field).
+.TP
+.B none
+Nothing newer.
+.TP
+.B ok\-verified
+A newer tag verified; the fields are the fetched objects.
+.TP
+.B ok\-unverified
+The newest candidate, recorded while
+.B install.lock
+was busy.
+.TP
+.BI rejected: reason
+The newest candidate failed a trust rule; the reasons are those of
+.BR mu2edaq-verify-tag (1)
+(for example
+.BR unsigned ,
+.BR unpinned ,
+.BR bad\-sig ,
+.BR version\-mismatch ).
+The tail shows a SECURITY line and never prompts.
+.TP
+.BI error: reason
+.B bad\-remote
+(empty, starting with
+.BR \- ,
+or containing blanks),
+.BR no\-git ,
+.BR ls\-remote ,
+.BR timeout ,
+.BR fetch ,
+.BR no\-clone ,
+.BR no\-pinned ,
+.BR state ,
+.BR verify ,
+and the environment reasons of the verifier
+.RB ( "no\-gpg no\-tag no\-commit gnupg\-init" ).
+.BR bad\-remote ,
+.BR no\-git ,
+.B ls\-remote
+and a
+.B timeout
+of ls-remote carry
+.BR "\- \- \-" ;
+the others carry the candidate's tag fields.
+.SH OPTIONS
+.TP
+.B \-\-force
+Check even if no check is due, and even with
+.BR UPDATE_MODE=off .
+.TP
+.BI \-\-home " DIR"
+Act on this home instead of
+.B $HOME
+(its
+.BR dotfiles.env ,
+state and clone).
+.TP
+.BR \-h ", " \-\-help ", " \-\-version
+Usage and version.
+.SH FILES
+.TP
+.B ~/.mu2edaq/state/latest
+The result.
+.TP
+.BR ~/.mu2edaq/state/check.lock/ ", " install.lock/
+Locks (see
+.BR mu2edaq-bootstrap (7)).
+.TP
+.B ~/.mu2edaq/state/trust\-pinned/signers.fpr
+The pinned signers; without it every check ends as
+.BR error:no\-pinned .
+.TP
+.B ~/.mu2edaq/bootstrap/
+The clone the tags are fetched into.
+.TP
+.B ~/.mu2edaq/gnupg/
+The private GnuPG home.
+.SH ENVIRONMENT
+.TP
+.B DF_NET_TIMEOUT
+Seconds for ls-remote and each fetch (default 30).
+.TP
+.B DF_TRUST_TIMEOUT
+Seconds per local git or gpg call (default 20).
+.TP
+.B DF_VERBOSE
+Progress messages on stderr (errors are always printed).
+.TP
+.B MU2EDAQ_DOTFILES_{UPDATE_MODE,UPDATE_REMOTE,UPDATE_INTERVAL_H,UPDATE_RETRY_H}
+The knobs.
+.SH EXIT STATUS
+0 done or nothing to do; 2 usage; 3 another check holds
+.BR check.lock ;
+4 the state directory is unusable.
+.SH EXAMPLES
+.EX
+~/.mu2edaq/current/libexec/mu2edaq-update-check \-\-force
+cat ~/.mu2edaq/state/latest
+.EE
+.SH SEE ALSO
+.BR mu2edaq-verify-tag (1),
+.BR mu2edaq-tail (1),
+.BR mu2edaq-dotfiles (1),
+.BR trust.sh (3)
+.PP
+.B docs/OPERATIONS.md
+(reading
+.B rejected:*
+and clearing
+.BR error:no\-pinned ),
+.B docs/INTERFACES.md
+section 9.3,
+.B docs/DESIGN.md
+B.10.
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

@@ -1,0 +1,254 @@
+.TH MU2EDAQ_BOOTSTRAP 3 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+mu2edaq_bootstrap \- Python API of the mu2edaq-bootstrap fleet tools
+.SH SYNOPSIS
+.EX
+from mu2edaq_bootstrap import settings, inventory, accounts, selectors
+from mu2edaq_bootstrap import versions, sshcmd, classify, payload, executor, access
+from mu2edaq_bootstrap.settings import FLEET_DEFAULTS, load_settings, standard_paths
+.EE
+.SH DESCRIPTION
+The package
+.B mu2edaq_bootstrap
+(under
+.BR src/ )
+holds the operator-side code of
+.BR mu2edaq-dotfiles-deploy (1)
+(module
+.BR deploy )
+and
+.BR mu2edaq-dotfiles-report (1)
+(package
+.BR report ,
+see
+.BR mu2edaq_bootstrap.report (3)).
+Python 3.9 compatible, standard library plus PyYAML only.
+Nothing here runs on a target host: remote work is always a POSIX sh payload.
+The binding signatures are in
+.B docs/INTERFACES.md
+section 14.2; every extension is a keyword argument or field with a default,
+documented in the
+module docstrings
+.RB ( "python3 \-m pydoc mu2edaq_bootstrap.settings" ).
+.SH MODULES
+.TP
+.B settings
+Option resolution with the origin of every value.
+.B load_settings(ns, defaults, env=os.environ, dotenv_paths=(), yaml_paths=())
+returns a
+.B types.SimpleNamespace
+with one attribute per option plus
+.B sources
+.RB ( cli | env | dotenv | yaml | default ),
+.BR origins ,
+.B files
+and
+.BR warnings .
+Precedence: an argparse attribute that is not
+.B None
+(so every managed option needs
+.BR default=None ),
+then
+.BR MU2EDAQ_DOTFILES_<NAME>
+(empty = unset), then the dotenv files in order (only
+.B MU2EDAQ_DOTFILES_*
+keys), then the YAML files in order (mappings merged per key;
+.B null
+= not set), then the default.
+.B standard_paths(repo, home, config=None, env_file=None)
+returns
+.B (yaml_paths, dotenv_paths)
+in DESIGN C.1 order.
+.B describe(s)
+renders
+.BR \-\-show\-config .
+.B FLEET_DEFAULTS
+is the one option table of both tools
+.RB ( "repo_url probe_accounts access access_order jump_user jump_users parallel per_jump" ,
+.BR "per_host per_domain connect_timeout probe_timeout install_timeout verify_timeout" ,
+.BR "command_timeout min_ticket_minutes transport on_drift control_dir report_checks" ,
+.BR report_fail_on );
+.B DEPLOY_OPTIONS
+adds
+.BR "checkout runs_dir lock_retries lock_retry_delay" .
+A key is unknown (warned) only when neither table reads it.
+A fleet setting never reuses a login knob name.
+.TP
+.B inventory
+.B find_inventory(cli, env, repo_root)
+(order:
+.BR \-\-inventory ,
+.BR $MU2EDAQ_DOTFILES_INVENTORY ,
+the sibling cluster-tools checkout,
+.BR \(ti/.local/share/mu2edaq\-cluster\-tools/config/mu2e_daq.yaml );
+.B load_inventory(path, overrides, host_classes, *, jump_users=None)
+merges entries by host name (groups unioned, conflicts in
+.BR warnings ),
+applies overrides and host classes, and returns
+.B Inventory(hosts, source, sha256)
+of frozen
+.B Host(fqdn, short, groups, host_class, jump, jump_user, port)
+records.
+.TP
+.B accounts
+.B load_accounts(path)
+returns
+.B {name: Account(name, kind, expected_on, keytab)}
+from
+.BR config/accounts.yaml .
+.TP
+.B selectors
+.B add_arguments(parser)
+defines the selection options;
+.B select(inv, accounts, ns)
+returns sorted
+.B Target(host, account)
+pairs or raises
+.B SelectionError
+(exit 64).
+Term grammar: comma-separated terms; literal, glob
+.RB ( "* ? [seq] [!seq]" ),
+numeric range
+.B {N..M}
+(zero-padded when a bound has a leading zero), alternation
+.B {a,b}
+(may contain ranges; several groups multiply out; no nesting; at most 4096
+expansions).
+Case-insensitive; in group names runs of spaces,
+.B _
+and
+.B \-
+are equal.
+Terms within an option are OR'ed; host, group and class options are AND'ed;
+accounts must be
+explicit;
+.B \-\-targets
+excludes the host and account options; excludes apply last; every term,
+excludes included,
+must match something.
+.TP
+.B versions
+.B remote_releases(url, timeout=20)
+runs an isolated
+.B git ls\-remote \-\-tags
+and returns ascending
+.B Release(tag, tag_object, commit)
+for strict, annotated
+.B vX.Y.Z
+tags only;
+.BR parse_vtag ,
+.BR parse_ls_remote ,
+.BR latest .
+.TP
+.B sshcmd
+.B write_ssh_config(run_dir, inv, settings)
+writes the per-run
+.B ssh_config
+(GSSAPI only, no delegation, BatchMode, ControlMaster on jump hosts,
+.BR "LogLevel INFO" );
+.B ssh_argv(cfg, host, login, jump_user, remote_cmd=\(dqexec /bin/sh \-s\(dq)
+builds the argv and refuses option injection.
+.TP
+.B classify
+.B classify(rc, stderr, timed_out)
+maps an ssh outcome to one of
+.BR "ok auth_denied jump_down timeout dns refused unreachable error" ;
+only
+.B auth_denied
+permits the root fallback
+.RB ( may_fall_back_to_root ).
+.B JumpLedger
+re-attributes a
+.B jump_down
+through a hop that is proven to work.
+.TP
+.B payload
+.B build_payload(kind, *, nonce, accounts, mode, tree_tar, args, script=None, share_dir=None, account_timeout=None)
+returns the POSIX sh program for
+.BR "exec /bin/sh \-s" ,
+base64-encoded inside one here-document so it runs completely or not at all;
+.B parse_output(stdout, nonce)
+returns
+.B {account: AccountResult(account, rc, body, stderr, complete)}
+from the frames
+.BR "__MU2EDAQ_BEGIN__ / __MU2EDAQ_STDERR__ / __MU2EDAQ_END__ rc=N" .
+Reserved per-account codes: 100 absent, 101 logged in as another account, 103
+no runuser,
+104 root mode without uid 0, 105 setup failed.
+.TP
+.B executor
+.B run_tasks(tasks, limits, timeout, *, on_start=None, on_done=None, cancel=None)
+runs
+.B Task
+objects on daemon worker threads under
+.B Limits(total=12, per_jump=4, per_host=2, per_domain=1)
+.RB ( per_jump
+at most 8); see
+.BR "THREADING MODEL" .
+.TP
+.B access
+.B access_order(host, settings)
+returns the modes to try
+.RB ( ("login", "root")
+etc., or
+.B ()
+for no access path);
+.BR may_fall_back ,
+.BR login_user ,
+.BR jump_login .
+.TP
+.BR deploy ", " discovery ", " domains ", " journal ", " printer
+The deploy tool:
+.BR deploy.main() ,
+the Kerberos preflight and probe chain, home domains
+.RB ( build_domains ),
+run directories and the journal
+.RB ( RunDir ,
+.BR Journal ),
+and the session runners
+.RB ( DirectRunner ,
+.B PrintRunner
+for
+.BR \-\-print\-commands ).
+.SH THREADING MODEL
+Only the calling thread schedules.
+Each cap is a
+.B threading.BoundedSemaphore
+per jump host, per host and per home domain (created on first use).
+The scheduler takes all of a task's semaphores without blocking, or none, and
+starts a daemon
+worker thread only when it got them all; otherwise the task stays queued and
+later tasks may
+start.
+No cap can be exceeded, the scheduler cannot deadlock on a partial
+acquisition, and a task
+blocked on one busy host does not hold up others.
+Subprocess tasks run in their own session, so a terminal Ctrl-C reaches only
+the tool; on
+timeout or interrupt the whole process group is killed, and
+.B Interrupted
+(a
+.BR KeyboardInterrupt )
+carries the results so far.
+.SH ENVIRONMENT
+.BR MU2EDAQ_DOTFILES_<SETTING> ,
+.BR MU2EDAQ_DOTFILES_INVENTORY .
+.SH EXAMPLES
+.EX
+import os
+from pathlib import Path
+from mu2edaq_bootstrap import settings
+yaml_paths, dotenv_paths = settings.standard_paths(Path("."), Path.home())
+s = settings.load_settings(None, settings.FLEET_DEFAULTS, os.environ,
+                           dotenv_paths, yaml_paths)
+print(settings.describe(s))
+.EE
+.SH SEE ALSO
+.BR mu2edaq_bootstrap.report (3),
+.BR mu2edaq-dotfiles-deploy (1),
+.BR fleet.yaml (5)
+.PP
+.B docs/INTERFACES.md
+section 14.
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

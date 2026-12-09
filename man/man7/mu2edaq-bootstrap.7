@@ -1,0 +1,264 @@
+.TH MU2EDAQ-BOOTSTRAP 7 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+mu2edaq-bootstrap \- overview of the managed login environment of the Mu2e DAQ
+group accounts
+.SH DESCRIPTION
+mu2edaq-bootstrap gives the Mu2e DAQ group accounts (mu2edaq, mu2eshift,
+mu2edcs, the
+subsystem and console accounts, about 21 in all) one signed, versioned,
+hash-manifested login
+environment for bash, sh and csh/tcsh, on every host class of the DAQ cluster:
+mu2e-mgr-01 and
+the MC-2 hosts on its NFS home, the MC-1 workers and consoles, the gateways
+and the test stands.
+It replaces the copied
+.B .bashrc
+templates and their per-host drift.
+.PP
+It is production infrastructure.
+A broken rc file locks shifters out, and any output from a non-interactive
+shell breaks scp,
+rsync and otsdaq; the design therefore puts correctness of the non-interactive
+path above every
+feature.
+.SS Where things run
+.TP
+DAQ account (target host)
+The stubs in
+.BR $HOME ,
+the release under
+.BR \(ti/.mu2edaq/ ,
+the helpers and
+.BR mu2edaq-dotfiles (1).
+POSIX sh, tcsh and one bash helper; no Python.
+.TP
+Operator laptop or operator host
+.BR mu2edaq-dotfiles-deploy (1)
+and
+.BR mu2edaq-dotfiles-report (1)
+(Python 3.9, standard library and PyYAML), run from a checkout with a Kerberos
+ticket; every
+remote session is
+.B ssh ... \(aqexec /bin/sh \-s\(aq
+with a POSIX payload.
+.TP
+Developer machine
+.BR render\-config (1),
+.BR render\-tracker (1),
+the test suite.
+.SS Layers
+.IP 1. 4
+.B Stubs
+(stub API 1, frozen for 1.x):
+.BR .bashrc ,
+.BR .bash_profile ,
+.BR .bash_logout ,
+.BR .profile ,
+.BR .cshrc ,
+.BR .login ,
+.BR .logout .
+Builtins only: a re-entry guard, the kill switches, then the driver of the
+current release.
+.IP 2. 4
+.B Drivers
+.RB ( \(ti/.mu2edaq/current/init/ ):
+one driver for bash and POSIX sh, one for tcsh.
+.IP 3. 4
+.B Fragments
+.RB ( sh.d ,
+.BR csh.d ):
+ENV phase
+.B 00\-19
+in every shell, builtins only, silent; INTERACTIVE phase
+.B 20\-89
+in interactive shells.
+.IP 4. 4
+.B Helpers
+.RB ( libexec/ ):
+everything that forks or can block, bounded by timeouts; they print code for
+the shell to
+evaluate.
+.IP 5. 4
+.BR mu2edaq-tail (1),
+last: banner, integrity, update notice, update prompt.
+.SS Startup
+.TP
+bash login, interactive
+.B /etc/profile
+\(-> .bash_profile \(-> .bashrc (\(-> /etc/bashrc) \(-> driver: ENV fragments,
+local/env.sh;
+INTERACTIVE fragments
+.RB ( 20\-session ,
+.BR 30\-identity ,
+.BR 40\-tools ,
+.BR 50\-aliases ,
+.BR 55\-functions ,
+.BR 60\-prompt ,
+.BR 70\-secrets ,
+.BR 80\-host ,
+.BR 85\-account ),
+local/interactive.sh, the tail.
+.TP
+bash non-interactive (ssh host cmd, scp, rsync, otsdaq)
+.B .bashrc
+\(-> driver: ENV fragments only, sourced with
+.BR "</dev/null >/dev/null 2>&1" ;
+no fork, no output, stdin untouched.
+.TP
+sh, dash
+.B .profile
+(login) or
+.B $ENV
+=
+.B \(ti/.mu2edaq/current/init/shrc.sh
+(interactive).
+.TP
+tcsh
+.B .cshrc
+then
+.BR .login ;
+interactive means
+.B $?prompt
+and a terminal on stdin.
+An error in any csh file unwinds the rest of the csh startup (tcsh cannot
+contain errors).
+.SS Kill switches and safe mode
+The first match selects safe mode (system defaults plus a minimal
+.BR PATH ;
+one line on stderr in interactive shells):
+.B MU2EDAQ_DOTFILES_DISABLE
+in the environment;
+.B MU2EDAQ_DOTFILES_DISABLE=1
+in bash's command string (the out-of-band switch
+.BR "ssh \-t acct@host \(aqexec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 bash \-l\(aq" );
+.BR \(ti/.mu2edaq/disable ;
+.BR \(ti/.mu2edaq/disable.<shorthost> ;
+a missing or dangling
+.BR current .
+.SS Kerberos and identity
+.BR mu2edaq-session (1)
+runs once per interactive shell: it captures the person from the delegated
+login ticket,
+destroys that ticket, and puts the group keytab's ticket in a private cache
+.B FILE:/tmp/krb5cc_<uid>_mu2e_*
+that survives logout (tmux, nohup).
+The person sets the git author and committer of that shell only, bound to its
+tty.
+.BR mu2edaq-identity (1)
+provides
+.BR mu2e\-identity ,
+.BR mu2e\-krb ,
+.B mu2e\-vault\-login
+and
+.BR mu2e\-whoami .
+.SS Trust
+Releases are strict, annotated, GPG-signed tags
+.BR vX.Y.Z ,
+whose
+.B VERSION
+file equals the tag; the signer's primary-key fingerprint must be pinned
+.RB ( release\-signers.fpr (5)).
+The release content is
+.B git archive
+of the verified commit.
+Releases are immutable directories; activation is one atomic rename of the
+.B current
+symlink; a sha256 MANIFEST lets every login detect drift.
+A newer verified release is offered at the next interactive login and
+installed only after a
+human "y".
+.SS Configuration
+Knobs
+.B MU2EDAQ_DOTFILES_<KNOB>
+resolve as environment >
+.BR \(ti/.mu2edaq/dotfiles.env " (" dotfiles.env (5))
+> release defaults
+.RB ( defaults.yaml (5),
+rendered into
+.BR runtime/generated/ )
+> built-in.
+Local changes go to
+.B \(ti/.mu2edaq/local/
+.RB ( env.sh ,
+.BR interactive.sh ,
+.BR functions.d/ ,
+.BR logout.sh ,
+and the
+.B .csh
+twins),
+.B \(ti/.gitconfig.local
+and
+.BR \(ti/.ssh/config.local ,
+never into the managed files.
+.SH FILES
+.TP
+.B \(ti/.mu2edaq/
+.BR bootstrap/ " (clone), " current ", " releases/ ", " state/ ", " gnupg/ ", " backups/ ,
+.BR local/ ,
+.BR dotfiles.env ,
+.BR secrets.env ,
+.BR disable ,
+.BR packages/ .
+.TP
+.B /tmp/krb5cc_<uid>_mu2e_*
+Private Kerberos caches.
+.SH SEE ALSO
+Commands:
+.BR mu2edaq-dotfiles (1),
+.BR mu2edaq-dotfiles-deploy (1),
+.BR mu2edaq-dotfiles-report (1),
+.BR mu2edaq-identity (1),
+.BR mu2edaq-session (1),
+.BR mu2edaq-secrets (1),
+.BR mu2edaq-dotenv (1),
+.BR mu2edaq-tail (1),
+.BR mu2edaq-integrity (1),
+.BR mu2edaq-update-check (1),
+.BR mu2edaq-verify-tag (1),
+.BR gh\-credential (1),
+.BR render\-config (1),
+.BR render\-tracker (1),
+.BR gen\-legacy\-fingerprints (1),
+.BR bootstrap.sh (1).
+.PP
+Files:
+.BR defaults.yaml (5),
+.BR dotfiles.env (5),
+.BR secrets.env (5),
+.BR accounts.yaml (5),
+.BR hosts.yaml (5),
+.BR host\-classes.yaml (5),
+.BR people.yaml (5),
+.BR vault.yaml (5),
+.BR secrets.yaml (5),
+.BR tools.yaml (5),
+.BR packages.yaml (5),
+.BR fleet.yaml (5),
+.BR inventory\-overrides.yaml (5),
+.BR ssh\-expectations.yaml (5),
+.BR kerberos\-principals.yaml (5),
+.BR release\-signers.fpr (5),
+.BR mu2edaq-manifest (5),
+.BR mu2edaq-installed (5).
+.PP
+Libraries:
+.BR core.sh (3),
+.BR common.sh (3),
+.BR emit.sh (3),
+.BR krb.sh (3),
+.BR trust.sh (3),
+.BR mu2edaq_bootstrap (3),
+.BR mu2edaq_bootstrap.report (3).
+.PP
+Documents in the repository:
+.BR README.md ,
+.BR INSTALL.md ,
+.BR docs/ARCHITECTURE.md ,
+.BR docs/OPERATIONS.md ,
+.BR docs/TESTING.md ,
+.BR docs/OPENBAO.md ,
+.B docs/INTERFACES.md
+(the binding contract),
+.BR docs/DESIGN.md .
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

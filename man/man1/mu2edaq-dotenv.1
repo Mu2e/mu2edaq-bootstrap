@@ -1,0 +1,129 @@
+.TH MU2EDAQ-DOTENV 1 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+mu2edaq-dotenv \- print a dotenv file as eval-able sh or csh code
+.SH SYNOPSIS
+.B mu2edaq-dotenv
+.BR \-\-sh | \-\-csh
+.I FILE
+.RB [ \-\-prefix
+.IR P ]
+.br
+.B mu2edaq-dotenv
+.BR \-h | \-\-help | \-\-version
+.br
+.B _DF_DOTENV_LIB=1; .
+.B ~/.mu2edaq/current/libexec/mu2edaq-dotenv
+.SH DESCRIPTION
+.B mu2edaq-dotenv
+reads a dotenv file and prints code that sets its values in the calling shell.
+The login runtime uses it in one place: an interactive tcsh evaluates
+.B mu2edaq-dotenv \-\-csh ~/.mu2edaq/dotfiles.env
+before the generated defaults, because csh has no fork-free way to read a file
+(sh and bash
+parse
+.B dotfiles.env
+with
+.B read
+in
+.BR lib/core.sh ).
+.BR mu2edaq-secrets (1)
+sources it for its generic parser.
+stdout carries only code; notes go to stderr and never contain a value.
+A missing
+.I FILE
+is not an error (no output, status 0).
+.SS Grammar 1: dotfiles.env (no \-\-prefix, or \-\-prefix MU2EDAQ_DOTFILES_)
+Exactly the rules of
+.BR dotfiles.env (5).
+The knobs become shell variables, never exported.
+The rule "a non-empty knob wins" is decided when the code is evaluated, so the
+code is
+conditional:
+.PP
+.EX
+sh:   [ \-n "${K:\-}" ] || K=\(aqV\(aq;
+csh:  if (! $?K) set K=\(aqV\(aq;
+      if ($?K) eval \(aqif ($%K == 0) set K="V"\(aq;
+.EE
+.PP
+tcsh substitutes variables for a whole evaluated line before running any of
+it, and
+.B $%K
+fails when K is unset, so the length test is deferred into an inner
+.BR eval .
+In csh a value with a character outside the dotfiles.env value set (after the
+.B \(ti/
+expansion) is dropped with a note naming the knob.
+Empty final values are not emitted.
+.SS Grammar 2: generic dotenv (any other \-\-prefix; "" means every key)
+.B [export ]KEY=VALUE
+with KEY matching
+.B [A\-Za\-z_][A\-Za\-z0\-9_]*
+and starting with the prefix.
+Leading blanks are allowed; lines whose first non-blank character is
+.BR # ,
+and blank lines, are comments.
+VALUE is the rest of the line without a trailing CR and surrounding blanks;
+one pair of
+.B \(aq...\(aq
+or
+.B \(dq...\(dq
+is removed.
+There is no expansion, no escape processing and no inline comment.
+Any other line is ignored with a note giving its line number only.
+For a repeated KEY the last line wins; a KEY whose environment value is
+already non-empty is
+skipped.
+The output exports the variables; csh drops values with \(aq ! \e \(ga $ or a
+newline (with a note).
+.SS Library use
+With
+.B _DF_DOTENV_LIB=1
+set, sourcing the file only defines the parser functions:
+.TP
+.B _dv_each_knob \fIFILE CALLBACK\fP
+.I CALLBACK KNOB VALUE
+for each valid
+.B dotfiles.env
+line.
+.TP
+.B _dv_each_generic \fIFILE PREFIX CALLBACK\fP
+.I CALLBACK KEY VALUE
+for each valid generic line; notes for the invalid ones.
+.SH OPTIONS
+.TP
+.BR \-\-sh ", " \-\-csh
+Output dialect.
+.TP
+.BI \-\-prefix " P"
+Select the grammar and the keys (see above).
+.TP
+.BR \-h ", " \-\-help ", " \-\-version
+Usage and version.
+.SH FILES
+.TP
+.B ~/.mu2edaq/dotfiles.env
+The per-account knob overrides.
+.SH ENVIRONMENT
+.B HOME
+(for the
+.B \(ti/
+expansion),
+.BR DF_RT .
+.SH EXIT STATUS
+0; 2 on a usage error.
+.SH EXAMPLES
+.EX
+eval "\(ga~/.mu2edaq/current/libexec/mu2edaq-dotenv \-\-csh ~/.mu2edaq/dotfiles.env\(ga"
+eval "$(~/.mu2edaq/current/libexec/mu2edaq-dotenv \-\-sh ./app.env \-\-prefix APP_)"
+.EE
+.SH SEE ALSO
+.BR dotfiles.env (5),
+.BR secrets.env (5),
+.BR mu2edaq-secrets (1),
+.BR core.sh (3)
+.PP
+.B docs/INTERFACES.md
+sections 9.6 and 9.7.
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

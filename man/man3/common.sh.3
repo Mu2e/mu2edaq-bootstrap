@@ -1,0 +1,189 @@
+.TH COMMON.SH 3 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+common.sh \- shared functions of the mu2edaq-bootstrap helper processes (POSIX
+sh)
+.SH SYNOPSIS
+.B .
+.B \(dq$RT/lib/common.sh\(dq
+.br
+.B df_load_config
+.SH DESCRIPTION
+.B runtime/lib/common.sh
+is sourced by
+.B runtime/libexec/*
+and
+.BR runtime/bin/* .
+It is never sourced by a login shell: its functions may fork and may block,
+always bounded.
+All functions are prefixed
+.B df_
+and return 0 on success.
+.SH FUNCTIONS
+.TP
+.B df_load_config
+Resolve every knob with the login shell's precedence (environment >
+.B dotfiles.env
+> generated > built-in), through
+.BR "core.sh df_cfg_load all" ;
+sets
+.BR _mu2edaq_rt .
+.TP
+.B df_rt
+Print the physical release directory of the running helper:
+.BR $DF_RT ,
+else the parent of the directory holding
+.B $0
+(symlinks resolved).
+Helpers must run by their real path (also through
+.BR current )
+or with
+.B DF_RT
+set.
+.TP
+.BR df_now ", " df_utc
+The epoch; the compact UTC time
+.BR YYYYMMDDTHHMMSSZ .
+.TP
+.BR df_short_host ", " df_fqdn
+The short and the fully qualified host name
+.RB ( "hostname \-f"
+bounded to 2 s).
+.TP
+.B df_lock_acquire \fINAME WAIT\fP
+Take
+.BI state/ NAME .lock
+(mkdir lock with an owner file
+.BI owner. host . pid
+holding
+.BR "host= pid= started= person= version= cmd=" ),
+waiting up to
+.I WAIT
+seconds (0: one attempt).
+Status 0 acquired, 3 busy, 2 usage, 4 cannot create the state directory or
+record ownership.
+A lock is stale when its host is this host and the pid is dead, or it is older
+than 1800 s
+.RB ( install )
+or 600 s
+.RB ( check );
+a stale lock is broken by moving its owner files away, then one retry.
+If NFS lost the reply to our own mkdir, our owner file proves we hold the lock.
+.TP
+.B df_lock_release \fINAME\fP
+Release a lock this process holds (status 1 if it is not ours).
+.TP
+.B df_lock_state \fINAME\fP
+Print
+.BR free ,
+.B held
+.I owner age_s
+or
+.B stale
+.I owner age_s
+.RI ( owner
+=
+.IB who @ host : pid ,
+or
+.BR unknown ;
+.I age_s
+.B \-
+when unknown).
+Read-only: what login code may use.
+.TP
+.B df_atomic_write \fIDEST MODE\fP
+Write stdin to a temporary file in
+.IR DEST 's
+directory (created 0600),
+.B chmod
+.IR MODE ,
+rename over
+.IR DEST .
+.TP
+.B df_sha256 \fIFILE\fP
+.BR sha256sum ,
+else
+.BR "shasum \-a 256" .
+.TP
+.BR "df_is_strict_vtag \fITAG\fP" ", " "df_vercmp \fIA B\fP"
+Test for
+.BR ^v[0\-9]+\e.[0\-9]+\e.[0\-9]+$ ;
+print
+.BR \-1 ,
+.B 0
+or
+.B 1
+(status 2 if either is not strict).
+.TP
+.B df_json_str \fISTRING\fP
+Print a complete JSON string literal, quotes included.
+.TP
+.B df_log \fILEVEL MSG\fP
+To stderr if
+.B DF_VERBOSE
+is set or
+.I LEVEL
+is
+.BR error .
+.TP
+.B df_timeout \fISECS CMD\fP...
+Run the external command
+.I CMD
+under
+.B timeout \-k 2
+.IR SECS ;
+where
+.BR timeout (1)
+is missing (macOS), a background kill timer.
+.I SECS
+0 means no limit.
+Returns
+.IR CMD 's
+status, 124 on timeout, 125 on usage.
+.I CMD
+does not inherit fds 8 and 9.
+Never wrap a command that prompts on the terminal: GNU timeout puts it in its
+own process
+group, and a terminal read then stops it with SIGTTIN.
+The fallback signals only
+.IR CMD ,
+not its children; a TERM that reaches the timer in bash's pending-trap window
+makes the caller
+wait the full
+.I SECS
+(bounded; macOS only).
+.SH ENVIRONMENT
+.TP
+.B DF_RT
+Release directory (overrides
+.BR df_rt ).
+.TP
+.BR DF_HOME ", " DF_STATE_DIR
+Home whose
+.B .mu2edaq/state
+holds the locks (default
+.BR $HOME ),
+or the state directory itself.
+.TP
+.BR DF_LOCK_PERSON ", " DF_LOCK_VERSION ", " DF_LOCK_CMD
+Recorded in the owner file (defaults
+.BR $MU2EDAQ_PERSON ,
+.BR \- ,
+.BR $0 ).
+.TP
+.B DF_VERBOSE
+Non-error log lines too.
+.TP
+.B DF_TIMEOUT_FALLBACK
+Non-empty: use the shell timer even where
+.BR timeout (1)
+exists (tests).
+.SH SEE ALSO
+.BR core.sh (3),
+.BR emit.sh (3),
+.BR krb.sh (3),
+.BR trust.sh (3)
+.PP
+.B docs/INTERFACES.md
+sections 6 and 9.5.
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

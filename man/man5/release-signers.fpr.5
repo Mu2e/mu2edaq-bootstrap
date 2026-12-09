@@ -1,0 +1,73 @@
+.TH RELEASE-SIGNERS.FPR 5 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+release-signers.fpr \- pinned OpenPGP fingerprints of the mu2edaq-bootstrap
+release signers
+.SH SYNOPSIS
+.B config/release\-signers.fpr
+.br
+.B keys/release\-signers.asc
+.br
+.B \(ti/.mu2edaq/state/trust\-pinned/{signers.fpr,release\-signers.asc}
+.SH DESCRIPTION
+A release tag
+.B vX.Y.Z
+is installed only if it is signed by a key whose primary-key fingerprint is
+pinned
+(decision D21).
+.TP
+.B config/release\-signers.fpr
+The repository's list.
+It is the trust anchor of a first install: the deploy tool passes each line as
+.BR "\-\-trust\-fingerprint" .
+.TP
+.B keys/release\-signers.asc
+The armored public keys.
+The verifier imports them from the tagged commit, never from the work tree;
+key material never
+confers trust.
+.TP
+.B \(ti/.mu2edaq/state/trust\-pinned/
+The account's own pinned list and keys.
+After a verified install whose signer was pinned, they are replaced with the
+candidate's
+.B config/release\-signers.fpr
+and keys.
+Development installs and rollbacks never change them.
+Without them every update check ends as
+.BR error:no\-pinned .
+.SS Format
+One fingerprint per line, 40 (or 64) hex digits, blanks inside allowed;
+.B #
+starts a comment; other lines are ignored.
+.PP
+.EX
+# RSA\-4096 release key, expires 2030\-04\-09
+B94450DBD9531A10F22952440C158B13A02A4BF4
+.EE
+.SS Key rotation
+A release signed by a currently pinned key A adds key B to both files; once
+installed, every
+account pins A and B, and later releases may be signed by B.
+A further release signed by B then removes A.
+An account whose pinned key expired or was lost recovers out of band with
+.B mu2edaq-dotfiles install \-\-version
+.I vX.Y.Z
+.B \-\-trust\-fingerprint
+.IR FPR ,
+after the fingerprint has been checked through a second channel.
+.SH FILES
+See above.
+.SH EXAMPLES
+.EX
+gpg \-\-show\-keys \-\-with\-fingerprint keys/release\-signers.asc
+.EE
+.SH SEE ALSO
+.BR mu2edaq-verify-tag (1),
+.BR mu2edaq-dotfiles (1)
+.PP
+.B docs/OPERATIONS.md
+(releases and key rotation),
+.B docs/INTERFACES.md
+section 11.
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

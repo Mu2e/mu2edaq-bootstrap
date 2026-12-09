@@ -1,0 +1,131 @@
+.TH BOOTSTRAP.SH 1 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+bootstrap.sh \- create the mu2edaq-bootstrap operator virtual environment ./venv
+.SH SYNOPSIS
+.B ./bootstrap.sh
+.RB [ \-\-python
+.IR PY ]
+.RB [ \-\-recreate ]
+.br
+.B ./bootstrap.sh
+.BR \-\-version | \-h | \-\-help
+.SH DESCRIPTION
+.B bootstrap.sh
+sets up the operator side of a mu2edaq-bootstrap checkout.
+It changes to the directory holding the script (so it may be run from
+anywhere), creates
+.B venv/
+there with Python 3.9 or later if it does not exist, upgrades pip, and
+installs the checkout
+editable with the
+.B dev
+extra:
+.BR "pip install \-e \(aq.[dev]\(aq" ,
+that is PyYAML 5.4 or later for the fleet tools and pytest for the test suite.
+It then checks that the venv imports
+.BR yaml ,
+.B pytest
+and
+.BR mu2edaq_bootstrap .
+Re-running it reuses the venv and upgrades the packages in place.
+.PP
+The launchers
+.B bin/mu2edaq-dotfiles-deploy
+and
+.B bin/mu2edaq-dotfiles-report
+use
+.B venv/bin/python
+when it exists.
+.PP
+It runs on an operator laptop or an operator host (Linux or macOS; on Windows
+11 use WSL).
+It is not needed on a DAQ account: the login environment and
+.BR mu2edaq-dotfiles (1)
+need no Python.
+.SH OPTIONS
+.TP
+.BI \-\-python " PY"
+Interpreter used to create a new venv (default:
+.BR $PYTHON ,
+else
+.BR python3 ).
+An existing venv is reused whatever
+.I PY
+is; combine with
+.B \-\-recreate
+to change it.
+.TP
+.B \-\-recreate
+Delete
+.B venv/
+first and build it again.
+.TP
+.B \-\-version
+Print
+.B mu2edaq-bootstrap
+and the content of
+.BR VERSION ,
+then exit.
+.TP
+.BR \-h ", " \-\-help
+Print the usage text (the script's leading comment block) and exit.
+.SH FILES
+.TP
+.B venv/
+The virtual environment (git-ignored).
+.TP
+.B pyproject.toml
+Package metadata: the dependencies
+.RB ( PyYAML>=5.4 ;
+dev:
+.BR pytest>=7 )
+and the console scripts.
+.TP
+.BR requirements.txt ", " requirements\-dev.txt
+The same dependencies for a plain
+.BR "pip install \-r" .
+.SH ENVIRONMENT
+.TP
+.B PYTHON
+Interpreter for a new venv;
+.B \-\-python
+wins.
+.TP
+.BR PIP_INDEX_URL ", " PIP_CERT ", " HTTPS_PROXY
+Read by pip.
+Behind a TLS-inspecting proxy (the Fermilab Zscaler proxy) point
+.B PIP_CERT
+at a PEM file with the proxy's root CA.
+.SH EXIT STATUS
+.TP
+.B 0
+Done (or
+.BR \-\-help ,
+.B \-\-version
+printed).
+.TP
+.B 1
+No usable Python 3.9 or later.
+.TP
+.B 2
+Unknown option.
+.TP
+.B 4
+Creating the venv or a pip step failed.
+.SH EXAMPLES
+.EX
+\&./bootstrap.sh
+venv/bin/pytest \-q \-m \(dqnot slow\(dq
+\&./bootstrap.sh \-\-recreate \-\-python python3.9
+PIP_CERT=\(ti/extra\-ca.pem ./bootstrap.sh
+.EE
+.SH SEE ALSO
+.BR mu2edaq-dotfiles-deploy (1),
+.BR mu2edaq-dotfiles-report (1),
+.BR mu2edaq-bootstrap (7),
+.BR python3 (1),
+.BR pip (1)
+.PP
+.BR INSTALL.md .
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

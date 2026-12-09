@@ -1,0 +1,224 @@
+.TH DEFAULTS.YAML 5 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+defaults.yaml \- fleet-wide defaults of the mu2edaq-bootstrap login knobs
+.SH SYNOPSIS
+.B config/defaults.yaml
+.SH DESCRIPTION
+.B config/defaults.yaml
+sets the release-wide default of every login knob
+.BR MU2EDAQ_DOTFILES_<KNOB> .
+.BR render\-config (1)
+renders it into
+.B runtime/generated/env.{sh,csh}
+(section
+.BR env )
+and
+.B runtime/generated/config.{sh,csh}
+(section
+.BR interactive );
+each rendered assignment applies only if the variable is unset or empty.
+Changing a default therefore needs a new release.
+For one account use
+.BR dotfiles.env (5);
+for one shell export the variable.
+.PP
+Resolution at login, highest first: the environment,
+.BR ~/.mu2edaq/dotfiles.env ,
+the rendered defaults, the built-in default (which equals this file).
+Knobs are shell variables, never exported.
+An empty value counts as unset at every level.
+.SS Structure
+.EX
+env:            # ENV phase: every shell, builtins only
+  PATH_PREPEND: "$HOME/.local/bin"
+interactive:    # INTERACTIVE phase and the helpers
+  KRB: "on"
+.EE
+.PP
+.B SKIP
+and
+.B TRACE
+may be in either section, but not in both; in the shipped file they are under
+.BR interactive ,
+so in the ENV phase they come from the environment,
+.B dotfiles.env
+or the built-ins.
+A fleet-wide
+.B SKIP
+of an ENV fragment must go under
+.BR env .
+.SS Value rules
+Booleans must be quoted
+.RB ( \(dqon\(dq ,
+.BR \(dqoff\(dq );
+values use the character set
+.B [A\-Za\-z0\-9 _./:@%+=,\(ti\-]
+plus
+.BR $HOME ,
+.B ${HOME}
+and a leading
+.BR \(ti/ ;
+enum, integer, path, URL and realm types are checked; an empty default is
+allowed only for
+.B SKIP
+and
+.BR KRB_PRINCIPAL .
+.BR DISABLE ,
+.B NO_PROMPT
+and
+.B NO_NETWORK
+are not knobs here (environment or
+.BR dotfiles.env ).
+The values of
+.BR VAULT_ADDR ,
+.B VAULT_KV_MOUNT
+and
+.B VAULT_AUTH_PATH
+must equal
+.BR vault.yaml (5),
+.B VAULT_LOGIN
+and
+.B VAULT_SECRETS
+must agree with its flags, and
+.B KRB_REALM
+with
+.BR kerberos\-principals.yaml (5).
+.SH KNOBS
+.TP
+.BR SKIP " (\(dq\(dq)"
+Space-separated fragment names to skip, for example
+.BR "50\-aliases 60\-prompt" .
+.TP
+.BR TRACE " (0)"
+1: per-fragment timing on stderr (interactive shells only).
+.TP
+.BR BANNER " (login)"
+.BR login | always | never .
+.TP
+.BR PATH_PREPEND " ($HOME/.local/bin)"
+Colon list prepended to
+.BR PATH .
+.TP
+.BR PATH_APPEND " ($HOME/bin)"
+Colon list appended;
+.B ~/.mu2edaq/current/bin
+is always appended last.
+.TP
+.BR MANPATH_PREPEND " ($HOME/.local/share/man:$HOME/man)"
+Colon list prepended to
+.BR MANPATH .
+.TP
+.BR KRB " (on)"
+.BR on | off :
+the Kerberos decision table of
+.BR mu2edaq-session (1).
+.TP
+.BR KRB_GROUP_KINIT " (login)"
+.BR login :
+kinit the group keytab in login shells, and in any shell where a delegated
+person ticket was
+just destroyed;
+.BR always :
+every interactive shell that creates a private cache;
+.BR never .
+.TP
+.BR KRB_PURGE_SHARED " (always)"
+.BR always :
+the shared uid cache is always purged (legacy behaviour);
+.BR person :
+only when it holds a person;
+.BR never .
+.TP
+.BR KRB_KEYTAB_DIR " ($HOME/.krb5)"
+Directory of the group keytabs.
+.TP
+.BR KRB_FALLBACK_KEYTAB " (mu2edaq.keytab)"
+Keytab used when
+.B <account>.keytab
+is missing; relative to
+.BR KRB_KEYTAB_DIR ;
+.B none
+disables it.
+.TP
+.BR KRB_PRINCIPAL " (\(dq\(dq)"
+Overrides the principal taken from the keytab.
+.TP
+.BR KRB_REALM " (FNAL.GOV)"
+.TP
+.BR KRB_TIMEOUT " (5)"
+Seconds per Kerberos call; 0 or a non-integer falls back to 5.
+.TP
+.BR IDENTITY_AUTO " (on)"
+Capture the person from the delegated login ticket.
+.TP
+.BR IDENTITY_BIND " (tty)"
+.BR tty | off :
+person and Vault token bound to the terminal.
+.TP
+.BR VAULT_ADDR " (https://mu2e\-mgr\-01.fnal.gov:8200)"
+.TP
+.BR VAULT_KV_MOUNT " (mu2edaq)"
+.TP
+.BR VAULT_AUTH_PATH " (auth/kerberos/login)"
+.TP
+.BR VAULT_LOGIN " (off)"
+.BR on :
+SPNEGO login to Vault at session start.
+Stays off until the server side is ready (see
+.BR docs/OPENBAO.md ).
+.TP
+.BR VAULT_SECRETS " (off)"
+.BR on :
+secrets read from Vault.
+.TP
+.BR VAULT_TIMEOUT " (3)"
+Seconds; 0 or a non-integer falls back to 3.
+.TP
+.BR UPDATE_MODE " (prompt)"
+.BR prompt | notify | off .
+.TP
+.BR UPDATE_REMOTE " (https://github.com/Mu2e/mu2edaq\-bootstrap.git)"
+.TP
+.BR UPDATE_INTERVAL_H " (24)"
+Hours between successful update checks.
+.TP
+.BR UPDATE_RETRY_H " (4)"
+Hours before retrying after an error.
+.TP
+.BR PROMPT_TIMEOUT " (15)"
+Seconds the update prompt waits.
+.TP
+.BR SNOOZE_H " (24)"
+Hours a declined update stays quiet.
+.TP
+.BR INTEGRITY " (on)"
+.BR on | off :
+the login-time integrity check.
+.TP
+.BR SECRETS_FILE " ($HOME/.mu2edaq/secrets.env)"
+.SH FILES
+.TP
+.B config/defaults.yaml
+This file.
+.TP
+.BR runtime/generated/{env,config}.{sh,csh}
+Its rendering.
+.TP
+.BR runtime/lib/core.sh ", " runtime/lib/knobs.csh ", " runtime/lib/knobs\-interactive.csh
+The built-in defaults (tested equal to this file).
+.SH EXAMPLES
+.EX
+# fleet-wide: no update prompt, only the notice
+interactive:
+  UPDATE_MODE: notify
+.EE
+.SH SEE ALSO
+.BR dotfiles.env (5),
+.BR render\-config (1),
+.BR vault.yaml (5),
+.BR mu2edaq-bootstrap (7)
+.PP
+.B docs/INTERFACES.md
+section 5.
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

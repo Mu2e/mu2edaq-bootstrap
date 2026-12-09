@@ -1,0 +1,736 @@
+.TH MU2EDAQ-DOTFILES 1 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+mu2edaq-dotfiles \- install, update, inspect and repair the managed login
+environment of one Mu2e DAQ account
+.SH SYNOPSIS
+.B mu2edaq-dotfiles install
+.RB [ \-\-version
+.IR vX.Y.Z ]
+.RB [ \-\-source
+.IR DIR ]
+.RB [ \-\-home
+.IR DIR ]
+.RB [ \-\-host\-class
+.IR C ]
+.RB [ \-\-yes ]
+.RB [ \-\-dry\-run ]
+.RB [ \-\-json ]
+.RB [ \-\-no\-network ]
+.RB [ \-\-on\-drift
+.BR abort | backup | keep ]
+.RB [ \-\-no\-packages | \-\-packages\-only ]
+.RB [ \-\-trust\-fingerprint
+.IR FPR ]...
+.RB [ \-\-allow\-downgrade ]
+.RB [ \-\-deploy\-run
+.IR ID ]
+.RB [ \-\-skip\-smoke ]
+.RB [ \-\-allow\-unsigned\-dev ]
+.br
+.B mu2edaq-dotfiles update
+.RB [ \-\-to
+.IR vX.Y.Z ]
+.RB [ \-\-check ]
+.RB [ \-\-from\-prompt ]
+.RB [ \-\-yes ]
+.RB [ \-\-json ]
+.RB [ \-\-home
+.IR DIR ]
+.RB [ \-\-on\-drift
+.IR P ]
+.RB [ \-\-no\-packages ]
+.br
+.B mu2edaq-dotfiles status
+.RB [ \-\-json ]
+.RB [ \-\-home
+.IR DIR ]
+.RB [ \-\-source
+.IR DIR ]
+.RB [ \-\-no\-network ]
+.RB [ \-\-operator\-principal
+.IR P ]
+.br
+.B mu2edaq-dotfiles verify
+.RB [ \-\-home
+.IR DIR ]
+.RB [ \-\-json ]
+.br
+.B mu2edaq-dotfiles diff
+.RI [ PATH ]
+.RB [ \-\-home
+.IR DIR ]
+.br
+.B mu2edaq-dotfiles repair
+.RB [ \-\-yes ]
+.RB [ \-\-home
+.IR DIR ]
+.RB [ \-\-json ]
+.RB [ \-\-no\-network ]
+.br
+.B mu2edaq-dotfiles rollback
+.RB [ \-\-to
+.IR RELEASE\-ID ]
+.RB [ \-\-yes ]
+.RB [ \-\-home
+.IR DIR ]
+.RB [ \-\-json ]
+.br
+.B mu2edaq-dotfiles uninstall
+.RB [ \-\-restore
+.BR latest | \fIUTC\fP ]
+.RB [ \-\-yes ]
+.RB [ \-\-home
+.IR DIR ]
+.RB [ \-\-json ]
+.br
+.BR "mu2edaq-dotfiles disable" " | " enable
+.RB [ \-\-host ]
+.RB [ \-\-home
+.IR DIR ]
+.br
+.B mu2edaq-dotfiles doctor
+.RB [ \-\-json ]
+.RB [ \-\-clean\-caches ]
+.RB [ \-\-timing ]
+.RB [ \-\-vault ]
+.RB [ \-\-home
+.IR DIR ]
+.RB [ \-\-no\-network ]
+.br
+.B mu2edaq-dotfiles version
+.br
+.B mu2edaq-dotfiles
+.BR \-h | \-\-help | \-\-version
+.SH DESCRIPTION
+.B mu2edaq-dotfiles
+manages the login environment of the account it runs as.
+It runs on the DAQ host, as the account (operator laptops and operator hosts use
+.BR mu2edaq-dotfiles-deploy (1)
+for the same work across the fleet).
+It is POSIX sh (dash,
+.BR "bash \-\-posix" ,
+macOS
+.BR /bin/sh );
+nothing it runs on the account needs Python.
+.PP
+Two copies matter:
+.TP
+.B ~/.mu2edaq/current/bin/mu2edaq-dotfiles
+the copy in the installed release.
+.B 10\-path
+appends
+.B ~/.mu2edaq/current/bin
+to
+.BR PATH ,
+also in safe mode, so this is the
+.B mu2edaq-dotfiles
+a managed shell finds.
+.TP
+.B ~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles
+the copy in the account's clone of the repository.
+Use it for the first install and whenever
+.B current
+is broken.
+.PP
+The runtime directory is the parent of the directory holding the script
+(symlinks resolved), or
+.B DF_RT
+when it is set.
+With
+.B \-\-json
+exactly one JSON object is printed on stdout and every log line goes to stderr.
+.SS Commands
+.TP
+.B install
+Install a release.
+With
+.B \-\-version
+(default: the highest strict
+.B vX.Y.Z
+tag in the clone) the tag is verified by
+.BR mu2edaq-verify-tag (1)
+against the pinned release signers, and the release content is taken from
+.B git archive
+of the verified commit, never from the clone's work tree.
+The ten steps, with the checkpoint names the tests use:
+take
+.B state/install.lock
+(busy: exit 3)
+.RB [ lock ];
+resolve and verify the tag
+.RB [ verify ];
+stage
+.B releases/<id>.tmp
+.RB [ stage ];
+render
+.B @RT@
+and
+.B @HOME@
+and select the ssh fragments of this host's ssh class
+.RB [ render ];
+write
+.BR INSTALLED.sh ,
+.BR INSTALLED.csh ,
+.B MANIFEST
+and
+.B INSTALLED.json
+.RB [ manifest ];
+run the smoke tests on this host
+.RB [ smoke ];
+rename the staging directory, back up drifted and legacy files, adopt legacy
+material
+.RB [ rename ", " backup ", " adopt ];
+write the stubs,
+.B .gitconfig
+and
+.B .ssh/config
+atomically
+.RB [ stubs ];
+swap
+.B current
+with one
+.BR rename (2)
+.RB [ swap ];
+pin the trust list, append to
+.BR history.log ,
+write
+.B state/home\-id
+if absent, garbage-collect old releases and run the supporting-packages step
+.RB [ trust ", " history ", " homeid ", " gc ", " packages ].
+An abort before the stub step leaves the account unchanged; the stub, swap and
+backup steps ignore
+HUP, INT, QUIT and TERM.
+A smoke-test failure is exit 7 and activates nothing.
+Installing the same version, commit and host class over an intact
+.B current
+is a no-op
+.RB ( changed:false ;
+the packages step still runs).
+.TP
+.B update
+Fetch the release tags into
+.B ~/.mu2edaq/bootstrap
+and install the newest one (or
+.BR \-\-to ),
+after verifying it against the pinned signers.
+.B \-\-check
+only reports and verifies the candidate.
+The login update prompt runs
+.B update \-\-to
+.I TAG
+.BR \-\-from\-prompt .
+.TP
+.B status
+Read-only report of the home (schema
+.BR mu2edaq-dotfiles/status/1 ,
+.BR share/schema/status-v1.json ).
+It works on a home that was never installed.
+It writes, locks and creates nothing in the home, prints nothing but the
+document on stdout
+(with
+.BR \-\-json ),
+and never prints a principal other than a group service principal or a secret
+value.
+Without
+.B \-\-no\-network
+it runs one bounded
+.B git ls\-remote
+and one Vault health request.
+.TP
+.B verify
+Integrity of the managed files against the MANIFEST of the current release.
+.TP
+.B diff
+Differences between the managed files (or one
+.IR PATH )
+and the copies in the installed release.
+.TP
+.B repair
+Re-point a dangling
+.B current
+to the newest complete release; restore the stubs from
+.B current/home
+(drifted ones are backed up first); move unexpected files out of the release
+into a backup;
+rebuild a damaged release by reinstalling its version from the clone; re-clone
+a missing clone from
+.B UPDATE_REMOTE
+at the installed tag (exit 5 when that fails).
+It does not remove
+.B releases/*.tmp
+(the next install's garbage collection does).
+.TP
+.B rollback
+Switch
+.B current
+to the release the current one replaced (from
+.BR history.log ),
+else to the newest other complete release, or to
+.IR RELEASE\-ID ,
+and restore that release's stubs.
+The pinned signers are never changed.
+.TP
+.B uninstall
+Remove the managed files (drifted ones are backed up first),
+.B current
+and
+.BR releases/ .
+It keeps
+.BR local/ ,
+.BR secrets.env ,
+.B state/
+(trust, history),
+.BR backups/ ,
+.BR bootstrap/ ,
+.B packages/
+and the
+.B *.local
+companions.
+.B \-\-restore latest
+restores the legacy files over all backup sets, the newest copy of each path
+winning;
+.B \-\-restore
+.I UTC
+restores one set.
+The restore is checked before anything changes (exit 4), and files it would
+overwrite are backed up
+first.
+.TP
+.BR disable ", " enable
+Create or remove the kill switch
+.B ~/.mu2edaq/disable
+(with
+.BR \-\-host :
+.BR ~/.mu2edaq/disable.<shorthost> ).
+New shells then start in safe mode: system defaults plus a minimal
+.BR PATH .
+.TP
+.B doctor
+Everything
+.B status
+reports, plus: the
+.B dotfiles.env
+lines the login shells ignore, legacy helpers
+.RB ( ~/bin/get_krb_* ,
+.BR ~/bin/set_git_env.sh ),
+a shared
+.BR ~/.config/gh/hosts.yml ,
+expired or empty private Kerberos caches, a shell running on the shared cache,
+a per-fragment timing
+trace
+.RB ( \-\-timing )
+and Vault reachability
+.RB ( \-\-vault ;
+without it doctor works as with
+.BR \-\-no\-network ).
+.TP
+.B version
+Print the version
+.RB ( vX.Y.Z ,
+or
+.B v<VERSION> (tree
+.IB DIR )
+when run from a working tree).
+.SS Recovery, in order of escalation
+.IP 1. 4
+From another machine:
+.B ssh \-t
+.I acct@host
+.B \(aqexec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 bash \-l\(aq
+(works from a bash and a tcsh login shell; the older form
+.B \(aqMU2EDAQ_DOTFILES_DISABLE=1 exec bash \-l\(aq
+is "Command not found" in tcsh).
+.IP 2. 4
+.B mu2edaq-dotfiles disable
+(or
+.BR "touch ~/.mu2edaq/disable" ),
+or
+.BR "mu2edaq-dotfiles rollback" .
+.IP 3. 4
+.BR "~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles repair" .
+.SH OPTIONS
+.SS Options of every command
+.TP
+.BI \-\-home " DIR"
+Act on
+.I DIR
+instead of
+.BR $HOME .
+.B HOME
+is set to
+.I DIR
+for the whole process and, when it differs from the real home,
+.BR XDG_* ,
+.BR GNUPGHOME ,
+.BR PYTHONUSERBASE ,
+.BR UV_* ,
+.BR CARGO_HOME ,
+.B GH_CONFIG_DIR
+and similar variables are unset, so git, the verifier, the smoke shells and
+the package installers
+stay inside
+.IR DIR .
+.TP
+.B \-\-json
+One JSON object on stdout; logs on stderr.
+Schemas:
+.B mu2edaq-dotfiles/install/1
+(install, update),
+.B mu2edaq-dotfiles/update-check/1
+.RB ( "update \-\-check" ),
+.BR mu2edaq-dotfiles/verify/1 ,
+.B mu2edaq-dotfiles/<command>/1
+(repair, rollback, uninstall, disable, enable),
+.B mu2edaq-dotfiles/status/1
+and
+.BR mu2edaq-dotfiles/doctor/1 .
+.TP
+.BR \-y ", " \-\-yes
+Confirm without asking.
+Without it a command that needs confirmation asks on the terminal, and exits 2
+when there is none.
+.TP
+.BR \-v ", " \-\-verbose
+More log lines on stderr (same as
+.BR DF_VERBOSE=1 ).
+.TP
+.BR \-h ", " \-\-help
+Usage of the tool, or of one command
+.RB ( "mu2edaq-dotfiles install \-\-help" ).
+.TP
+.B \-\-version
+Print the tool's version (for every command but
+.BR install ,
+where it names the tag).
+.SS install
+.TP
+.BI \-\-version " vX.Y.Z"
+Tag to install; default the highest strict tag in the clone.
+.TP
+.BI \-\-source " DIR"
+Take the release from
+.IR DIR .
+With
+.BR \-\-version ,
+.I DIR
+is a git clone in which the tag is fetched if needed and verified.
+Without
+.BR \-\-version ,
+.I DIR
+is a plain tree (a deploy payload or a working tree): an unsigned development
+install, which needs
+.B \-\-allow\-unsigned\-dev
+and no
+.BR \-\-trust\-fingerprint ,
+and is refused for the real
+.B $HOME
+unless
+.B \-\-yes
+is given (exit 2).
+.TP
+.BI \-\-host\-class " C"
+Host class used to select the ssh fragments (default: this host's row of
+.BR generated/hostclass.tsv ).
+.TP
+.BR \-\-on\-drift " abort|backup|keep"
+Policy for managed files changed since the last install:
+.B abort
+(exit 1,
+.BR aborted:"drift" ,
+nothing changed),
+.B backup
+(default: back up, then replace) or
+.BR keep .
+Never-managed (legacy) files are always backed up, replaced and adopted.
+.TP
+.BI \-\-trust\-fingerprint " FPR"
+Add
+.I FPR
+(40 hex digits; blanks and colons are dropped) to the pinned list for this
+verification
+(repeatable).
+The pinned list is
+.B state/trust\-pinned/signers.fpr
+plus every
+.BR \-\-trust\-fingerprint .
+A first install without either is exit 6, "no pinned release signers".
+.TP
+.B \-\-allow\-downgrade
+Allow a version older than the installed one (without it: exit 4; use
+.BR rollback ).
+.TP
+.B \-\-allow\-unsigned\-dev
+Allow a tree without a verified tag (needs
+.BR \-\-source ;
+excludes
+.B \-\-version
+and
+.BR \-\-trust\-fingerprint ).
+.TP
+.B \-\-dry\-run
+Verify, stage and smoke-test in a temporary directory; change nothing in the
+home (no lock; the stage
+and the verifier's keyring live in
+.BR "mktemp \-d" ).
+A dry run of a plain tree needs no
+.BR \-\-allow\-unsigned\-dev .
+.TP
+.BR \-\-no\-packages " | " \-\-packages\-only
+Skip, or run only, the supporting-packages step.
+.TP
+.B \-\-no\-network
+Never fetch (tags, packages, tool tarballs).
+.TP
+.B \-\-skip\-smoke
+Skip the smoke tests (not recommended).
+.TP
+.BI \-\-deploy\-run " ID"
+Recorded in
+.B INSTALLED.*
+and
+.BR history.log
+.RI ( ID
+matches
+.BR [A\-Za\-z0\-9._:\-] ).
+.SS update
+.TP
+.BI \-\-to " vX.Y.Z"
+Install this tag instead of the newest.
+.TP
+.B \-\-check
+Report (and verify) the candidate only.
+.TP
+.B \-\-from\-prompt
+Set by the login update prompt.
+.TP
+.BI \-\-on\-drift " P" ", " \-\-no\-packages
+As for
+.BR install .
+.SS status
+.TP
+.BI \-\-source " DIR"
+Take the generated tables (and the host class) from the tree
+.I DIR
+(a staged payload) for a never-installed home.
+.TP
+.B \-\-no\-network
+No
+.B git ls\-remote
+and no Vault request.
+.TP
+.BI \-\-operator\-principal " P"
+Report whether
+.I P
+is listed in
+.B ~/.k5login
+.RB ( kerberos.k5login.operator_listed );
+the principal itself is never printed.
+.SS rollback, uninstall, disable, enable, doctor
+.TP
+.BI \-\-to " RELEASE\-ID"
+.RB ( rollback )
+The release to switch to.
+.TP
+.BR \-\-restore " latest|" \fIUTC\fP
+.RB ( uninstall )
+Restore the legacy files over all backup sets, or the backup set
+.I UTC
+.RB ( YYYYMMDDTHHMMSSZ ).
+.TP
+.B \-\-host
+.RB ( disable ,
+.BR enable )
+Only this host:
+.BR disable.<shorthost> .
+.TP
+.B \-\-clean\-caches
+.RB ( doctor )
+Remove the account's expired or empty private Kerberos caches
+.RB ( /tmp/krb5cc_<uid>_mu2e_* ).
+.TP
+.B \-\-timing
+.RB ( doctor )
+Per-fragment timing of an interactive shell started with
+.BR MU2EDAQ_DOTFILES_TRACE=1 .
+.TP
+.B \-\-vault
+.RB ( doctor )
+Check Vault reachability.
+.SH FILES
+.TP
+.B ~/.bashrc ~/.bash_profile ~/.bash_logout ~/.profile ~/.cshrc ~/.login ~/.logout
+The frozen stubs (stub API 1), mode 0644, in the MANIFEST.
+.TP
+.BR ~/.gitconfig ", " ~/.ssh/config
+Managed, rendered from the release; local changes go to
+.B ~/.gitconfig.local
+and
+.BR ~/.ssh/config.local .
+.TP
+.B ~/.mu2edaq/bootstrap/
+The account's git clone, detached at the installed tag; never read at login.
+.TP
+.B ~/.mu2edaq/current
+Symlink to
+.BR releases/<release\-id> .
+.TP
+.B ~/.mu2edaq/releases/<release\-id>/
+An immutable release:
+.BR init/ " " lib/ " " sh.d/ " " csh.d/ " " functions.d/ " " host.d/ " " account.d/ " " libexec/ " " bin/ " " generated/ " " ssh/ " " home/ ,
+.BR MANIFEST ,
+.BR INSTALLED.{sh,csh,json} ,
+.BR trust/ .
+The id is
+.B <tag>\-<UTCcompact>
+or
+.BR dev\-<sha7>\-<UTCcompact> .
+.TP
+.B ~/.mu2edaq/state/
+.BR install.lock/ ,
+.BR check.lock/ ,
+.BR latest ,
+.BR update\-snooze ,
+.BR history.log ,
+.BR trust\-pinned/ ,
+.BR home\-id ,
+.BR tty/ .
+.TP
+.B ~/.mu2edaq/backups/<UTC>/
+Files an install displaced, with the index
+.BR .mu2edaq\-backup ;
+never pruned automatically.
+.TP
+.B ~/.mu2edaq/gnupg/
+The private GnuPG home of the verifier.
+.TP
+.BR ~/.mu2edaq/local/ ", " ~/.mu2edaq/dotfiles.env ", " ~/.mu2edaq/secrets.env
+The account's own drop-ins, knob overrides and secrets; never touched by an
+install.
+.TP
+.BR ~/.mu2edaq/disable ", " ~/.mu2edaq/disable.<shorthost>
+Kill switches.
+.TP
+.BR ~/.mu2edaq/packages/<name>/ ", " packages/<name>.installed
+Supporting-package checkouts and their install records.
+.SH ENVIRONMENT
+.TP
+.B MU2EDAQ_DOTFILES_<KNOB>
+The login knobs, resolved as at login: environment >
+.B ~/.mu2edaq/dotfiles.env
+>
+.B generated/config.sh
+> built-in (see
+.BR dotfiles.env (5)).
+.TP
+.B MU2EDAQ_DOTFILES_NO_NETWORK
+Any value but empty or 0: same as
+.BR \-\-no\-network .
+.TP
+.B MU2EDAQ_DOTFILES_DISABLE
+Read by the stubs, not by this tool: any value but empty or 0 selects safe mode.
+.TP
+.B MU2EDAQ_PERSON
+Recorded in
+.BR INSTALLED_BY ,
+.B history.log
+and the lock owner file.
+.TP
+.B DF_RT
+Runtime directory to use instead of the one holding the script.
+.TP
+.B DF_VERBOSE
+Non-empty: more log lines on stderr.
+.TP
+.B DF_PLATFORM
+Platform of the tool tarballs (default from
+.BR uname ;
+the pins are for
+.BR linux\-x86_64 ).
+.TP
+.B DF_CCACHE_DIR
+Directory of the private Kerberos FILE caches that status and doctor inspect
+(default
+.BR /tmp ).
+.TP
+.B DF_TEST_KILL_AT
+Test hook: SIGKILL at the named install checkpoint.
+.SH EXIT STATUS
+.TP
+.B 0
+ok
+.TP
+.B 1
+drift or warnings
+.TP
+.B 2
+usage (also: an unsigned development install into the real home without
+.BR \-\-yes )
+.TP
+.B 3
+lock busy
+.TP
+.B 4
+precondition failed (home not writable, git or gpg missing, a downgrade without
+.BR \-\-allow\-downgrade ,
+a restore that cannot be done)
+.TP
+.B 5
+network (also
+.B repair
+when it must re-clone and cannot)
+.TP
+.B 6
+trust or verification failed
+.TP
+.B 7
+smoke test failed; nothing was activated
+.PP
+.B status
+exits 0 without warn or error issues, 1 with them, 4 when the home is unusable.
+.B verify
+exits 0 clean, 1 drift, 4 not installed.
+.SH EXAMPLES
+First install of v0.9.0 into the account, from its clone (on the DAQ account):
+.PP
+.EX
+git clone https://github.com/Mu2e/mu2edaq-bootstrap.git ~/.mu2edaq/bootstrap
+git \-C ~/.mu2edaq/bootstrap checkout \-\-detach v0.9.0
+~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles install \-\-version v0.9.0 \e
+    \-\-trust\-fingerprint B94450DBD9531A10F22952440C158B13A02A4BF4 \-\-dry\-run
+~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles install \-\-version v0.9.0 \e
+    \-\-trust\-fingerprint B94450DBD9531A10F22952440C158B13A02A4BF4
+.EE
+.PP
+Check, then update to a newer release:
+.PP
+.EX
+mu2edaq-dotfiles status
+mu2edaq-dotfiles update \-\-check
+mu2edaq-dotfiles update \-\-to v0.9.1
+.EE
+.PP
+A development install of a working tree into a scratch home:
+.PP
+.EX
+runtime/bin/mu2edaq-dotfiles install \-\-source . \-\-home /tmp/h \e
+    \-\-allow\-unsigned\-dev \-\-yes \-\-no\-packages \-\-json
+.EE
+.SH SEE ALSO
+.BR mu2edaq-bootstrap (7),
+.BR mu2edaq-dotfiles-deploy (1),
+.BR mu2edaq-dotfiles-report (1),
+.BR mu2edaq-verify-tag (1),
+.BR mu2edaq-integrity (1),
+.BR mu2edaq-update-check (1),
+.BR mu2edaq-tail (1),
+.BR mu2edaq-manifest (5),
+.BR mu2edaq-installed (5),
+.BR dotfiles.env (5),
+.BR tools.yaml (5),
+.BR packages.yaml (5)
+.PP
+.BR docs/INTERFACES.md
+sections 2, 3, 8, 9, 11, 12;
+.BR docs/OPERATIONS.md .
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

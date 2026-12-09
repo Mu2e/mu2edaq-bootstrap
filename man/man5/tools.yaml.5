@@ -1,0 +1,80 @@
+.TH TOOLS.YAML 5 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+tools.yaml \- supporting tools that mu2edaq-dotfiles detects or installs in
+user space
+.SH SYNOPSIS
+.B config/tools.yaml
+.SH DESCRIPTION
+Lists the command-line tools the managed environment relies on (decision D8).
+.B mu2edaq-dotfiles install
+(its packages step, never at login) installs the missing ones in user space;
+.B status
+reports each one as a login shell finds it
+.RB ( \(ti/.local/bin
+first, then
+.BR PATH ).
+Rendered to
+.B runtime/generated/tools.tsv
+.RI ( "name required min_version method version url sha256 bin_relpath" ).
+.SS Keys per tool
+.TP
+.B required
+.B true
+or
+.BR false ;
+a missing required tool is
+.BR W_TOOL_MISSING .
+.TP
+.B min_version
+A system copy that meets it always wins; one that is older is
+.BR E_TOOL_BROKEN .
+.TP
+.B method
+.BR none :
+detect and report only (system package);
+.BR tarball :
+download
+.B url
+over https only
+.RB ( "curl \-\-proto =https" ),
+verify
+.BR sha256 ,
+unpack to
+.BR \(ti/.local/opt/<name>\-<version>/ ,
+symlink
+.B bin_relpath
+into
+.BR \(ti/.local/bin .
+A file in
+.B \(ti/.local/bin
+that is not our symlink (uv's own install, say) is never replaced.
+.TP
+.BR version ", " url ", " sha256 ", " bin_relpath
+For
+.BR tarball .
+Each sha256 is copied from the project's official checksum file (cited in the
+YAML).
+The pins are for
+.B linux\-x86_64
+.RB ( DF_PLATFORM ).
+.PP
+Pins today: gh 2.104.0 (as
+.B /usr/bin/gh
+on mu2e-mgr-01), bao 2.6.6 (as the OpenBao server), uv 0.13.13.
+.SH FILES
+.BR config/tools.yaml ,
+.BR runtime/generated/tools.tsv ,
+.BR \(ti/.local/opt/ ,
+.BR \(ti/.local/bin/ .
+.SH EXAMPLES
+.EX
+mu2edaq-dotfiles install \-\-packages\-only    # tools and packages only
+.EE
+.SH SEE ALSO
+.BR packages.yaml (5),
+.BR mu2edaq-dotfiles (1)
+.PP
+.B docs/INTERFACES.md
+section 12.
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

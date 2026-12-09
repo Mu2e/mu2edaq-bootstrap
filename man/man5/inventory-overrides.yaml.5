@@ -1,0 +1,71 @@
+.TH INVENTORY-OVERRIDES.YAML 5 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+inventory-overrides.yaml \- corrections layered over the mu2edaq-cluster-tools
+inventory
+.SH SYNOPSIS
+.B config/inventory\-overrides.yaml
+.SH DESCRIPTION
+The fleet tools read the host inventory of mu2edaq-cluster-tools
+.RB ( mu2e_daq.yaml :
+.BR \-\-inventory ,
+.BR MU2EDAQ_DOTFILES_INVENTORY ,
+the sibling checkout
+.BR ../mu2edaq\-cluster\-tools/config/mu2e_daq.yaml ,
+or
+.BR \(ti/.local/share/mu2edaq\-cluster\-tools/config/mu2e_daq.yaml ),
+merge its entries by host name (groups unioned; 75 entries give 69 hosts) and
+then apply this
+file, followed by every
+.B \-\-inventory\-override
+file in the order given.
+.SS Keys
+.TP
+.B add_hosts
+Entries parsed like inventory entries
+.RB ( hostname ,
+.BR group ,
+optional
+.B proxy_jump
+and
+.BR port ),
+merged on top: groups are unioned, an explicit
+.B proxy_jump
+or
+.B port
+replaces the inventory's.
+The repository's file adds g2gateway01 and g2gateway02 (group
+.BR "MC1 Gateways" ).
+.TP
+.B exclude_hosts
+Shell globs matched against the FQDN and the short name, applied after every
+file's
+additions.
+.TP
+.B host_hints
+Passed through unchanged to the tools.
+.PP
+The inventory's
+.B users
+lists and
+.B proxy_user
+are menu hints for ssh-selector and are ignored: target accounts come from
+.BR accounts.yaml (5),
+jump accounts from
+.B jump_users
+in
+.BR fleet.yaml (5).
+.SH FILES
+.BR config/inventory\-overrides.yaml .
+.SH EXAMPLES
+.EX
+add_hosts:
+  \- {hostname: g2gateway01.fnal.gov, group: MC1 Gateways}
+exclude_hosts: ["mu2e\-old\-*"]
+host_hints: {}
+.EE
+.SH SEE ALSO
+.BR fleet.yaml (5),
+.BR host\-classes.yaml (5),
+.BR mu2edaq-dotfiles-deploy (1)
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

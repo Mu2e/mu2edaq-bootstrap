@@ -1,0 +1,154 @@
+.TH CORE.SH 3 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+core.sh \- in-shell helpers of the mu2edaq-bootstrap login drivers (POSIX sh,
+builtins only)
+.SH SYNOPSIS
+.B _mu2edaq_rt=\(aq/path/to/release\(aq
+.br
+.B .
+.B \(dq$_mu2edaq_rt/lib/core.sh\(dq
+.br
+.B df_cfg_load env
+.br
+.B for _mu2edaq_f in \(dq$_mu2edaq_rt\(dq/sh.d/[01][0\-9]\-*.sh; do
+.br
+.B \ \ df_frag_pick \(dq$_mu2edaq_f\(dq || continue; command . \(dq$_df_frag\(dq || :; df_trace \(dq$_mu2edaq_f\(dq
+.br
+.B done
+.SH DESCRIPTION
+.B runtime/lib/core.sh
+is sourced, never executed, by
+.BR init/bash.sh ,
+.B init/sh.sh
+and
+.B init/shrc.sh
+before any fragment, in every shell including scp, sftp and otsdaq sessions,
+and by
+.B lib/common.sh
+in helper processes.
+It is POSIX sh and uses builtins only: no command substitution, no subshell,
+no external
+command.
+Sourcing it only defines functions; it prints nothing, reads nothing and
+returns 0, also
+under
+.B set \-u
+and
+.BR "set \-e" .
+Every function returns 0 on success; temporaries are named
+.B _df_*
+and unset.
+What stays behind: the knob variables,
+.B _df_frag
+and
+.BR _df_trace_prev .
+.SH FUNCTIONS
+.TP
+.B df_path_prepend \fIVAR DIR\fP...
+Prepend each
+.I DIR
+that the colon list
+.I VAR
+lacks, keeping the order of the arguments
+.RB ( "df_path_prepend PATH /a /b"
+gives
+.BR /a:/b:$PATH ).
+A
+.I DIR
+may itself be a colon list (pass a knob value as it is).
+Relative and empty entries are ignored (they would put the working directory on
+.BR PATH ).
+Directories already present stay where they are; the rest of
+.I VAR
+is kept verbatim, including the trailing
+.B :
+of
+.BR MANPATH .
+Nothing is exported.
+.TP
+.B df_path_append \fIVAR DIR\fP...
+The same, appending.
+.TP
+.B df_path_dedup \fIVAR\fP
+Remove repeated elements, keeping the first occurrence.
+.TP
+.BR "df_cfg_load env" | all
+Resolve the knobs
+.B MU2EDAQ_DOTFILES_*
+as shell variables, never exported: a non-empty value already set wins, then
+.BR \(ti/.mu2edaq/dotfiles.env ,
+then
+.B $_mu2edaq_rt/generated/env.sh
+.RB ( env )
+or
+.B env.sh
+and
+.B config.sh
+.RB ( all ),
+then the built-in defaults.
+.B env
+resolves
+.BR "PATH_PREPEND PATH_APPEND MANPATH_PREPEND SKIP TRACE"
+(and any knob
+.B dotfiles.env
+sets);
+.B all
+resolves every knob.
+Afterwards every knob in scope is defined (possibly empty).
+.B _mu2edaq_rt
+must be set first; without it the generated files are skipped.
+.B env
+also restarts the
+.B df_trace
+clock.
+.TP
+.B df_frag_pick \fIFILE\fP
+Status 0 if
+.I FILE
+should be sourced: readable regular file, base name (without
+.BR .sh / .bash )
+not in
+.BR SKIP .
+The file to source is returned in
+.BR _df_frag :
+the
+.B .bash
+twin under bash outside posix mode, else
+.IR FILE .
+Drivers must source
+.BR $_df_frag ,
+never the loop variable.
+.TP
+.B df_trace \fILABEL\fP
+With
+.B TRACE=1
+in an interactive shell, print
+.B mu2edaq-dotfiles: trace
+.I ms
+.B ms
+.I LABEL
+(bash 5,
+.BR $EPOCHREALTIME )
+or the label alone (other shells).
+.SH FILES
+.BR \(ti/.mu2edaq/current/lib/core.sh ,
+.BR \(ti/.mu2edaq/dotfiles.env ,
+.BR \(ti/.mu2edaq/current/generated/{env,config}.sh .
+.SH EXAMPLES
+.EX
+_mu2edaq_rt=$HOME/.mu2edaq/current
+\&. "$_mu2edaq_rt/lib/core.sh"
+df_cfg_load all
+echo "$MU2EDAQ_DOTFILES_UPDATE_MODE"
+.EE
+.SH SEE ALSO
+.BR common.sh (3),
+.BR dotfiles.env (5),
+.BR mu2edaq-bootstrap (7)
+.PP
+.B docs/INTERFACES.md
+sections 4 to 6;
+.B docs/rollout/handoff/A0.md
+section 1.1.
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.

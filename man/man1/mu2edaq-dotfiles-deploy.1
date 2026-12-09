@@ -1,0 +1,774 @@
+.TH MU2EDAQ-DOTFILES-DEPLOY 1 "2026-12-09" "mu2edaq-bootstrap 0.9.0" "Mu2e DAQ Manual"
+.SH NAME
+mu2edaq-dotfiles-deploy \- deploy the managed Mu2e DAQ login environment to
+one account or the whole fleet
+.SH SYNOPSIS
+.B mu2edaq-dotfiles-deploy
+.RB [ plan ]
+.I SELECTION
+.RI [ OPTIONS ]
+.br
+.B mu2edaq-dotfiles-deploy
+.BR install | update
+.I SELECTION
+.RB [ \-\-version
+.IR vX.Y.Z ]
+.RB [ \-\-wave
+.IR Wn ]
+.RB [ \-\-dry\-run ]
+.RB [ \-\-resume
+.IR ID ]
+.RI [ OPTIONS ]
+.br
+.B mu2edaq-dotfiles-deploy
+.BR verify | sandbox
+.I SELECTION
+.RI [ OPTIONS ]
+.br
+.B mu2edaq-dotfiles-deploy canary
+.I SELECTION
+.RI [ OPTIONS ]
+.br
+.B mu2edaq-dotfiles-deploy canary \-\-resume
+.I ID
+.B \-\-decision
+.BR go | no\-go | rollback
+.br
+.B mu2edaq-dotfiles-deploy rollback \-\-run
+.I ID
+.RB [ \-\-dry\-run ]
+.RI [ OPTIONS ]
+.br
+.B mu2edaq-dotfiles-deploy uninstall
+.I SELECTION
+.RB [ \-\-restore
+.BR latest | \fIUTC\fP ]
+.RI [ OPTIONS ]
+.br
+.B mu2edaq-dotfiles-deploy
+.BR disable | enable
+.I SELECTION
+.RB [ \-\-host\-only ]
+.RI [ OPTIONS ]
+.br
+.B mu2edaq-dotfiles-deploy ingest
+.RB [ \-\-yes ]
+.RB [ \-\-json ]
+.I RUN_DIR
+.br
+.B mu2edaq-dotfiles-deploy show\-run
+.RB [ \-\-json ]
+.RB [ \-\-runs\-dir
+.IR DIR ]
+.I ID
+.br
+.B mu2edaq-dotfiles-deploy
+.BR \-h | \-\-help | \-\-version
+.SH DESCRIPTION
+.B mu2edaq-dotfiles-deploy
+installs, updates, verifies, rolls back and switches off the managed login
+environment
+(mu2edaq-bootstrap) on the DAQ group accounts of the Mu2e DAQ cluster.
+It runs on an operator laptop or an operator host, from a checkout of
+mu2edaq-bootstrap,
+with a valid Kerberos ticket of the operator.
+Every remote session is
+.B ssh \-F
+.I <run>/ssh_config
+.RB [ \-J
+.IR jump_user@jump ]
+.I login@host
+.B \(aqexec /bin/sh \-s\(aq
+with a POSIX sh payload on stdin; no login shell is ever started on a target,
+and no Python
+runs there.
+On the account the payload runs that account's own
+.BR mu2edaq-dotfiles (1).
+.PP
+The launcher
+.B bin/mu2edaq-dotfiles-deploy
+(bash) runs
+.B python \-m mu2edaq_bootstrap.deploy
+with
+.B <repo>/venv/bin/python
+when it exists, else
+.B python3
+from
+.BR PATH ,
+with
+.B <repo>/src
+prepended to
+.BR PYTHONPATH ;
+symlinks to the launcher are resolved to find
+.BR <repo> .
+It exits 3 when no Python 3.9 or later with PyYAML is available.
+.SS Subcommands
+.TP
+.B plan
+The default; read-only.
+Preflight (Kerberos ticket with at least
+.B min_ticket_minutes
+left; the release tag from
+.BR "git ls\-remote" ,
+whose commit must equal the local checkout's tag,
+.BR E_TAG_MISMATCH ;
+the trust list
+.B config/release\-signers.fpr
+of the checkout), discovery (one probe round per access attempt), home
+domains, and the plan
+table.
+A failed preflight exits 3 before a run directory exists.
+.TP
+.B install
+Plan, confirm (unless
+.BR \-\-yes ),
+then per home domain, one domain step at a time: the staged
+.B status
+on the primary (already at the target version without drift:
+.BR current ,
+nothing sent; drift with
+.BR "on_drift abort" :
+blocked); the install session in the access mode that answered; the post-state
+status and
+.B verify
+of the primary; then
+.B verify.sh
+on every other member (same
+.B home\-id
+and release id, and the non-interactive shells as sshd and scp start them must
+exit 0 with zero
+bytes,
+.BR E_RC_SYNTAX ).
+A member that does not see the primary's marker is split into its own domain
+and installed (at
+most 3 split rounds, then
+.BR W_HOME_ID_CONFLICT ).
+With an installed release on the account, that release's
+.B mu2edaq-dotfiles install \-\-source ~/.mu2edaq/bootstrap \-\-version
+.I V
+verifies and installs the candidate; without one (a first install) the clone's
+own tool runs, and
+a clone whose work tree is not clean is refused (exit 4,
+.BR E_CLONE_BROKEN ).
+.TP
+.B update
+As
+.BR install ,
+for targets that already have an install (others:
+.BR W_NOT_INSTALLED ,
+skipped).
+.TP
+.B verify
+Read-only: every in-scope target's staged status, the installed
+.B verify
+and the non-interactive shells
+.RB ( "bash \-c true"
+with
+.B SSH_CLIENT
+set,
+.BR "bash \-l \-c true" ,
+.BR "sh \-l \-c true" ,
+.BR "tcsh \-c true" ).
+.TP
+.B sandbox
+Install into a throwaway home on every target
+.RB ( "HOME=$SBX install \-\-home $SBX \-\-no\-packages" ),
+.BR verify ,
+smoke logins
+.RB ( "bash \-l \-i" ,
+.BR "sh \-l" ,
+.B tcsh \-l
+where installed,
+.BR "bash \-c true" ;
+20 s each, with
+.BR MU2EDAQ_DOTFILES_NO_NETWORK=1 ),
+then uninstall the sandbox.
+The sha256 of the real home's managed paths is compared before and after; a
+difference is
+.BR E_SANDBOX_LEAK .
+.TP
+.B canary
+Install and verify, write
+.BR canary.json ,
+print the canary checklist (DESIGN C.6), then read
+.BR go ,
+.B no\-go
+or
+.B rollback
+on a terminal, or exit 5
+.RB ( paused ).
+With failures it exits 2 at once, still paused, so a rollback stays possible.
+.B canary \-\-resume
+.I ID
+.B \-\-decision
+.I D
+continues: exit 0
+.RB ( go ),
+4
+.RB ( no\-go ),
+or the rollback's status.
+.TP
+.B rollback \-\-run \fIID\fP
+Walk the journal of run
+.I ID
+backwards (only
+.B step=install, outcome=installed
+records, newest first).
+Per target, in the access mode the install used:
+.B install \-\-version
+.I <before>
+.B \-\-allow\-downgrade \-\-on\-drift backup
+when the target had a release before; else
+.B uninstall \-\-restore
+.I <the backup set this run's install wrote>
+(or
+.B \-\-restore latest
+when legacy files were displaced but the set is unknown).
+A development install before the run is
+.B E_ROLLBACK_MANUAL
+(on the host:
+.B mu2edaq-dotfiles rollback \-\-to
+.IR ID ).
+.TP
+.B uninstall
+Per home domain:
+.B mu2edaq-dotfiles uninstall
+.RB [ \-\-restore " latest|" \fIUTC\fP ].
+.B latest
+is the tool's definition: the legacy files over all backup sets.
+A home without backups is uninstalled without a restore.
+.TP
+.BR disable ", " enable
+Create or remove
+.B ~/.mu2edaq/disable
+(with
+.BR \-\-host\-only :
+.BR disable.<shorthost> ).
+No discovery and no release are needed: an emergency must not depend on GitHub.
+One root session per host whose class has a root path
+.RB ( runuser ,
+no rc file read; on mu2e-mgr-01 this covers MC-2 through the NFS home);
+elsewhere, or when root
+is refused, one login session per account whose remote command is
+.BR "exec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 /bin/sh \-s" ,
+which triggers the bash stub's out-of-band switch and parses in every login
+shell, tcsh included.
+.TP
+.B ingest \fIRUN_DIR\fP
+Continue a
+.B \-\-print\-commands
+run with the outputs of its
+.BR commands.sh .
+.B ingest
+re-runs the deploy logic from the start and answers the recorded rounds from
+their outputs, so
+its decisions equal those of a direct run.
+.TP
+.B show\-run \fIID\fP
+Show a run's plan, progress and outcome
+.RB ( \-\-json :
+.BR mu2edaq-bootstrap/show-run/1 ).
+.SS Access
+Root fallback happens only after
+.B auth_denied
+(or the reserved payload codes 103 and 104 on the root path), never after a
+timeout or a dead jump
+host.
+The per-class order comes from
+.B access_order
+(for example
+.B mgr: [login, root]
+and
+.BR "mc1\-worker: [login, root]" ;
+.B [login]
+for the other classes).
+.SS Home domains
+Targets of one account whose home is the same directory form one domain; one
+install on the
+primary covers them all.
+Keys:
+.B marker:<uuid>
+(a valid
+.BR state/home\-id )
+and
+.BR fs:<owner>:<inode>:<basename> ,
+the owner being the NFS server (resolved to its inventory FQDN) or the host
+itself.
+The primary is the NFS server if it is a member, else the best-ranked class
+.RB ( "mgr mc2 mc1\-worker mc1\-console gateway mc1\-gateway teststand" ),
+then the name.
+.SH OPTIONS
+.SS Configuration
+.TP
+.BI \-\-config " FILE"
+YAML settings file, highest YAML precedence.
+.TP
+.BI \-\-env\-file " FILE"
+dotenv file, highest dotenv precedence.
+.TP
+.BI \-\-inventory " FILE"
+The mu2edaq-cluster-tools inventory
+.BR mu2e_daq.yaml .
+.TP
+.BI \-\-inventory\-override " FILE"
+Extra inventory override file (repeatable), applied after
+.BR config/inventory\-overrides.yaml .
+.TP
+.BI \-\-checkout " DIR"
+Release source checkout (default: this repository): tags,
+.B git archive
+of the payload tree, and
+.BR config/release\-signers.fpr .
+.TP
+.BI \-\-runs\-dir " DIR"
+Directory of the run directories (default
+.BR <repo>/runs ,
+git-ignored).
+The path must not contain spaces or shell metacharacters: OpenSSH pastes
+.B \-F
+.I <path>
+unquoted into the jump's ProxyCommand.
+.TP
+.B \-\-show\-config
+Print every setting with its value and origin, then exit.
+.SS Target selection
+Every option takes a comma-separated list of terms and may be repeated.
+Terms: literal, glob
+.RB ( * " " ? " " [...] ),
+numeric range
+.B {N..M}
+(zero-padded when a bound has a leading zero), alternation
+.BR {a,b} .
+Matching is case-insensitive; in group names spaces,
+.B _
+and
+.B \-
+are equal.
+Every term must match something (else exit 64 with suggestions).
+Accounts must be chosen explicitly.
+.TP
+.BI \-\-hosts " TERMS"
+Hosts, by FQDN or short name.
+.TP
+.BI \-\-groups " TERMS"
+Inventory groups
+.RB ( "Farm MC1" ,
+.BR Tracker ,
+\&...).
+.TP
+.BI \-\-host\-class " TERMS"
+Host classes:
+.BR mgr ,
+.BR mc2 ,
+.BR mc1\-worker ,
+.BR mc1\-console ,
+.BR gateway ,
+.BR mc1\-gateway ,
+.BR teststand .
+.TP
+.BI \-\-accounts " TERMS"
+Accounts of
+.BR config/accounts.yaml .
+.TP
+.B \-\-all\-accounts
+Every managed account.
+.TP
+.BI \-\-targets " ACCT@HOST"
+Explicit pairs; not combinable with the host and account options.
+.TP
+.BR \-\-exclude\-hosts ", " \-\-exclude\-groups ", " \-\-exclude\-host\-class ", " \-\-exclude\-accounts ", " \-\-exclude\-targets
+Remove what the term matches; applied last.
+.SS Local modes
+.TP
+.B \-\-local
+This host, the current account, no ssh.
+.TP
+.BI \-\-local\-accounts " TERMS"
+This host as root; these accounts through
+.BR runuser .
+.SS Access and concurrency
+.TP
+.BR \-\-access " auto|login|root"
+Access mode (default
+.BR auto :
+the class's
+.BR access_order ).
+.TP
+.BI \-\-jump\-user " ACCOUNT"
+Account for every jump hop; beats
+.BR jump_users .
+.TP
+.BI \-\-connect\-timeout " S"
+ssh ConnectTimeout (default 15).
+.TP
+.BI \-\-command\-timeout " S"
+Seconds for every session; replaces the per-kind timeouts (probe 60, install
+900, verify 60).
+.TP
+.BI \-\-parallel " N"
+Sessions at once (default 12).
+.TP
+.BI \-\-per\-jump " N"
+Sessions through one jump host (default 4, at most 8).
+.TP
+.BI \-\-per\-host " N"
+Sessions to one host (default 2).
+.SS Run control
+.TP
+.B \-\-yes
+Do not ask for confirmation.
+.TP
+.B \-\-json
+One JSON object on stdout
+.RB ( mu2edaq-bootstrap/deploy-result/1 );
+text on stderr.
+.TP
+.B \-\-print\-commands
+Write
+.B <run>/commands.sh
+for each round and print one line
+.B ! bash
+.I <run>/commands.sh
+(exit 5); then run it from a shell holding the ticket and continue with
+.BR ingest .
+.TP
+.BI \-\-wave " LABEL"
+Wave label
+.RB ( [A\-Za\-z0\-9_]{1,16} ,
+for example
+.BR W1 ),
+recorded in the run id and the journal.
+.TP
+.B \-\-dry\-run
+No change: stage the release and run
+.B install \-\-dry\-run
+remotely
+.RB ( install ", " update ", " canary ", " rollback ", " uninstall ", " disable ", " enable ).
+.TP
+.BI \-\-resume " ID"
+Continue run
+.I ID
+with the same targets and release
+.RB ( install ", " update ", " canary ).
+.TP
+.BR \-\-decision " go|no\-go|rollback"
+With
+.BR "canary \-\-resume" .
+.TP
+.BI \-\-run " ID"
+.RB ( rollback )
+The run to roll back.
+.TP
+.BR \-\-restore " latest|" \fIUTC\fP
+.RB ( uninstall )
+Restore a backup after the uninstall.
+.TP
+.B \-\-host\-only
+.RB ( disable ", " enable )
+.B ~/.mu2edaq/disable.<shorthost>
+on the selected hosts only, instead of
+.B ~/.mu2edaq/disable
+(every host that shares the home).
+.SS Release
+.TP
+.BI \-\-version " vX.Y.Z"
+Release tag (default: the latest strict tag of
+.BR repo_url ).
+.TP
+.BR \-\-transport " auto|git|bundle"
+.B git
+clones or fetches from GitHub on the target;
+.B bundle
+ships a git bundle with every strict tag;
+.B auto
+uses the bundle for a host whose probe could not reach the repository.
+.TP
+.BR \-\-on\-drift " abort|backup|keep"
+Policy for drifted managed files, passed to the tool (default from
+.BR config/fleet.yaml :
+.BR abort ).
+.SH SETTINGS
+Precedence: command line >
+.B MU2EDAQ_DOTFILES_*
+environment >
+.B .env
+.RB ( \-\-env\-file ,
+.BR <repo>/.env ,
+.BR ~/.config/mu2edaq/bootstrap/.env )
+> YAML
+.RB ( \-\-config ,
+.BR ~/.config/mu2edaq/bootstrap/fleet.yaml ,
+.BR <repo>/config/fleet.yaml )
+> built-in default.
+In
+.B .env
+files only
+.B MU2EDAQ_DOTFILES_*
+keys are read; an empty value counts as unset.
+Lists are
+.B a,b,c
+or
+.BR "[a, b]" ;
+mappings
+.B k=v,k=v
+or
+.BR "{mgr: [login, root]}" .
+The setting, its YAML key and its environment variable:
+.TP
+.BR repo_url " (" repo_url ", " MU2EDAQ_DOTFILES_REPO_URL )
+Release repository.
+.TP
+.BR probe_accounts " (" probe_accounts ", " MU2EDAQ_DOTFILES_PROBE_ACCOUNTS )
+Accounts discovery logs in as first
+.RB ( "mu2edaq, mu2eshift" ).
+.TP
+.BR access ", " access_order ", " jump_user ", " jump_users
+YAML keys of the same names;
+.BR MU2EDAQ_DOTFILES_ACCESS ,
+.BR _ACCESS_ORDER ,
+.BR _JUMP_USER ,
+.BR _JUMP_USERS .
+.TP
+.BR parallel ", " per_jump ", " per_host ", " per_domain
+YAML
+.BR limits.total ,
+.BR limits.per_jump ,
+.BR limits.per_host ,
+.BR limits.per_domain ;
+.BR MU2EDAQ_DOTFILES_PARALLEL ,
+.BR _PER_JUMP ,
+.BR _PER_HOST ,
+.BR _PER_DOMAIN .
+.TP
+.BR connect_timeout ", " probe_timeout ", " install_timeout ", " verify_timeout
+YAML
+.BR timeouts.connect ,
+.BR timeouts.probe ,
+.BR timeouts.install ,
+.BR timeouts.verify ;
+.BR MU2EDAQ_DOTFILES_CONNECT_TIMEOUT
+and so on.
+.TP
+.BR command_timeout ", " min_ticket_minutes ", " transport ", " on_drift ", " control_dir
+YAML keys of the same names;
+.BR MU2EDAQ_DOTFILES_COMMAND_TIMEOUT ,
+.BR _MIN_TICKET_MINUTES ,
+.BR _TRANSPORT ,
+.BR _ON_DRIFT ,
+.B _CONTROL_DIR
+(ControlPath directory of the jump-host masters, default
+.BR ~/.cache/mu2edaq\-bootstrap/cm ).
+.TP
+.BR report_checks ", " report_fail_on
+The report's settings (YAML
+.BR report.checks ,
+.BR report.fail_on );
+shown by
+.BR \-\-show\-config ,
+not used by deploy.
+.TP
+.BR checkout ", " runs_dir ", " lock_retries ", " lock_retry_delay
+Deploy-only:
+.BR MU2EDAQ_DOTFILES_CHECKOUT ,
+.BR _RUNS_DIR ,
+.B _LOCK_RETRIES
+(3) and
+.B _LOCK_RETRY_DELAY
+(15 s): a held install lock is re-checked this often before the target is
+blocked
+.RB ( E_LOCK_HELD ).
+Meant for the environment,
+.B .env
+or the command line, not the shared
+.BR config/fleet.yaml .
+.PP
+A run stores a snapshot of every setting in
+.BR meta.json ;
+.BR \-\-resume ,
+.B ingest
+and
+.B rollback
+act with the settings of the original run.
+.SH FILES
+.TP
+.B <runs_dir>/<id>/
+One run, mode 0700, files 0600.
+The id is
+.B <UTCcompact>\-<command>[\-<wave>]\-<4 hex>
+(for example
+.BR 20261208T150405Z\-install\-W1\-3fa2 )
+and is also the
+.B \-\-deploy\-run
+recorded in each account's
+.B INSTALLED.*
+and
+.BR history.log .
+.TP
+.B meta.json
+.BR mu2edaq-bootstrap/run-meta/1 :
+command, selection, settings, release, trust list, run options.
+.TP
+.B plan.json
+.BR mu2edaq-bootstrap/plan/1 :
+targets, domains, release.
+.TP
+.B journal.jsonl
+Append-only, one JSON object per line with
+.BR seq ,
+.B t
+and
+.B event
+.RB ( "run preflight session discovery plan confirm step decision end" ).
+A
+.B step
+record names
+.B step
+.RB ( "pre\-state install member\-verify split verify sandbox uninstall rollback disable enable" ),
+the target, outcome, code, the access attempts and the
+.B before
+and
+.B after
+states.
+.TP
+.B ssh_config
+The per-run ssh configuration (GSSAPI only, no delegation, ControlMaster on
+jump hosts,
+.BR "LogLevel INFO" ).
+.TP
+.BR tree.tar.gz ", " tree\-bundle.tar.gz
+The payload tree
+.RB ( "git archive <tag> VERSION runtime home ssh config keys" ),
+and with the bundle transport the bundle tree.
+.TP
+.B rounds/<NN>\-<name>/
+One directory per round:
+.B tasks.json
+and
+.BR out/<i>.{stdout,stderr,rc,secs,timedout} .
+.TP
+.BR commands.sh ", " result.json ", " canary.json
+Print-mode commands; the result
+.RB ( mu2edaq-bootstrap/deploy-result/1 ,
+also the
+.B \-\-json
+output); the canary pause state and decision.
+.TP
+.B config/fleet.yaml
+Shared defaults; see
+.BR fleet.yaml (5).
+.TP
+.B config/inventory\-overrides.yaml
+Layered over the cluster-tools inventory; see
+.BR inventory\-overrides.yaml (5).
+.TP
+.B config/release\-signers.fpr
+The trust list passed to every first install as
+.BR \-\-trust\-fingerprint .
+.SH ENVIRONMENT
+.TP
+.B MU2EDAQ_DOTFILES_INVENTORY
+Inventory file when
+.B \-\-inventory
+is not given (environment only, not read from
+.BR .env ).
+Then
+.B ../mu2edaq\-cluster\-tools/config/mu2e_daq.yaml
+next to the checkout, then
+.BR ~/.local/share/mu2edaq\-cluster\-tools/config/mu2e_daq.yaml .
+.TP
+.B MU2EDAQ_DOTFILES_<SETTING>
+See
+.BR SETTINGS .
+.TP
+.B KRB5CCNAME
+The operator's Kerberos cache (preflight:
+.BR "klist \-s" ).
+.SH EXIT STATUS
+.TP
+.B 0
+Every target at the target version, or the operation done everywhere.
+.TP
+.B 1
+Some targets blocked, skipped or with a warning code.
+.TP
+.B 2
+Failures (a run with a failure is 2 even if others are blocked).
+.TP
+.B 3
+Precondition failed, before a run directory exists (also: the launcher found
+no usable Python).
+.TP
+.B 4
+Aborted: declined, interrupted, canary
+.BR no\-go .
+.TP
+.B 5
+Waiting for the operator:
+.B \-\-print\-commands
+printed its
+.B ! bash
+line, or a canary paused for a decision.
+.TP
+.B 64
+Usage.
+.PP
+Target statuses in
+.B result.json
+and
+.BR show\-run :
+.BR "in\-scope blocked skipped absent current installed would\-install failed verified passed" ,
+.BR "uninstalled rolled\-back disabled enabled would\-rollback would\-disable would\-enable" .
+Deploy-local codes (never in a status or report document):
+.BR "E_DOWNGRADE E_LOCK_HELD E_SANDBOX_LEAK E_ROLLBACK_MANUAL E_SWITCH_FAILED E_NOT_PROCESSED" ,
+.BR "E_PRECONDITION E_PAYLOAD E_NETWORK E_TICKET E_CHECKOUT E_CONFIG E_INVENTORY E_SSH_CONFIG" ,
+.BR "E_REPLAY W_VERSION" .
+.SH EXAMPLES
+Plan, then install one wave:
+.PP
+.EX
+kinit you@FNAL.GOV
+bin/mu2edaq-dotfiles-deploy plan \-\-host\-class mc1\-worker \e
+    \-\-hosts \(aqmu2e\-mc1\-worker\-{02..16}\(aq \-\-all\-accounts
+bin/mu2edaq-dotfiles-deploy install \-\-dry\-run \-\-wave W1 \e
+    \-\-hosts \(aqmu2e\-mc1\-worker\-{02..16}\(aq \-\-all\-accounts
+bin/mu2edaq-dotfiles-deploy install \-\-wave W1 \-\-version v0.9.0 \e
+    \-\-hosts \(aqmu2e\-mc1\-worker\-{02..16}\(aq \-\-all\-accounts
+.EE
+.PP
+Print mode, from a host without direct ssh to the targets:
+.PP
+.EX
+bin/mu2edaq-dotfiles-deploy install \-\-print\-commands \e
+    \-\-targets mu2eextmon@mu2e\-mgr\-01
+! bash runs/20261209T101500Z\-install\-1a2b/commands.sh
+bin/mu2edaq-dotfiles-deploy ingest runs/20261209T101500Z\-install\-1a2b
+.EE
+.PP
+Canary, decision, rollback, emergency switch:
+.PP
+.EX
+bin/mu2edaq-dotfiles-deploy canary \-\-targets mu2eextmon@mu2e\-mgr\-01
+bin/mu2edaq-dotfiles-deploy canary \-\-resume ID \-\-decision go
+bin/mu2edaq-dotfiles-deploy rollback \-\-run ID \-\-yes
+bin/mu2edaq-dotfiles-deploy disable \-\-hosts mu2e\-mgr\-01 \-\-accounts mu2eshift
+.EE
+.SH SEE ALSO
+.BR mu2edaq-bootstrap (7),
+.BR mu2edaq-dotfiles (1),
+.BR mu2edaq-dotfiles-report (1),
+.BR fleet.yaml (5),
+.BR inventory\-overrides.yaml (5),
+.BR accounts.yaml (5),
+.BR host\-classes.yaml (5),
+.BR mu2edaq_bootstrap (3),
+.BR ssh_config (5),
+.BR runuser (1)
+.PP
+.B docs/OPERATIONS.md
+(fleet runbook),
+.B docs/INTERFACES.md
+section 14,
+.B docs/DESIGN.md
+C.1.
+.SH AUTHOR
+Andrew Norman, Mu2e DAQ Group, Fermi National Accelerator Laboratory.
