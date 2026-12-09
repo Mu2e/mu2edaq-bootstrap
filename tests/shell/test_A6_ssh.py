@@ -143,10 +143,26 @@ def test_missing_local_file_and_dangling_release_are_harmless(tmp_path):
     assert a6.ssh_g(SSH, home / ".ssh" / "config", "calo-01", home).options["hostname"] == "calo-01"
 
 
+def _group_writable_config_accepted(tmp_path):
+    """True when this OpenSSH accepts a group-writable config: Debian/Ubuntu carry a patch
+    (user-group-modes) that allows it when the file's group is the user's private group with no
+    other member. EL (the targets) and macOS refuse it."""
+    probe = tmp_path / "gw-probe.conf"
+    probe.write_text("Host *\n  User probe\n")
+    os.chmod(str(probe), 0o664)
+    res = subprocess.run([SSH, "-G", "-F", str(probe), "probe.invalid", "true"], capture_output=True,
+                         stdin=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
+    return res.returncode == 0
+
+
 def test_group_writable_release_config_is_fatal(tmp_path):
     """ssh refuses an included file that is group- or world-writable ("Bad owner or permissions"),
     which would break every ssh of the account: the installer must write the release's
     ssh/config with mode 0644 whatever the umask (EL user-private groups use umask 002)."""
+    if _group_writable_config_accepted(tmp_path):
+        pytest.skip("this OpenSSH accepts a group-writable config whose group is the user's private group "
+                    "(Debian/Ubuntu user-group-modes patch); EL and macOS refuse it, which is what this "
+                    "test pins")
     home = a6.make_ssh_home(tmp_path, "mc2")
     target = (home / ".mu2edaq" / "current" / "ssh" / "config").resolve()
     os.chmod(str(target), 0o664)
