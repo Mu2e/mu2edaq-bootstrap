@@ -4,6 +4,7 @@ update, the plan's blockers, the install lock and a failing install."""
 
 import hashlib
 import json
+import shutil
 import sys
 from pathlib import Path
 
@@ -12,6 +13,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "fixtures" / "C"))
 import cfleet  # noqa: E402
 from helpers.fleet import on_host_env  # noqa: E402
+from mu2edaq_bootstrap.deploy import OOB_REMOTE_COMMAND as OOB  # noqa: E402
 
 pytestmark = [pytest.mark.shell, pytest.mark.slow]
 
@@ -135,7 +137,7 @@ def test_disable_through_the_root_path_and_the_out_of_band_login(fleet):
     for host, account in ((MGR, "mu2etrk"), (W16, "mu2etem"), (DCS, "mu2edcs")):
         assert (fleet.home(host, account) / ".mu2edaq" / "disable").exists()
     calls = fleet.ssh_calls()
-    oob = [c for c in calls if "MU2EDAQ_DOTFILES_DISABLE=1 exec /bin/sh -s" in c["argv"]]
+    oob = [c for c in calls if OOB in c["argv"]]
     assert len(oob) == 1 and "mu2edcs@%s" % DCS in oob[0]["argv"]
     assert all("MU2EDAQ_DOTFILES_DISABLE=1" not in " ".join(c["argv"]) for c in calls if c not in oob)
     assert fleet.journal(fleet.last_run())[1]["event"] == "preflight"
@@ -148,6 +150,28 @@ def test_disable_through_the_root_path_and_the_out_of_band_login(fleet):
     host_only = fleet.deploy("disable", "--yes", "--host-only", "--targets", "mu2etem@mu2e-mc1-worker-16")
     assert host_only.rc == 0, host_only
     assert (fleet.home(W16, "mu2etem") / ".mu2edaq" / "disable.mu2e-mc1-worker-16").exists()
+
+
+def test_out_of_band_login_works_for_a_tcsh_account(tmp_path):
+    """sshd hands the remote command to the account's login shell: the out-of-band switch must parse in tcsh too
+    (a POSIX 'VAR=value exec ...' prefix is 'Command not found' there, and the payload would never run)."""
+    tcsh = shutil.which("tcsh")
+    if tcsh is None:
+        pytest.skip("tcsh is not installed")
+    assert "MU2EDAQ_DOTFILES_DISABLE=1" in OOB  # what the bash stub's BASH_EXECUTION_STRING switch looks for
+    hosts = dict(cfleet.BASE_HOSTS)
+    hosts[DCS] = {"fs": dict(cfleet.NFS_HOME), "accounts": {"mu2edcs": {"uid": 47002, "shell": tcsh}}}
+    fleet = cfleet.CFleet(tmp_path, hosts=hosts)
+    try:
+        result = fleet.deploy("disable", "--yes", "--targets", "mu2edcs@mu2e-dcs-01")
+        assert result.rc == 0, result
+        target = by_target(fleet)["mu2edcs@%s" % DCS]
+        assert (target["status"], target["access"]) == ("disabled", "login+oob")
+        assert (fleet.home(DCS, "mu2edcs") / ".mu2edaq" / "disable").exists()
+        (call,) = [c for c in fleet.ssh_calls() if OOB in c["argv"]]
+        assert "mu2edcs@%s" % DCS in call["argv"]
+    finally:
+        fleet.close()
 
 
 def test_uninstall_restores_the_latest_backup(fleet):

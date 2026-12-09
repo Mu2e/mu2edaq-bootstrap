@@ -95,8 +95,8 @@ class SessionSpec:
     :ivar tree: ``None``, ``"plain"`` or ``"bundle"``: which staged tree the payload carries.
     :ivar timeout: seconds for the whole session; ``account_timeout``: remote ``timeout`` per account.
     :ivar domain: home domain id for the executor's ``per_domain`` cap (mutating sessions only).
-    :ivar remote_cmd: the ssh remote command (``exec /bin/sh -s``; the disable/enable login fallback prefixes
-        the stubs' out-of-band switch ``MU2EDAQ_DOTFILES_DISABLE=1``).
+    :ivar remote_cmd: the ssh remote command (``exec /bin/sh -s``; the disable/enable login fallback uses
+        ``deploy.OOB_REMOTE_COMMAND``, which carries the stubs' out-of-band switch ``MU2EDAQ_DOTFILES_DISABLE=1``).
     :ivar local: run ``/bin/sh -s`` on this host instead of ssh (``--local`` modes).
     :ivar meta: caller data, journaled with the session (target, step ...).
     """

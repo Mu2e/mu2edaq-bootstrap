@@ -74,7 +74,13 @@ SUBCOMMANDS = ("plan", "install", "update", "verify", "sandbox", "canary", "roll
 INSTALL_LIKE = ("install", "update", "canary")
 NEEDS_RELEASE = ("plan", "install", "update", "canary", "verify", "sandbox", "uninstall")
 TREE_PATHS = ("VERSION", "runtime", "home", "ssh", "config", "keys")
-OOB_REMOTE_COMMAND = "MU2EDAQ_DOTFILES_DISABLE=1 exec /bin/sh -s"
+#: Remote command of the disable/enable login fallback: the stubs' out-of-band switch (INTERFACES 3: bash's
+#: BASH_EXECUTION_STRING contains MU2EDAQ_DOTFILES_DISABLE=1), written through env(1) so that every login shell
+#: parses it; csh and tcsh reject the POSIX "VAR=value command" prefix ("Command not found"), and the payload
+#: would never run for an account whose login shell is tcsh.
+OOB_REMOTE_COMMAND = "exec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 /bin/sh -s"
+#: The same switch for a person at a terminal (any login shell; the kill switch then holds for the new bash -l).
+OOB_LOGIN_HINT = "ssh -t %s@%s 'exec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 bash -l'"
 STATUS_SCHEMA = "mu2edaq-dotfiles/status/1"
 _FPR_RE = re.compile(r"[0-9A-Fa-f]{40}")
 _UTC_RE = re.compile(r"[0-9]{8}T[0-9]{6}Z")
@@ -1891,8 +1897,7 @@ def _op_switch(ctx: Ctx) -> None:
         else:
             for target in by_host[fqdn]:
                 ctx.results[target.key].set("blocked", "E_UNREACHABLE", "no access path; use the out-of-band switch: "
-                                            "ssh -t %s@%s 'MU2EDAQ_DOTFILES_DISABLE=1 exec bash -l'"
-                                            % (target.account, fqdn))
+                                            + OOB_LOGIN_HINT % (target.account, fqdn))
     sessions = ctx.runner.run_round(action, root_specs)
     for (fqdn, login_ok), session in zip(root_hosts, sessions):
         for target in by_host[fqdn]:
