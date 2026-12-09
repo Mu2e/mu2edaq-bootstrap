@@ -405,12 +405,13 @@ _COMMANDS_HEAD = r"""#!/usr/bin/env bash
 # mu2edaq-dotfiles-deploy @VERSION@: the sessions of run @RUN@, round @ROUND@ (@COUNT@ sessions).
 # Generated; do not edit. Run it as printed:   bash @SELF@
 # then continue the run:                     mu2edaq-dotfiles-deploy ingest @RUNDIR@
-# Limits: @PER_JUMP@ sessions at a time through one jump host (xargs -P), @PER_HOST@ per host (slot
-# directories), @TOTAL@ in all. Each session has a watchdog; its exit status is written last.
+# Limits: @PER_JUMP@ sessions at a time through one jump host (xargs -P), @PER_HOST@ per host and
+# @TOTAL@ in all (slot directories). Each session has a watchdog; its exit status is written last.
 set -u
 run_dir=@RUNDIR_Q@
 round=@ROUND_Q@
 per_host=@PER_HOST@
+total=@TOTAL@
 cd "$run_dir" || exit 3
 d=rounds/$round
 
@@ -424,6 +425,20 @@ task() {
 one() {
     i=$1
     task "$i" || { echo "commands.sh: no task $i" >&2; return 1; }
+    # One of the $total slots of the whole round first: the groups run side by side, so their
+    # xargs widths alone do not bound the total.
+    tslot=
+    while :; do
+        n=1
+        while [ "$n" -le "$total" ]; do
+            if mkdir "$d/slots/total.$n" 2>/dev/null; then
+                tslot=$d/slots/total.$n
+                break 2
+            fi
+            n=$((n + 1))
+        done
+        sleep 0.2
+    done
     slot=
     if [ -n "$host" ]; then
         while :; do
@@ -460,6 +475,7 @@ one() {
     printf '%s\n' "$((SECONDS - start))" >"$d/out/$i.secs"
     printf '%s\n' "$rc" >"$d/out/$i.rc.tmp" && mv -f "$d/out/$i.rc.tmp" "$d/out/$i.rc"
     [ -z "$slot" ] || rmdir "$slot"
+    rmdir "$tslot"
     printf 'commands.sh: %s %s rc=%s\n' "$i" "$label" "$rc" >&2
 }
 
