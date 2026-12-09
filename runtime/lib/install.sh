@@ -563,12 +563,11 @@ df_latest_tag() {
   printf '%s\n' "$_df_lt_best"
 }
 
-# df_build_pinned SOURCE_TREE: write $df_tmp/pinned.fpr (INTERFACES 11): state/trust-pinned
-# plus --trust-fingerprint; for a first install without either, the --source tree's
-# config/release-signers.fpr, unless that tree is the account's own clone ~/.mu2edaq/bootstrap:
-# the clone holds the candidate, and a pinned list taken from the candidate is never used (deploy
-# runs "current/bin/mu2edaq-dotfiles install --source ~/.mu2edaq/bootstrap --version V").
-# Sets df_pinned_from.
+# df_build_pinned: write $df_tmp/pinned.fpr (INTERFACES 11): state/trust-pinned plus every
+# --trust-fingerprint. Nothing else: a signed (--version) install verifies the tag in a clone,
+# which holds the candidate, so a list read from it (--source DIR/config/release-signers.fpr)
+# would let the candidate choose its own trust (INTERFACES 17.1 OD-1). A first install needs
+# --trust-fingerprint; deploy passes its checkout's list that way. Sets df_pinned_from.
 df_build_pinned() {
   df_pinned=$df_tmp/pinned.fpr
   : >"$df_pinned"
@@ -580,14 +579,6 @@ df_build_pinned() {
   if [ -n "${opt_fprs:-}" ]; then
     printf '%s' "$opt_fprs" >>"$df_pinned"
     df_pinned_from=${df_pinned_from:+$df_pinned_from+}--trust-fingerprint
-  fi
-  if [ ! -s "$df_pinned" ] && [ -n "${1:-}" ] && [ -r "$1/config/release-signers.fpr" ]; then
-    _df_bp_src=$(cd -P "$1" 2>/dev/null && pwd -P) || _df_bp_src=$1
-    _df_bp_clone=$(cd -P "$df_clone_def" 2>/dev/null && pwd -P) || _df_bp_clone=$df_clone_def
-    if [ "$_df_bp_src" != "$_df_bp_clone" ]; then
-      df_fpr_list "$1/config/release-signers.fpr" >>"$df_pinned"
-      df_pinned_from="--source config/release-signers.fpr"
-    fi
   fi
   sort -u "$df_pinned" -o "$df_pinned"
   [ -s "$df_pinned" ]
@@ -601,7 +592,7 @@ df_verify() {
   _df_vf_bin=$df_rt/libexec/mu2edaq-verify-tag
   [ -f "$_df_vf_bin" ] || df_die 4 "verifier missing: $_df_vf_bin"
   command -v gpg >/dev/null 2>&1 || df_die 4 "gpg is missing: signed tags cannot be verified"
-  if ! df_build_pinned "${opt_source:-}"; then
+  if ! df_build_pinned; then
     df_die 6 "no pinned release signers: a first install needs --trust-fingerprint FPR"
   fi
   set -- "$_df_vf_clone" "$_df_vf_tag" --pinned "$df_pinned"

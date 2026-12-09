@@ -538,11 +538,15 @@ def test_dev_install_into_the_real_home_needs_yes(tmp_path):
 def test_tag_install_from_source_repository(tmp_path, a4repo):
     home = h.new_home(tmp_path)
     script = a4repo.path / "runtime" / "bin" / "mu2edaq-dotfiles"
-    r = h.run_df(home, ["install", "--source", str(a4repo.path), "--version", "v0.9.0", "--json", "--no-packages"],
-                 tmp_path, script=script)
+    args = ["install", "--source", str(a4repo.path), "--version", "v0.9.0", "--json", "--no-packages"]
+    # With --version, --source names the clone that holds the candidate: its config/release-signers.fpr is never
+    # a pinned list (INTERFACES 17.1 OD-1), so a first install without --trust-fingerprint is refused.
+    r = h.run_df(home, args, tmp_path, script=script)
+    assert r.rc == 6 and "no pinned release signers" in r.json["error"], r
+    assert not (h.mu(home) / "current").exists()
+    r = h.run_df(home, args + ["--trust-fingerprint", h.TEST_FPR], tmp_path, script=script)
     assert r.rc == 0 and r.json["verified"] is True, r
-    # First-install trust came from the --source tree's config/release-signers.fpr.
-    assert r.json["pinned_from"] == "--source config/release-signers.fpr"
+    assert r.json["pinned_from"] == "--trust-fingerprint"
     assert h.installed_vars(_release(home))["COMMIT"] == a4repo.commit_of("v0.9.0")
 
 
