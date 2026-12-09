@@ -19,8 +19,9 @@
 #                                  ours       FILE:/tmp/krb5cc_<uid>_mu2e_*
 #                                  other      anything else
 #   df_cc_principal CCNAME       Print the default principal of the cache (MIT "Default principal:"
-#                                or Heimdal "Principal:"), or nothing with status 1. klist runs
-#                                under df_timeout KRB_TIMEOUT with KRB5CCNAME=CCNAME, or with
+#                                or Heimdal "Principal:"), or nothing with status 1 (124 when
+#                                klist got no answer). klist runs under df_timeout
+#                                df_krb_cache_to with KRB5CCNAME=CCNAME, or with
 #                                KRB5CCNAME unset when CCNAME is empty: MIT krb5 takes an empty
 #                                KRB5CCNAME for a FILE cache named "", not for the default.
 #   df_is_person PRINCIPAL       Status 0 if PRINCIPAL is <name>@<KRB_REALM> where <name> matches
@@ -80,7 +81,10 @@
 #                                line, never the token). The token never appears in an argv and
 #                                is never written to a file (~/.vault-token included).
 #   df_krb_timeout               Set df_krb_to to the KRB_TIMEOUT knob (a positive integer; 5 when
-#                                unset or invalid) and df_vault_to to VAULT_TIMEOUT (default 3).
+#                                unset or invalid; kinit, a KDC round trip), df_krb_cache_to to
+#                                the bound of the cache- and keytab-only calls (klist, klist -k,
+#                                kdestroy: KRB_TIMEOUT, at most 2 s) and df_vault_to to
+#                                VAULT_TIMEOUT (default 3).
 #   df_tty_session               Set df_tty_sess to this process's terminal session,
 #                                "<sid>.<start>": the session id and the start time (clock ticks
 #                                since boot) of its leader, from /proc (builtins only); empty
@@ -160,6 +164,10 @@ df_pid_is_session_leader() {
 df_krb_timeout() {
   df_krb_to=${MU2EDAQ_DOTFILES_KRB_TIMEOUT:-5}
   case $df_krb_to in '' | *[!0-9]* | 0) df_krb_to=5 ;; esac
+  # Calls that only touch a credential cache or a keytab (klist, klist -k, kdestroy) need no
+  # KDC: at most 2 s, so a hung sssd-kcm costs a login seconds, not KRB_TIMEOUT per call.
+  df_krb_cache_to=$df_krb_to
+  [ "$df_krb_cache_to" -le 2 ] || df_krb_cache_to=2
   df_vault_to=${MU2EDAQ_DOTFILES_VAULT_TIMEOUT:-3}
   case $df_vault_to in '' | *[!0-9]* | 0) df_vault_to=3 ;; esac
   return 0
@@ -244,7 +252,11 @@ df_cc_class() {
 
 df_cc_principal() {
   df_krb_timeout
-  _df_cp_out=$(df_with_cc "${1-}" df_timeout "$df_krb_to" klist </dev/null 2>/dev/null 3>&-) || :
+  _df_cp_rc=0
+  _df_cp_out=$(df_with_cc "${1-}" df_timeout "$df_krb_cache_to" klist </dev/null 2>/dev/null 3>&-) ||
+    _df_cp_rc=$?
+  # A cache that did not answer (a hung KCM) is status 124, so the caller can leave it alone.
+  [ "$_df_cp_rc" -ne 124 ] || return 124
   case $_df_cp_out in
     *"Default principal: "*) _df_cp_p=${_df_cp_out#*Default principal: } ;;
     *"Principal: "*) _df_cp_p=${_df_cp_out#*Principal: } ;;
@@ -324,7 +336,7 @@ _df_keytab_resolve() {
   _df_kt_princ=${MU2EDAQ_DOTFILES_KRB_PRINCIPAL:-}
   if [ -z "$_df_kt_princ" ]; then
     _df_kt_realm=${MU2EDAQ_DOTFILES_KRB_REALM:-FNAL.GOV}
-    _df_kt_out=$(df_timeout "$df_krb_to" klist -k "$_df_kt_path" </dev/null 2>/dev/null 3>&-) || :
+    _df_kt_out=$(df_timeout "$df_krb_cache_to" klist -k "$_df_kt_path" </dev/null 2>/dev/null 3>&-) || :
     # Line by line without a here-document (bash 3.2 backs those with files in /tmp).
     _df_kt_rest=$_df_kt_out$_df_krb_nl
     while [ -n "$_df_kt_rest" ]; do

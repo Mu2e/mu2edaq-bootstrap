@@ -111,7 +111,8 @@ def test_cc_principal_is_bounded(rt, env):
     import time
     t0 = time.monotonic()
     rc, out, err = _lib(["/bin/sh"], rt, 'df_cc_principal %s; echo "rc=$?"' % h.DELEGATED, env)
-    assert out == "rc=1\n" and err == ""
+    # Contract 1.4: a cache that did not answer is status 124 (the session leaves it alone).
+    assert out == "rc=124\n" and err == "", out
     assert time.monotonic() - t0 < (1 if h.has_timeout1() else 5) + 4
 
 

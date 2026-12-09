@@ -132,11 +132,12 @@ _s_bind() {
 # _s_destroy CC: kdestroy a shared or delegated cache (bounded). Any other class is refused.
 _s_destroy() {
   case $(df_cc_class "$1" "$_s_uid") in shared | delegated) ;; *) return 1 ;; esac
-  df_with_cc "$1" df_timeout "$df_krb_to" kdestroy -q </dev/null >/dev/null 2>&1 3>&-
+  [ "${_s_hung:-0}" = 1 ] && return 1
+  df_with_cc "$1" df_timeout "$df_krb_cache_to" kdestroy -q </dev/null >/dev/null 2>&1 3>&-
   _s_rc=$?
   [ "$_s_rc" -eq 0 ] && return 0
   if [ "$_s_rc" -eq 124 ]; then
-    df_emit_note "kdestroy of ${1:-the default cache} got no answer within $df_krb_to s"
+    df_emit_note "kdestroy of ${1:-the default cache} got no answer within $df_krb_cache_to s"
   else
     df_emit_note "kdestroy of ${1:-the default cache} failed (exit $_s_rc)"
   fi
@@ -213,7 +214,21 @@ _s_main() {
     return 0
   fi
 
-  _s_person=$(df_cc_principal "$_s_cc") || _s_person=
+  # The cache's principal decides the delegated, ours and other rows and the "person" purge;
+  # the default KRB_PURGE_SHARED=always never reads it for a shared cache (one klist less in
+  # every such shell, and one wait less on a hung KCM). A cache that did not answer klist is
+  # not destroyed either (_s_destroy).
+  _s_person=
+  _s_hung=0
+  if [ "$_s_cls" != shared ] || [ "${MU2EDAQ_DOTFILES_KRB_PURGE_SHARED:-always}" = person ]; then
+    _s_prc=0
+    _s_person=$(df_cc_principal "$_s_cc") || _s_prc=$?
+    if [ "$_s_prc" -eq 124 ]; then
+      _s_hung=1
+      df_emit_note "${_s_cc:-the default cache} did not answer klist within $df_krb_cache_to s: not destroyed"
+    fi
+    [ "$_s_prc" -eq 0 ] || _s_person=
+  fi
   df_is_person "$_s_person" || _s_person=
   _s_person_destroyed=0
   case $_s_cls in

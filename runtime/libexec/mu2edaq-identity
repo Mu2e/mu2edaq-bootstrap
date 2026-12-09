@@ -174,7 +174,7 @@ _i_drop_vault() {
 }
 
 _i_destroy() {
-  df_with_cc "$1" df_timeout "$df_krb_to" kdestroy -q </dev/null >/dev/null 2>&1 3>&-
+  df_with_cc "$1" df_timeout "$df_krb_cache_to" kdestroy -q </dev/null >/dev/null 2>&1 3>&-
 }
 
 # _i_set_cc NAME: emit KRB5CCNAME=NAME (unset when NAME is empty) and track it.
@@ -213,7 +213,7 @@ _i_drop_identity_cc() {
 _i_klist() {
   _i_kp=
   _i_ke=
-  _i_ko=$(df_with_cc "${1-}" df_timeout "$df_krb_to" klist </dev/null 2>/dev/null 3>&-) || :
+  _i_ko=$(df_with_cc "${1-}" df_timeout "$df_krb_cache_to" klist </dev/null 2>/dev/null 3>&-) || :
   _i_rest=$_i_ko$_i_nl
   while [ -n "$_i_rest" ]; do
     _i_line=${_i_rest%%"$_i_nl"*}
