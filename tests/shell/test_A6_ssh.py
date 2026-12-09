@@ -191,9 +191,6 @@ def test_installed_home_carries_the_managed_ssh_config(installed_home):
     _assert_clean(res, "installed_home")
 
 
-@pytest.mark.xfail(strict=False, reason="tests/helpers/layout.select_ssh_fragments splits the "
-                   "ssh-classes.tsv row on white space; contract 1.1 lists the fragments comma-"
-                   "separated (hand-off request A6-E1)")
 def test_harness_selects_the_fragments_of_the_1_1_table(repo_root):
     names = [p.name for p in layout.select_ssh_fragments(repo_root, "mc2")]
     assert names == [p.name for p in a6.class_fragments("mc2")]

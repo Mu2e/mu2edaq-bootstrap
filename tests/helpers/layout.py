@@ -374,9 +374,10 @@ def select_ssh_fragments(repo_root, ssh_class=DEFAULT_HOST_CLASS):
     """ssh/config.d fragments for an ssh class (INTERFACES section 13), in file-name order.
 
     The list comes from the ``ssh_class`` row of ``runtime/generated/ssh-classes.tsv``
-    (``class fragment...``; a fragment may be named with or without ``.conf``). Without that
-    file every fragment is selected; a file without the row selects none. The default class
-    ``mc2`` is both a host class and the ssh class of ``mgr``/``mc2`` (config/host-classes.yaml).
+    (contract 1.1: ``sshclass<TAB>frag,frag,...``; a fragment may be named with or without
+    ``.conf``), in the listed order, which is the concatenation order. Without that file every
+    fragment is selected; a file without the row selects none. The default class ``mc2`` is both
+    a host class and the ssh class of ``mgr``/``mc2`` (config/host-classes.yaml).
     """
     repo_root = Path(repo_root)
     frag_dir = repo_root / "ssh" / "config.d"
@@ -386,10 +387,12 @@ def select_ssh_fragments(repo_root, ssh_class=DEFAULT_HOST_CLASS):
     table = _tsv_lines(repo_root / "runtime" / "generated" / "ssh-classes.tsv")
     if not table:
         return fragments
+    by_name = {f.name: f for f in fragments}
     for line in table:
         if line and line[0] == ssh_class:
-            names = {w if w.endswith(".conf") else w + ".conf" for w in line[1:]}
-            return [f for f in fragments if f.name in names]
+            names = [n if n.endswith(".conf") else n + ".conf"
+                     for field in line[1:] for n in field.split(",") if n]
+            return [by_name[n] for n in names if n in by_name]
     return []
 
 
@@ -421,6 +424,9 @@ def write_installed(release_dir, values, manifest_sha256=None):
         csh_lines.append("set MU2EDAQ_DF_%s='%s'" % (key, val))
     doc = {"schema": "mu2edaq-dotfiles/installed/1"}
     doc.update({key.lower(): str(values.get(key, "")) for key in INSTALLED_KEYS})
+    for key in ("signer_fpr", "deploy_run"):     # section 9.2: empty is JSON null (D hand-off D-4)
+        if doc[key] == "":
+            doc[key] = None
     doc["manifest_sha256"] = manifest_sha256
     _write_bytes(release_dir / "INSTALLED.sh", ("\n".join(sh_lines) + "\n").encode(), 0o644)
     _write_bytes(release_dir / "INSTALLED.csh", ("\n".join(csh_lines) + "\n").encode(), 0o644)
