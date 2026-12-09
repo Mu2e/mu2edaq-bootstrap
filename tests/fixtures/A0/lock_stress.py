@@ -3,8 +3,9 @@
 
 Each round starts N contender shells on one fresh state directory (by default after planting a
 stale lock: an owner file of a dead pid on this host). Each contender runs, ITERATIONS times:
-``df_lock_acquire install WAIT``, a critical section that must be exclusive (``mkdir CRIT`` must
-succeed; it is held HOLD seconds), ``df_lock_release install``; then prints DONE. A round fails if
+``df_lock_acquire install WAIT``, a critical section that must be exclusive (``ln -s $$ CRIT``
+must succeed, unless the holder it names is dead: killed inside by ``--kill``; it is held HOLD
+seconds), ``df_lock_release install``; then prints DONE. A round fails if
 any contender does not finish with exactly ``DONE`` (``FAIL <status>``, ``VIOLATION``,
 ``RELFAIL``), if a contender outlives the round's deadline, or if anything but the empty state
 directory is left behind. A failing round prints the lock directory and the contenders' output.
@@ -72,9 +73,21 @@ _df_lock_hook() {
 i=0
 while [ $i -lt %(iterations)d ]; do
   df_lock_acquire install %(wait)d || { echo "FAIL $?"; exit 1; }
-  if mkdir "$CRIT" 2>/dev/null; then :; else echo VIOLATION; fi
+  # The critical section is a symlink naming its holder, made exclusively (ln -s fails if it
+  # exists). Finding one is a violation if its holder is alive; a dead holder was killed
+  # inside (--kill) and its lock was rightly broken as stale.
+  if ! ln -s "$$" "$CRIT" 2>/dev/null; then
+    _h=$(readlink "$CRIT" 2>/dev/null)
+    if [ -n "$_h" ] && ! kill -0 "$_h" 2>/dev/null; then
+      echo "$_h" >>"$CRIT.takeover"
+      rm -f "$CRIT"
+      ln -s "$$" "$CRIT" 2>/dev/null || echo "VIOLATION $_h"
+    else
+      echo "VIOLATION ${_h:-?}"
+    fi
+  fi
   sleep %(hold)s
-  rmdir "$CRIT" 2>/dev/null
+  rm -f "$CRIT"
   df_lock_release install || echo RELFAIL
   i=$((i + 1))
 done
@@ -211,6 +224,13 @@ def run_round(args, shell, rnd, host, shim_dir):
                             % (i, procs[i].pid, rc, out, err))
     leftovers = sorted(p.name for p in state.iterdir())
     killed_ok = victim is not None and results[victim][0] == -signal.SIGKILL
+    takeovers = []
+    tk = tmp / "critical.takeover"
+    if tk.exists():
+        takeovers = tk.read_text().split()
+    if takeovers and not (killed_ok and set(takeovers) == {str(procs[victim].pid)}):
+        problems.append("critical section taken over from %s (killed: %s)"
+                        % (takeovers, procs[victim].pid if killed_ok else None))
     if killed_ok:
         # The killed contender may leave what it had in hand: its temporary owner file, its
         # private stale directory, or the lock itself (its own owner file, or none if it died
@@ -226,7 +246,7 @@ def run_round(args, shell, rnd, host, shim_dir):
     if leftovers:
         problems.append("left behind in the state directory: %s" % leftovers)
     record = {"shell": shell, "round": rnd, "seconds": round(duration, 2), "ok": not problems,
-              "killed": victim if killed_ok else None}
+              "killed": victim if killed_ok else None, "takeover": bool(takeovers)}
     if problems:
         record["problems"] = problems
         record["state"] = describe_lock(state)
@@ -305,14 +325,17 @@ def main(argv=None):
                     print("  " + line)
             entry = {"rounds": len(records), "failed": len(bad),
                      "killed": sum(1 for r in records if r["killed"] is not None),
+                     "killed_inside": sum(1 for r in records if r["takeover"]),
                      "seconds_p50": percentile(secs, 0.5), "seconds_p90": percentile(secs, 0.9),
                      "seconds_max": max(secs), "wall": round(time.time() - t0, 1)}
             summary["shells"][shell] = entry
             if not args.json:
-                print("%s: %d rounds, %d failed (%.2f%%), %d with a killed contender; round "
-                      "seconds p50 %.2f p90 %.2f max %.2f; %.0f s"
+                print("%s: %d rounds, %d failed (%.2f%%), %d with a killed contender (%d killed "
+                      "inside the critical section); round seconds p50 %.2f p90 %.2f max %.2f; "
+                      "%.0f s"
                       % (shell, entry["rounds"], entry["failed"],
                          100.0 * entry["failed"] / entry["rounds"], entry["killed"],
+                         entry["killed_inside"],
                          entry["seconds_p50"], entry["seconds_p90"], entry["seconds_max"],
                          entry["wall"]))
             sys.stdout.flush()
