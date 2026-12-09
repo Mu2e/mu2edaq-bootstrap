@@ -235,11 +235,13 @@ def test_print_commands_and_ingest_with_the_real_tool(fleet):
 
 
 def test_report_and_deploy_read_the_same_shared_yaml_without_warnings(fleet):
-    """C-6/D-5 through the real command lines: a --config with both tools' keys warns in neither."""
+    """C-6/D-5 through the real command lines: a --config with both tools' keys warns in neither, and (INTERFACES
+    17.1 OD-10: report.* is part of FLEET_DEFAULTS) deploy's --show-config shows the report's keys too."""
     shared = fleet.tmp / "shared.yaml"
     shared.write_text("report: {checks: [dotfiles, home], fail_on: error}\nlock_retries: 2\nlimits: {total: 6}\n")
     shown = fleet.deploy("--show-config", "--config", str(shared))
     assert shown.rc == 0 and "unknown key" not in shown.out + shown.err, shown
+    assert "report_fail_on" in shown.out and "report.fail_on" in shown.out, shown.out
     proc = subprocess.run([sys.executable, "-m", "mu2edaq_bootstrap.report.cli", "--show-config", "--config",
                            str(shared)], env=fleet.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                           universal_newlines=True, timeout=120, cwd=str(fleet.tmp))
