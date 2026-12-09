@@ -215,7 +215,7 @@ def test_fleet_defaults_against_the_repo_fleet_yaml():
     assert s.sources["per_jump"] == "yaml"
     assert s.connect_timeout == 15 and s.install_timeout == 900
     assert s.jump_users["g2gateway01.fnal.gov"] == "mu2edaq"
-    assert s.access_order["mc1-worker"] == ("login", "root")
+    assert s.access_order["mc1-worker"] == ("root", "login") and s.access_order["mgr"] == ("root", "login")
     assert s.access_order["mc2"] == ("login",)
     assert s.probe_accounts == ("mu2edaq", "mu2eshift")
     assert (s.access, s.sources["access"]) == ("auto", "default")

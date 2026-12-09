@@ -26,7 +26,9 @@ connection through the shared gateway for 50-60 s after about four within second
 connections per target host (``--connect-rate-per-host`` per ``--connect-rate-window-s``, default 3 per 60 s) across
 all its rounds, and a refusal by a host that accepted a connection before is ``throttled``: the session is retried
 after ``--throttle-backoff-s`` (65 s), at most ``--throttle-retries`` (2) times, and is then blocked
-``E_UNREACHABLE``; throttling never triggers the root fallback.
+``E_UNREACHABLE``; throttling never triggers the root fallback. For hosts with many accounts whose class allows the
+root path (mgr, mc1-worker), ``--access root`` does ``plan``, ``verify`` and ``status``-like steps for every account
+of a host in one session (``runuser``) instead of one login per account.
 
 Configuration precedence: command line > ``MU2EDAQ_DOTFILES_*`` environment > ``.env`` (``--env-file``,
 ``<repo>/.env``, ``~/.config/mu2edaq/bootstrap/.env``) > YAML (``--config``,
@@ -1181,6 +1183,7 @@ def _operate(ctx: Ctx) -> int:
         _op_rollback(ctx)
     else:
         discovery = _discovery(ctx)
+        _seed_access(ctx, discovery)
         _plan(ctx, discovery)
         if ctx.command == "plan":
             return _finish(ctx)
@@ -1198,6 +1201,16 @@ def _operate(ctx: Ctx) -> int:
     if ctx.command == "canary" and not ctx.opts.get("dry_run"):
         return _canary_pause(ctx, code)
     return code
+
+
+def _seed_access(ctx: Ctx, discovery: Dict[str, HostDiscovery]) -> None:
+    """Start each target's later sessions with the access mode its host's discovery used: on a root-first host
+    that denied root, the steps go straight to login instead of paying one denied root connection per step (the
+    host's new-connection budget is small, contract 1.6). The full order stays behind it as the fallback."""
+    for target in ctx.targets:
+        disc = discovery.get(target.host.fqdn)
+        if disc is not None and disc.ok and disc.mode in access.MODES:
+            ctx.access_cache.setdefault(target.key, disc.mode)
 
 
 def _discovery(ctx: Ctx) -> Dict[str, HostDiscovery]:
@@ -1445,8 +1458,15 @@ def _modes_for(ctx: Ctx, target: Target, preferred: Optional[Sequence[str]] = No
 
 
 def _sessions(ctx: Ctx, step: str, items: Sequence[Item]) -> Dict[str, Outcome]:
-    """Run ``items`` (one session each), falling back to the next access mode only after ``auth_denied``
-    (or a root path that cannot be used: reserved statuses 103/104)."""
+    """Run ``items``, falling back to the next access mode only after ``auth_denied`` (or a root path that cannot
+    be used: reserved statuses 103/104).
+
+    A login-mode item is one session as its account. Root-mode items of one round that go to the same host with
+    the same payload (kind, arguments, tree, remote command) share **one** session: ``runuser`` runs the account
+    script for each of their accounts in turn (each account's files are written by that account), so a
+    multi-account host costs one ssh connection per step instead of one per account (contract 1.6: mu2e-mgr-01
+    throttles new connections from the shared gateway). The shared session's time limit is the per-account limit
+    times the number of accounts; each account keeps its own remote limit."""
     outcomes: Dict[str, Outcome] = {}
     state = {}
     for item in items:
@@ -1455,28 +1475,54 @@ def _sessions(ctx: Ctx, step: str, items: Sequence[Item]) -> Dict[str, Outcome]:
             outcomes[item.ident] = Outcome(None, None, None, [], "no_access", "E_UNREACHABLE")
             continue
         state[item.ident] = (item, list(modes), 0)
+    connect = int(getattr(ctx.settings, "connect_timeout", 15) or 15)
     attempt = 0
     while state:
         attempt += 1
-        specs, owners = [], []
+        groups: "Dict[Any, List[str]]" = {}
+        order: List[Any] = []
         for ident in sorted(state):
             item, modes, index = state[ident]
             mode = modes[index]
-            account = item.target.account
+            if mode == "root" and not ctx.local:
+                group = ("root", item.target.host.fqdn, item.kind, item.args, item.tree, item.remote_cmd)
+            else:
+                group = ("one", ident)
+            if group not in groups:
+                groups[group] = []
+                order.append(group)
+            groups[group].append(ident)
+        specs, owners = [], []
+        used_keys: Dict[str, int] = {}
+        for group in order:
+            idents = groups[group]
+            item, modes, index = state[idents[0]]
+            mode = modes[index]
+            accounts = tuple(state[ident][0].target.account for ident in idents)
             kind_timeout = ctx.timeout(item.kind)
+            # The remote limit must fire before the local one: the local timer counts from the ssh spawn
+            # (connect, jump, GSSAPI, payload transfer), the remote one from the script's start.
+            account_timeout = max(10, int(kind_timeout) - (10 + 2 * connect + 30))
+            if len(idents) == 1:
+                key = "%s:%d:%s:%s" % (step, attempt, mode, item.target.key)
+                meta: Dict[str, Any] = {"step": step, "target": item.target.key, "attempt": attempt}
+                domain, domains = item.domain, ()  # type: Optional[str], Tuple[str, ...]
+            else:
+                key = "%s:%d:%s:%s[%d]" % (step, attempt, mode, item.target.host.fqdn, len(idents))
+                meta = {"step": step, "targets": [state[i][0].target.key for i in idents], "attempt": attempt}
+                domain = None
+                domains = tuple(sorted({state[i][0].domain for i in idents if state[i][0].domain}))
+            used_keys[key] = used_keys.get(key, 0) + 1
+            if used_keys[key] > 1:
+                key = "%s#%d" % (key, used_keys[key])
             specs.append(SessionSpec(
-                key="%s:%d:%s:%s" % (step, attempt, mode, item.target.key), kind=item.kind, host=item.target.host,
-                mode=mode, login=access.login_user(mode, account), accounts=(account,), args=item.args,
-                # The remote limit must fire before the local one: the local timer counts from the ssh
-                # spawn (connect, jump, GSSAPI, payload transfer), the remote one from the script's start.
-                tree=item.tree, timeout=kind_timeout,
-                account_timeout=max(10, int(kind_timeout) - (10 + 2 * int(getattr(ctx.settings, "connect_timeout", 15)
-                                                                          or 15) + 30)),
-                domain=item.domain, remote_cmd=item.remote_cmd, local=bool(ctx.local),
-                meta={"step": step, "target": item.target.key, "attempt": attempt}))
-            owners.append(ident)
+                key=key, kind=item.kind, host=item.target.host, mode=mode,
+                login=access.login_user(mode, item.target.account), accounts=accounts, args=item.args,
+                tree=item.tree, timeout=kind_timeout * len(idents), account_timeout=account_timeout,
+                domain=domain, domains=domains, remote_cmd=item.remote_cmd, local=bool(ctx.local), meta=meta))
+            owners.append(idents)
         sessions = ctx.runner.run_round(step, specs)
-        for ident, session in zip(owners, sessions):
+        for ident, session in ((i, session) for idents, session in zip(owners, sessions) for i in idents):
             item, modes, index = state[ident]
             frame = session.frame(item.target.account)
             record = {"mode": modes[index], "reach": session.reach, "rc": session.rc,

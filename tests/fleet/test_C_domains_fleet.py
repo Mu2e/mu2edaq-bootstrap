@@ -87,6 +87,6 @@ def test_a_copied_home_id_is_flagged_and_not_used(fleet):
     assert domain["flags"] == ["copied-marker@%s" % W07]
     assert domain["kind"] == "local" and domain["id"].startswith("mu2etem:fs:%s:" % W07)
     discovery = plan["discovery"][W07]
-    assert discovery["mode"] == "root" and [a["login"] for a in discovery["attempts"]] == ["mu2edaq", "mu2eshift",
-                                                                                             "root"]
+    # mc1-worker is root first (user decision 2026-12-09): no login attempt before it
+    assert discovery["mode"] == "root" and [a["login"] for a in discovery["attempts"]] == ["root"]
     assert fleet.statuses()["mu2etem@%s" % W07] == "installed"

@@ -21,8 +21,8 @@ Connections (contract 1.6): new ssh connections are paced per host (``--connect-
 ``--connect-rate-window-s``, default 3 per 60 s; mu2e-mgr-01 refuses every new connection from the shared gateway for
 50-60 s after a burst), and a refusal by a host that accepted a connection before is retried after
 ``--throttle-backoff-s`` (65 s), at most ``--throttle-retries`` (2) times (``I_THROTTLED``; then ``E_UNREACHABLE``).
-In root mode one session collects every account of a host through ``runuser``: ``--access root`` for hosts with
-many accounts (mgr, mc1-worker) needs one connection instead of one per account.
+In root mode one session collects every account of a host through ``runuser``; ``config/fleet.yaml`` orders
+``[root, login]`` for mgr and mc1-worker, and ``--access root`` forces it for the whole selection.
 
 Settings precedence (DESIGN C.1): command line > ``MU2EDAQ_DOTFILES_*`` environment > ``.env`` > YAML
 (``--config``, ``~/.config/mu2edaq/bootstrap/fleet.yaml``, ``config/fleet.yaml``) > built-in. The report's two
@@ -124,9 +124,9 @@ def build_parser() -> argparse.ArgumentParser:
     add_arguments(parser)
     access = parser.add_argument_group("access")
     access.add_argument("--access", choices=("auto", "login", "root"), default=None,
-                        help="access mode (default: per host class from fleet.yaml access_order). root: one "
-                             "session per host collects every account through runuser (one connection instead of "
-                             "one per account)")
+                        help="access mode (default: per host class from fleet.yaml access_order, which is "
+                             "[root, login] for mgr and mc1-worker). root: one session per host collects every "
+                             "account through runuser (one connection instead of one per account)")
     access.add_argument("--jump-user", dest="jump_user", default=None, metavar="ACCOUNT", help="account for jump hosts")
     access.add_argument("--connect-timeout", dest="connect_timeout", type=int, default=None, metavar="S")
     access.add_argument("--command-timeout", dest="command_timeout", type=float, default=None, metavar="S",

@@ -105,6 +105,8 @@ class SessionSpec:
     :ivar tree: ``None``, ``"plain"`` or ``"bundle"``: which staged tree the payload carries.
     :ivar timeout: seconds for the whole session; ``account_timeout``: remote ``timeout`` per account.
     :ivar domain: home domain id for the executor's ``per_domain`` cap (mutating sessions only).
+    :ivar domains: the home domains of a root session shared by several accounts (each counts against
+        ``per_domain``; ``domain`` is then ``None``).
     :ivar remote_cmd: the ssh remote command (``exec /bin/sh -s``; the disable/enable login fallback uses
         ``deploy.OOB_REMOTE_COMMAND``, which carries the stubs' out-of-band switch ``MU2EDAQ_DOTFILES_DISABLE=1``).
     :ivar local: run ``/bin/sh -s`` on this host instead of ssh (``--local`` modes).
@@ -125,12 +127,16 @@ class SessionSpec:
     remote_cmd: str = REMOTE_COMMAND
     local: bool = False
     meta: Dict[str, Any] = field(default_factory=dict)
+    domains: Tuple[str, ...] = ()
 
     def to_json(self) -> Dict[str, Any]:
-        return {"key": self.key, "kind": self.kind, "host": host_to_json(self.host), "mode": self.mode,
+        data = {"key": self.key, "kind": self.kind, "host": host_to_json(self.host), "mode": self.mode,
                 "login": self.login, "accounts": list(self.accounts), "args": list(self.args), "tree": self.tree,
                 "timeout": self.timeout, "account_timeout": self.account_timeout, "domain": self.domain,
                 "remote_cmd": self.remote_cmd, "local": self.local, "meta": self.meta}
+        if self.domains:
+            data["domains"] = list(self.domains)
+        return data
 
 
 @dataclass
@@ -169,6 +175,8 @@ class Session:
                   "rc": self.rc, "timed_out": self.timed_out, "secs": round(self.secs, 3),
                   "frames": {name: frame.rc for name, frame in sorted(self.frames.items())},
                   "stderr_tail": tail, "meta": spec.meta, "throttled": self.throttled}
+        if spec.domains:
+            record["domains"] = list(spec.domains)
         if self.throttles:
             record["throttles"] = list(self.throttles)
         return record
@@ -331,7 +339,8 @@ class DirectRunner(_Runner):
             argv = self.payloads.argv(spec)
             tasks.append(Task(key=spec.key, argv=argv, stdin=self.payloads.payload(spec, nonce),
                               host=None if spec.local else spec.host.fqdn, jump=self.payloads.cap_jump(spec),
-                              domain=spec.domain, timeout=spec.timeout, meta={"index": index}))
+                              domain=spec.domain, domains=tuple(spec.domains), timeout=spec.timeout,
+                              meta={"index": index}))
             stored.append(self._stored(spec, index, nonce, argv))
             nonces.append(nonce)
         write_json(rdir / "tasks.json", {"round": round_index, "name": name, "tasks": stored})

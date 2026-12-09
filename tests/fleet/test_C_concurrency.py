@@ -41,6 +41,11 @@ def fleet(tmp_path):
     f.timelog = tmp_path / "time.log"
     f.timelog.write_text("")
     f.env.update(SHIM_C_TIMELOG=str(f.timelog), SHIM_C_SESSION_SLEEP="0.6")
+    # The caps are measured on login sessions (one per account); the repository's root-first order for mgr and
+    # mc1-worker (2026-12-09) would put every account of a host into one root session.
+    f.env["MU2EDAQ_DOTFILES_ACCESS_ORDER"] = ("{mgr: [login, root], mc1-worker: [login, root], mc2: [login], "
+                                              "mc1-console: [login], mc1-gateway: [login], gateway: [login], "
+                                              "teststand: [login]}")
     yield f
     f.close()
 

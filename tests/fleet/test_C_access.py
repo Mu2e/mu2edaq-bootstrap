@@ -11,7 +11,7 @@ import cfleet  # noqa: E402
 
 pytestmark = [pytest.mark.shell, pytest.mark.slow]
 
-MGR1, MGR2 = "mu2e-mgr-01.fnal.gov", "mu2e-mgr-02.fnal.gov"
+MGR1, MGR2, MGR3 = "mu2e-mgr-01.fnal.gov", "mu2e-mgr-02.fnal.gov", "mu2e-mgr-03.fnal.gov"
 CALO, W05, W07 = "mu2e-calo-08.fnal.gov", "mu2e-mc1-worker-05.fnal.gov", "mu2e-mc1-worker-07.fnal.gov"
 GW1 = "g2gateway01.fnal.gov"
 
@@ -32,9 +32,28 @@ def topology():
     }
 
 
+#: The order before the user decision of 2026-12-09 (login first everywhere): H-11's fallback rule (the next mode
+#: only after auth_denied) is proven in the login -> root direction with it, and in the root -> login direction with
+#: the repository's root-first order below.
+LOGIN_FIRST = ("{mgr: [login, root], mc1-worker: [login, root], mc2: [login], mc1-console: [login], "
+               "mc1-gateway: [login], gateway: [login], teststand: [login]}")
+
+
 @pytest.fixture
 def fleet(tmp_path):
     f = cfleet.CFleet(tmp_path, hosts=topology(), inventory_jumps={W07: "g2gateway02.fnal.gov"})
+    f.env["MU2EDAQ_DOTFILES_ACCESS_ORDER"] = LOGIN_FIRST
+    yield f
+    f.close()
+
+
+@pytest.fixture
+def root_first(tmp_path):
+    hosts = topology()
+    # mgr class, root denied to the operator: login is the fallback
+    hosts[MGR3] = {"logins": ["mu2edaq", "mu2etrk"], "accounts": {"mu2etrk": {"uid": 47001}}}
+    f = cfleet.CFleet(tmp_path, hosts=hosts, inventory_jumps={W07: "g2gateway02.fnal.gov"},
+                      extra_inventory={MGR3: "DAQ Control"})
     yield f
     f.close()
 
@@ -87,3 +106,44 @@ def test_access_login_never_uses_root(fleet):
     (target,) = data["targets"]
     assert target["status"] == "blocked" and target["code"] == "E_AUTH_DENIED"
     assert not [e for e in fleet.ssh_exits() if e["user"] == "root"]
+
+
+def test_root_first_default_falls_back_to_login_only_after_auth_denied(root_first):
+    """The repository's config/fleet.yaml (user decision 2026-12-09): [root, login] for mgr and mc1-worker. Root
+    is tried first; login only after root was denied, never after a timeout or a dead jump; mc2 keeps [login]."""
+    fleet = root_first
+    result = fleet.deploy("install", "--yes", "--version", "v0.9.0", "--targets",
+                          "mu2etrk@mu2e-mgr-01,mu2etrk@mu2e-mgr-02,mu2etrk@mu2e-mgr-03,mu2ecalo@mu2e-calo-08,"
+                          "mu2etem@mu2e-mc1-worker-07,mu2etem@mu2e-mc1-worker-05")
+    assert result.rc == 1, result
+    run = fleet.last_run()
+    by_target = {t["target"]: t for t in cfleet.CFleet.result(run)["targets"]}
+    assert (by_target["mu2etrk@%s" % MGR1]["status"], by_target["mu2etrk@%s" % MGR1]["access"]) == ("installed",
+                                                                                                    "root")
+    assert (by_target["mu2etem@%s" % W05]["status"], by_target["mu2etem@%s" % W05]["access"]) == ("installed",
+                                                                                                  "root")
+    assert (by_target["mu2etrk@%s" % MGR3]["status"], by_target["mu2etrk@%s" % MGR3]["access"]) == ("installed",
+                                                                                                    "login")
+    assert by_target["mu2etrk@%s" % MGR2]["code"] == "E_UNREACHABLE" and "timeout" in by_target[
+        "mu2etrk@%s" % MGR2]["detail"]
+    assert by_target["mu2etem@%s" % W07]["code"] == "E_UNREACHABLE" and "jump_down" in by_target[
+        "mu2etem@%s" % W07]["detail"]
+    assert by_target["mu2ecalo@%s" % CALO]["code"] == "E_AUTH_DENIED"
+
+    exits = fleet.ssh_exits()
+    assert [e["user"] for e in exits if e["host"] == MGR2] == ["root"]  # a timeout: no login attempt
+    assert [e["user"] for e in exits if e["host"] == W07] == ["root"]  # a dead jump: no login attempt
+    assert {e["user"] for e in exits if e["host"] in (MGR1, W05)} == {"root"}  # root worked: never a login
+    assert sorted(e["user"] for e in exits if e["host"] == CALO) == ["mu2ecalo", "mu2edaq", "mu2eshift"]
+    # mgr-03: root denied once (discovery), then login; later steps start with login (no denied root per step)
+    assert [(e["user"], e["result"]) for e in exits if e["host"] == MGR3][:2] == [("root", "auth_denied"),
+                                                                                  ("mu2edaq", "ok")]
+    assert [e["user"] for e in exits if e["host"] == MGR3].count("root") == 1
+
+    records = fleet.journal(run)
+    disc = {r["host"]: r for r in records if r["event"] == "discovery"}
+    assert [(a["mode"], a["reach"]) for a in disc[MGR3]["attempts"]] == [("root", "auth_denied"), ("login", "ok")]
+    assert [(a["mode"], a["reach"]) for a in disc[MGR1]["attempts"]] == [("root", "ok")]
+    steps = {(r["step"], r["target"]): r for r in records if r["event"] == "step"}
+    assert [(a["mode"], a["reach"]) for a in steps[("pre-state", "mu2etrk@%s" % MGR3)]["attempts"]] == [
+        ("login", "ok")]

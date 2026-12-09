@@ -7,10 +7,14 @@ jump_users:                       # account used for the jump hop (independent o
   g2gateway02.fnal.gov: mu2edaq
   mu2egateway01.fnal.gov: mu2edaq
   mu2edaq-gateway.fnal.gov: mu2edaq
-access_order:                     # per host class; root fallback only on auth_denied
-  mgr: [login, root]
+access_order:                     # per host class; the next mode only after auth_denied (or an unusable root path)
+  # Root first on the multi-account classes (user decision 2026-12-09, INTERFACES 17.1): one root session runs
+  # every account through runuser, so a host costs one ssh connection per step instead of one per account
+  # (mu2e-mgr-01 throttles new connections from the shared gateway). Login stays the fallback for a host that
+  # denies root.
+  mgr: [root, login]
   mc2: [login]
-  mc1-worker: [login, root]
+  mc1-worker: [root, login]
   mc1-console: [login]
   mc1-gateway: [login]
   gateway: [login]

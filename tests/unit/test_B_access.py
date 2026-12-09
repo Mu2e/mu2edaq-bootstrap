@@ -27,8 +27,10 @@ def host_of_class(cls):
 @pytest.mark.parametrize(
     "cls,expected",
     [
-        ("mgr", ("login", "root")),
-        ("mc1-worker", ("login", "root")),
+        # root first on the multi-account classes (user decision 2026-12-09, INTERFACES 17.1): one session
+        # per host; login is the fallback after auth_denied
+        ("mgr", ("root", "login")),
+        ("mc1-worker", ("root", "login")),
         ("mc2", ("login",)),
         ("mc1-console", ("login",)),
         ("mc1-gateway", ("login",)),

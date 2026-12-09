@@ -95,7 +95,8 @@ def test_journal_and_plan_contents(fleet):
     assert checks["trust"]["fingerprints"] == 1
     discovery = {r["host"]: r for r in records if r["event"] == "discovery"}
     assert set(discovery) == {MGR, TRK, DCS, W05, W16}
-    assert discovery[MGR]["mode"] == "login" and discovery[MGR]["login"] == "mu2edaq"
+    # mgr is root first (user decision 2026-12-09): one root probe describes every account of the host
+    assert discovery[MGR]["mode"] == "root" and discovery[MGR]["login"] == "root"
     sessions = [r for r in records if r["event"] == "session"]
     assert all({"round", "kind", "host", "login", "mode", "reach", "rc", "frames"} <= set(s) for s in sessions)
     steps = [(r["step"], r["target"], r["outcome"]) for r in records if r["event"] == "step"]

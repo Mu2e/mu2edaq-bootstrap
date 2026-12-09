@@ -10,7 +10,10 @@ this checkout) into a deterministic gzip tar. Every payload carries it, so each 
 modes come from ``access.access_order``; the next mode is tried only after ``auth_denied``.
 
 - *root* mode: one session as root runs the account script for every pending account through ``runuser``;
-  the payload reports absent accounts itself (exit 100).
+  the payload reports absent accounts itself (exit 100). A root path that cannot be used (reserved 103 no
+  ``runuser``, 104 not uid 0) moves the accounts to the next mode, like ``auth_denied`` (deploy does the same).
+  ``config/fleet.yaml`` orders ``[root, login]`` for mgr and mc1-worker (user decision 2026-12-09), so a
+  multi-account host costs one connection.
 - *login* mode, more than one pending account: first a **probe** session as one of ``probe_accounts``
   (``mu2edaq``, ``mu2eshift``): it collects that account if it is a target and lists which of the other accounts
   exist (``getent``), so absent accounts cost no failed login (DESIGN C.1 discovery). A host the probe cannot
@@ -533,8 +536,12 @@ class Collector(object):
             target = self.by_key[(host.fqdn, account)]
             target.attempts.extend(Attempt(a.mode, a.login, a.reach, a.rc, a.secs) for a in throttles)
             target.attempts.append(Attempt(attempt.mode, attempt.login, reach, attempt.rc, attempt.secs))
+            frame = frames.get(account)
+            if reach == "ok" and session.mode == "root" and frame is not None and frame.complete and \
+                    frame.rc in (RC_NO_RUNUSER, RC_NOT_ROOT) and not final and state.mode_index + 1 < len(state.order):
+                continue  # the root path cannot be used here: the round's end moves it to the next access mode
             if reach == "ok":
-                self._from_frame(state, account, frames.get(account), session.mode, result)
+                self._from_frame(state, account, frame, session.mode, result)
             elif may_fall_back(reach) and not final and state.mode_index + 1 < len(state.order):
                 continue  # stays pending; the round's end moves it to the next access mode
             else:

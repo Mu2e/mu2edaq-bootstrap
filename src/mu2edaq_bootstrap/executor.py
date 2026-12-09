@@ -254,6 +254,8 @@ class Task:
     :ivar host: target host (``per_host`` cap).
     :ivar jump: jump host (``per_jump`` cap).
     :ivar domain: home domain (``per_domain`` cap).
+    :ivar domains: further home domains of a session shared by several accounts (each one counts against
+        ``per_domain``).
     :ivar timeout: seconds for this task; ``None`` uses ``run_tasks``' timeout.
     :ivar fn: callable run instead of ``argv``: ``fn(task, timeout, cancel_event) -> (rc, stdout, stderr)``.
     :ivar meta: free-form caller data, carried through to the result.
@@ -268,6 +270,7 @@ class Task:
     timeout: Optional[float] = None
     fn: Optional[TaskFn] = None
     meta: Dict[str, Any] = field(default_factory=dict)
+    domains: Tuple[str, ...] = ()
 
 
 @dataclass
@@ -594,8 +597,8 @@ class _Scheduler:
             wanted.append(self._sem("jump", task.jump, self.limits.per_jump))
         if task.host:
             wanted.append(self._sem("host", task.host, self.limits.per_host))
-        if task.domain:
-            wanted.append(self._sem("domain", task.domain, self.limits.per_domain))
+        for domain in sorted({d for d in (task.domain,) + tuple(task.domains) if d}):
+            wanted.append(self._sem("domain", domain, self.limits.per_domain))
         held: List[threading.BoundedSemaphore] = []
         for sem in wanted:
             if not sem.acquire(blocking=False):
