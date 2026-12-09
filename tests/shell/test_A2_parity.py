@@ -15,6 +15,7 @@ session and secrets variables come from the stubs.
 """
 
 import re
+import os
 import sys
 from pathlib import Path
 
@@ -125,9 +126,16 @@ def test_csh_matches_bash(login, tmp_path):
     open(env["A2_STUB_LOG"], "w").close()
     bash_env, bash_names, bash_raw = _run("bash", home, env, login)
 
-    assert {k: v for k, v in bash_env.items() if k not in BASH_ONLY_ENV} == csh_env
+    want = {k: v for k, v in bash_env.items() if k not in BASH_ONLY_ENV}
+    got = dict(csh_env)
+    if not os.path.exists("/sys/devices/system/cpu/online"):
+        # INTERFACES 4: sh/bash derive CETPKG_J from /sys with builtins only; without /sys
+        # (macOS) bash leaves it unset, while csh's interactive branch uses getconf.
+        want.pop("CETPKG_J", None)
+        got.pop("CETPKG_J", None)
+    assert want == got
     assert bash_names - BASH_ONLY_NAMES == csh_names
-    if sys.platform.startswith("linux"):
+    if os.path.exists("/sys/devices/system/cpu/online"):
         assert bash_raw["CETPKG_J"] == csh_raw["CETPKG_J"]
     calls = a2.stub_calls(env)
     assert [c["login"] for c in calls if c["name"] == "session"] == ["1" if login else "0"]
