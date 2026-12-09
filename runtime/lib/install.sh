@@ -2318,8 +2318,23 @@ df_cmd_repair() {
       rm -rf "$df_clone_def.tmp.$$"
       if df_git_net 300 clone -q --no-checkout -- "${MU2EDAQ_DOTFILES_UPDATE_REMOTE:-https://github.com/Mu2e/mu2edaq-bootstrap.git}" \
         "$df_clone_def.tmp.$$" </dev/null 3>&- && mv "$df_clone_def.tmp.$$" "$df_clone_def"; then
-        df_git -C "$df_clone_def" checkout -q --detach "$df_iv_VERSION" </dev/null >&2 3>&- ||
-          df_warn "cannot check out $df_iv_VERSION in the new clone"
+        # The work tree is code people are told to run (and a first install runs): check out only
+        # the commit the installed verifier accepts for the installed tag, and only if it is the
+        # installed commit. Otherwise the clone stays without a checkout.
+        _df_rp_rc=0
+        _df_rp_installed=${df_iv_COMMIT:-}
+        df_verify_try "$df_clone_def" "$df_iv_VERSION" || _df_rp_rc=$?
+        if [ "$_df_rp_rc" -eq 0 ] && [ -n "$_df_rp_installed" ] && [ "$df_commit" != "$_df_rp_installed" ]; then
+          df_vf_err="$df_iv_VERSION in the new clone is $df_commit, the installed release is $_df_rp_installed"
+          _df_rp_rc=6
+        fi
+        if [ "$_df_rp_rc" -eq 0 ]; then
+          df_git -C "$df_clone_def" checkout -q --detach "$df_commit" </dev/null >&2 3>&- ||
+            df_warn "cannot check out $df_iv_VERSION in the new clone"
+        else
+          df_warn "the new clone is left without a checkout: $df_vf_err"
+          [ "$df_exit" -ge "$_df_rp_rc" ] || df_exit=$_df_rp_rc
+        fi
       else
         rm -rf "$df_clone_def.tmp.$$"
         df_warn "cannot re-create the clone ~/.mu2edaq/bootstrap"

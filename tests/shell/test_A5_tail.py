@@ -543,7 +543,7 @@ def test_prompt_yes_without_mu2edaq_dotfiles(th):
     layout.run_pty("bash", th.home, bash_script(
         (PROMPT_RE, "y\n"),
         (r"cannot update: \S+/\.mu2edaq/current/bin/mu2edaq-dotfiles is missing; run "
-         r"~/\.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles repair", None)),
+         r"~/\.mu2edaq/releases/<id>/bin/mu2edaq-dotfiles repair", None)),
         env=th.pty_env(MU2EDAQ_DOTFILES_PROMPT_TIMEOUT="15"), timeout=30)
 
 

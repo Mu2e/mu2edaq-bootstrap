@@ -12,6 +12,7 @@
 """
 
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -148,3 +149,38 @@ def test_update_reports_the_newest_rejection_when_nothing_verifies(tmp_path):
     r = h.run_df(home, ["update", "--check", "--json"], tmp_path, script=tool,
                  env={"MU2EDAQ_DOTFILES_UPDATE_REMOTE": repo.url})
     assert r.rc == 6 and "BADSIG" in r.json["error"] and r.json["candidate"] == "v0.9.1", r
+
+
+# installer-trust-5 ------------------------------------------------------------------------------
+# repair re-created a missing clone and checked out the installed tag BY NAME, unverified: the
+# work tree was whatever origin's tag named, and the recovery text told people to run it. It now
+# checks out only the commit the installed verifier accepts and that is the installed commit.
+
+def _repair_setup(tmp_path):
+    repo = h.Repo(tmp_path / "repo")
+    good = repo.release("0.9.0")
+    home = _home(tmp_path, repo)
+    assert h.install(home, tmp_path).rc == 0
+    shutil.rmtree(str(home / ".mu2edaq" / "bootstrap"))
+    return repo, good, home
+
+
+def test_repair_reclones_and_checks_out_the_verified_installed_commit(tmp_path):
+    repo, good, home = _repair_setup(tmp_path)
+    vlog = tmp_path / "verify.log"
+    r = h.run_df(home, ["repair", "--yes", "--json"], tmp_path, script=h.mu(home) / "current" / "bin" / "mu2edaq-dotfiles",
+                 env={"MU2EDAQ_DOTFILES_UPDATE_REMOTE": repo.url, "STUB_VERIFY_LOG": str(vlog)})
+    assert r.rc == 0, r
+    assert vlog.read_text().count("argv:") == 1, "the installed verifier checked the re-cloned tag"
+    assert h.git(home / ".mu2edaq" / "bootstrap", "rev-parse", "HEAD").strip() == good
+
+
+def test_repair_never_checks_out_a_replaced_tag(tmp_path):
+    repo, good, home = _repair_setup(tmp_path)
+    evil = repo.release("0.9.0", edits={"runtime/EVIL_MARKER": "x\n"}, tag=False)
+    h.git(repo.path, "tag", "-f", "v0.9.0", evil)            # lightweight, unsigned
+    r = h.run_df(home, ["repair", "--yes", "--json"], tmp_path, script=h.mu(home) / "current" / "bin" / "mu2edaq-dotfiles",
+                 env={"MU2EDAQ_DOTFILES_UPDATE_REMOTE": repo.url})
+    assert r.rc == 6 and "without a checkout" in r.err, r
+    clone = home / ".mu2edaq" / "bootstrap"
+    assert not (clone / "runtime").exists(), "no work tree of unverified code"

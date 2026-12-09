@@ -316,7 +316,7 @@ _tail_prompt() {
           _tail_say "update to $tag failed (exit $urc); mu2edaq-dotfiles status shows the state"
         fi
       else
-        _tail_say "cannot update: $df is missing; run ~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles repair"
+        _tail_say "cannot update: $df is missing; run ~/.mu2edaq/releases/<id>/bin/mu2edaq-dotfiles repair"
       fi
       ;;
     *) _tail_snooze "$tag" ;;

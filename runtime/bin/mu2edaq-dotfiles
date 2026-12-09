@@ -83,7 +83,9 @@ Exit codes: 0 ok, 1 drift or warnings, 2 usage, 3 lock busy, 4 precondition fail
 "mu2edaq-dotfiles COMMAND --help" describes one command. Recovery, in order:
   ssh -t acct@host 'exec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 bash -l'
   mu2edaq-dotfiles disable   or   mu2edaq-dotfiles rollback
-  ~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles repair
+  ~/.mu2edaq/current/bin/mu2edaq-dotfiles repair
+  (current broken: ~/.mu2edaq/releases/<id>/bin/mu2edaq-dotfiles repair, an installed release;
+  the clone's work tree is not verified code)
 EOF
 }
 
