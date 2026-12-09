@@ -194,6 +194,9 @@ def build_parser() -> _Parser:
     group.add_argument("--print-commands", dest="print_commands", action="store_true",
                        help="write runs/<id>/commands.sh and print one '! bash' line per round; then ingest")
     group.add_argument("--wave", default=None, help="wave label recorded in the run id and journal (W1 ...)")
+    group.add_argument("--allow-other-host", dest="allow_other_host", action="store_true",
+                       help="rollback, --resume or ingest of a --local/--local-accounts run on another host "
+                            "or as another uid than the run's (a shared home)")
 
     dry = _Parser(add_help=False)
     dry.add_argument("--dry-run", dest="dry_run", action="store_true",
@@ -227,6 +230,8 @@ def build_parser() -> _Parser:
     p = sub.add_parser("ingest", help="continue a --print-commands run")
     p.add_argument("run_dir", metavar="RUN_DIR")
     p.add_argument("--yes", action="store_true")
+    p.add_argument("--allow-other-host", dest="allow_other_host", action="store_true",
+                   help="ingest a --local run on another host or uid than the run's")
     p.add_argument("--json", action="store_true")
     p = sub.add_parser("show-run", help="show a run")
     p.add_argument("run_ref", metavar="ID")
@@ -596,6 +601,7 @@ def cmd_new_run(ns: argparse.Namespace, argv: List[str], out: Output) -> int:
         except RunError as exc:
             raise UsageError(str(exc)) from None
         inv_hosts, targets, selection = _rollback_selection(source_run)
+        _check_local_origin(source_run, read_json_safe(source_run.file("meta.json")) or {}, ns, settings)
         inventory_info = (read_json_safe(source_run.file("meta.json")) or {}).get("inventory") or {}
     else:
         inv_hosts, targets, selection, inventory_info = _select(ns, settings, out)
@@ -720,6 +726,13 @@ def _select(ns: argparse.Namespace, settings: Any, out: Output):
         host = _local_host(ns, settings)
         if local_login:
             account = _current_account()
+            # --local acts on the account running the tool: a managed account only, never root
+            # (an operator in a root shell meant --local-accounts) or a personal account.
+            if account == "root" or os.geteuid() == 0:
+                raise UsageError("--local installs into the home of the account running the tool; as root, name "
+                                 "the accounts with --local-accounts")
+            if account not in accounts:
+                raise UsageError("--local: %r is not an account of config/accounts.yaml" % account)
             targets = [Target(host, account)]
         else:
             fake = types.SimpleNamespace(accounts=local_terms)
@@ -729,6 +742,7 @@ def _select(ns: argparse.Namespace, settings: Any, out: Output):
             except SelectionError as exc:
                 raise UsageError(str(exc)) from None
         selection = {"local": "login" if local_login else "root", "local_account": _current_account(),
+                     "local_uid": os.geteuid(),
                      "targets": [{"host": host.fqdn, "account": t.account} for t in targets]}
         return {host.fqdn: host}, targets, selection, {"path": None, "sha256": None, "overrides": []}
     inv = _load_inventory(ns, settings, out)
@@ -787,6 +801,26 @@ def _local_host(ns: argparse.Namespace, settings: Any) -> Host:
     return Host(name, short, (), rules.classify(short), None, None)
 
 
+def _check_local_origin(run: RunDir, meta: Dict[str, Any], ns: argparse.Namespace, settings: Any) -> None:
+    """A --local or --local-accounts run acts on the machine running the tool: its rollback, --resume or
+    ingest must run on the host it recorded (and, for --local, as the same uid), or it changes another
+    host's home and reports it under the recorded name. --allow-other-host overrides (a home shared by
+    both hosts)."""
+    selection = meta.get("selection") or {}
+    if not selection.get("local") or getattr(ns, "allow_other_host", False):
+        return
+    recorded = {str(t.get("host") or "") for t in selection.get("targets") or []} - {""}
+    if recorded:
+        here = _local_host(ns, settings)
+        names = {here.fqdn, here.short}
+        if not any(r in names or r.split(".", 1)[0] == here.short for r in recorded):
+            raise PreconditionError("run %s was a --local run on %s; this host is %s (--allow-other-host if "
+                                    "they share the home)" % (run.id, ", ".join(sorted(recorded)), here.fqdn))
+    uid = selection.get("local_uid")
+    if selection.get("local") == "login" and isinstance(uid, int) and uid != os.geteuid():
+        raise PreconditionError("run %s was a --local run as uid %d; this is uid %d" % (run.id, uid, os.geteuid()))
+
+
 def _rollback_selection(source: RunDir):
     meta = read_json_safe(source.file("meta.json")) or {}
     hosts = {fqdn: host_from_json(data) for fqdn, data in (meta.get("hosts") or {}).items()}
@@ -824,6 +858,7 @@ def _rollback_selection(source: RunDir):
             targets.append(Target(host, item["account"]))
     selection = {"local": (meta.get("selection") or {}).get("local"),
                  "local_account": (meta.get("selection") or {}).get("local_account"),
+                 "local_uid": (meta.get("selection") or {}).get("local_uid"),
                  "targets": [{"host": t.host.fqdn, "account": t.account} for t in targets], "rollback": plan}
     return hosts, targets, selection
 
@@ -966,6 +1001,7 @@ def _resume(ns: argparse.Namespace, settings: Any, runs_dir: Path, out: Output) 
         raise UsageError("run %s is a %s run, not %s" % (run.id, meta.get("command"), ns.command))
     if (meta.get("options") or {}).get("print"):
         raise UsageError("run %s prints its commands: continue it with ingest %s" % (run.id, run.path))
+    _check_local_origin(run, meta, ns, settings)
     meta.setdefault("resumed", []).append(iso_now())
     meta["options"]["yes"] = bool(getattr(ns, "yes", False)) or meta["options"].get("yes", False)
     run.write("meta.json", meta)
@@ -980,6 +1016,7 @@ def cmd_ingest(ns: argparse.Namespace, out: Output) -> int:
     meta = run.read("meta.json")
     if not (meta.get("options") or {}).get("print"):
         raise UsageError("run %s was not started with --print-commands" % run.id)
+    _check_local_origin(run, meta, ns, _settings_from_snapshot(meta.get("settings") or {}))
     if ns.yes:
         meta["options"]["yes"] = True
     return _run(run, meta, Output(bool(ns.json) or bool(meta["options"].get("json"))), ingest=True)
