@@ -113,7 +113,8 @@ is green on GitHub (`docs/OPERATIONS.md` section 4.1).
 - **Releases ship the man pages** (BS-003, captain's decision): `man/` is part of the installer's `git archive` of
   the verified commit and becomes `releases/<id>/man/`, covered by the MANIFEST; `12-manpath` (sh and csh) puts
   `~/.mu2edaq/current/man` on `MANPATH` after `~/.local/share/man` and `~/man`, so `man mu2edaq-dotfiles` works in
-  every managed shell. The integrity check at login now hashes these 42 pages as well.
+  every managed shell. The integrity check at login now hashes these 42 pages as well: about +8 ms per interactive
+  login shell in AlmaLinux 9 (local disk; DESIGN B.13), nothing for non-interactive shells.
 - An identical reinstall with `--trust-fingerprint` re-pins a missing or empty `state/trust-pinned` and so clears
   `error:no-pinned` (BS-004; the no-op path of 1.4 already did it, now stated in the contract and pinned by
   regression tests; the manual copy in `docs/OPERATIONS.md` 3.4 is gone).

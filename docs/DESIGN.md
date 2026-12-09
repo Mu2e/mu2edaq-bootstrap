@@ -587,6 +587,15 @@ for the group kinit of a login shell) a bash login lands at about 110-145 ms and
 inside the 150 ms target except tcsh with a slow KDC; gate G2's limit is 250 ms at p95. The session helper and the
 tail's integrity hashing remain the largest costs; the fragments themselves cost about 5 ms.
 
+**The man pages in the release (contract 1.5, BS-003)** add 42 files (about 240 KB) to the MANIFEST, which the tail
+hashes at every interactive login. Measured with the same tool on the same tree with and without `man/` (alma9,
+21 runs, 2026-12-09): bash login +90.1 against +82.3 ms (+7.8), tcsh login +111.5 against +102.7 ms (+8.8), the
+non-login interactive shells +1 to +3 ms, the non-interactive shells unchanged (they never run the integrity
+check); local disk in the container, so NFS homes will pay more per file. With a real KDC a bash login then lands
+at about 115-150 ms and a tcsh login at about 135-170 ms. If the canaries show the login over budget, the cheapest
+lever is to leave `man/` out of the login-time scan while `verify` and `status` keep checking it, which needs a
+contract change of the one integrity rule set (INTERFACES 9.1, OD-3).
+
 ### B.14 Runtime tests
 1. **Zero output.** Every non-interactive invocation (bash, sh, `bash --posix`, dash, tcsh; plain and `-l`; through
    `.bashrc` as sshd would run it) produces exactly the command's own output. This must hold even with broken
