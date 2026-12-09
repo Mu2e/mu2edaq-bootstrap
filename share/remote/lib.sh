@@ -99,12 +99,15 @@ _mdq_to() {
 
 # _mdq_git SECS ARGS...: git without system or global configuration, prompts or askpass helpers,
 # bounded by _mdq_to. The account's own ~/.gitconfig (url rewrites, credential helpers) never
-# applies to the release clone.
+# applies to the release clone, and nothing the clone's own .git/ holds runs (hooks such as
+# post-checkout, an fsmonitor command, ext:: transports): the clone is not verified yet when the
+# transport checks it out (as df_git does for the verifier, INTERFACES 11).
 _mdq_git() {
     _mdq_git_s=$1
     shift
     _mdq_to "$_mdq_git_s" env GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
-        GIT_ASKPASS=/bin/false SSH_ASKPASS=/bin/false git "$@"
+        GIT_ASKPASS=/bin/false SSH_ASKPASS=/bin/false git -c core.hooksPath=/dev/null -c core.fsmonitor=false \
+        -c protocol.ext.allow=never "$@"
 }
 
 # _mdq_now_ms: wall clock in milliseconds (GNU date), else whole seconds times 1000.
