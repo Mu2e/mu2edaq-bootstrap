@@ -11,6 +11,7 @@
   tag or commit) exits 4; only a trust failure exits 6.
 """
 
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -96,3 +97,54 @@ def test_a_trust_failure_stays_exit_6(tmp_path):
     home = _home(tmp_path, repo)
     r = h.install(home, tmp_path)
     assert r.rc == 6 and "rejected" in r.json["error"], r
+
+
+# installer-trust-8 ------------------------------------------------------------------------------
+# install without --version and update without --to chose the highest v* ref even when it was
+# lightweight or unsigned: one stray tag made every plain update exit 6. They now take the newest
+# annotated release tag that verifies, as mu2edaq-update-check does (at most 3 candidates).
+
+def _stray(repo, tmp_path):
+    repo.release("0.9.0")
+    repo.release("0.9.1")
+    home = _home(tmp_path, repo)
+    assert h.install(home, tmp_path).rc == 0
+    h.git(repo.path, "tag", "v9.9.9", "v0.9.1^{commit}")   # lightweight, on origin
+    return home
+
+
+def test_update_skips_a_stray_lightweight_tag(tmp_path):
+    repo = h.Repo(tmp_path / "repo")
+    home = _stray(repo, tmp_path)
+    tool = h.mu(home) / "current" / "bin" / "mu2edaq-dotfiles"
+    env = {"MU2EDAQ_DOTFILES_UPDATE_REMOTE": repo.url}
+    r = h.run_df(home, ["update", "--check", "--json"], tmp_path, script=tool, env=env)
+    assert r.rc == 0 and r.json["candidate"] == "v0.9.1" and r.json["verified"] is True, r
+    r = h.run_df(home, ["update", "--yes", "--json", "--no-packages"], tmp_path, script=tool, env=env)
+    assert r.rc == 0 and r.json["version"] == "v0.9.1", r
+
+
+def test_install_without_version_skips_a_stray_tag(tmp_path):
+    repo = h.Repo(tmp_path / "repo")
+    repo.release("0.9.0")
+    repo.release("0.9.1")
+    h.git(repo.path, "tag", "v9.9.9", "v0.9.1^{commit}")
+    home = _home(tmp_path, repo)
+    r = h.run_df(home, ["install", "--json", "--no-packages", "--trust-fingerprint", h.TEST_FPR], tmp_path)
+    assert r.rc == 0 and r.json["version"] == "v0.9.1", r
+
+
+def test_update_reports_the_newest_rejection_when_nothing_verifies(tmp_path):
+    repo = h.Repo(tmp_path / "repo")
+    repo.release("0.9.0")
+    home = _home(tmp_path, repo)
+    assert h.install(home, tmp_path).rc == 0
+    repo.release("0.9.1", verifier="reject")
+    # The installed release's verifier decides: make it reject, as a bad signature would.
+    tool = h.mu(home) / "current" / "bin" / "mu2edaq-dotfiles"
+    verifier = h.mu(home) / "current" / "libexec" / "mu2edaq-verify-tag"
+    os.chmod(str(verifier), 0o755)
+    verifier.write_text((h.HERE / "verify-tag-reject").read_text())
+    r = h.run_df(home, ["update", "--check", "--json"], tmp_path, script=tool,
+                 env={"MU2EDAQ_DOTFILES_UPDATE_REMOTE": repo.url})
+    assert r.rc == 6 and "BADSIG" in r.json["error"] and r.json["candidate"] == "v0.9.1", r

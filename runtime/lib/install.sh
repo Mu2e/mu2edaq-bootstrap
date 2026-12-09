@@ -555,17 +555,44 @@ df_ssh_expect() {
 # ---------------------------------------------------------------------------------------------
 # Step 2: source and trust
 # ---------------------------------------------------------------------------------------------
-# df_latest_tag CLONE: the highest strict vX.Y.Z tag in CLONE.
-df_latest_tag() {
-  _df_lt_best=
-  for _df_lt_t in $(df_git -C "$1" tag -l 'v*' 2>/dev/null); do
-    df_is_strict_vtag "$_df_lt_t" || continue
-    if [ -z "$_df_lt_best" ] || [ "$(df_vercmp "$_df_lt_t" "$_df_lt_best")" = 1 ]; then
-      _df_lt_best=$_df_lt_t
+# df_candidates CLONE [ABOVE]: the strict vX.Y.Z tags of CLONE that are annotated (a lightweight
+# tag can never verify) and newer than ABOVE (a strict tag; empty: all), newest first, at most
+# 3: the candidates mu2edaq-update-check considers, so a stray tag cannot hide the newest
+# valid release.
+df_candidates() {
+  _df_cd_all=
+  for _df_cd_t in $(df_git -C "$1" tag -l 'v*' 2>/dev/null); do
+    df_is_strict_vtag "$_df_cd_t" || continue
+    if [ -n "${2:-}" ] && [ "$(df_vercmp "$_df_cd_t" "$2")" != 1 ]; then continue; fi
+    [ "$(df_git -C "$1" cat-file -t "refs/tags/$_df_cd_t" 2>/dev/null)" = tag ] || continue
+    _df_cd_all="$_df_cd_all${_df_cd_t#v}$df_nl"
+  done
+  printf '%s' "$_df_cd_all" | LC_ALL=C sort -t . -k1,1nr -k2,2nr -k3,3nr | head -n 3 | sed 's/^/v/'
+}
+
+# df_pick_verified CLONE [ABOVE]: df_version = the first candidate (df_candidates) that
+# verifies (df_verify_try; df_signer, df_commit, df_tagobj set). Status 1 without a candidate;
+# when none verifies, the newest candidate's failure in df_vf_err and its status (6 or 4).
+df_pick_verified() {
+  df_version=
+  _df_pv_first=
+  _df_pv_err=
+  for _df_pv_t in $(df_candidates "$1" "${2:-}"); do
+    _df_pv_rc=0
+    df_verify_try "$1" "$_df_pv_t" || _df_pv_rc=$?
+    if [ "$_df_pv_rc" -eq 0 ]; then
+      df_version=$_df_pv_t
+      return 0
+    fi
+    df_say "skipping $_df_pv_t: $df_vf_err"
+    if [ -z "$_df_pv_first" ]; then
+      _df_pv_first=$_df_pv_rc
+      _df_pv_err=$df_vf_err
     fi
   done
-  [ -n "$_df_lt_best" ] || return 1
-  printf '%s\n' "$_df_lt_best"
+  [ -n "$_df_pv_first" ] || return 1
+  df_vf_err=$_df_pv_err
+  return "$_df_pv_first"
 }
 
 # df_build_pinned: write $df_tmp/pinned.fpr (INTERFACES 11): state/trust-pinned plus every
@@ -757,10 +784,18 @@ df_resolve_source() {
   fi
   df_git -C "$df_clone" rev-parse -q --git-dir >/dev/null 2>&1 ||
     df_die 4 "no git clone at $df_clone (clone missing: run mu2edaq-dotfiles repair, or use --source)"
+  df_picked=0
   if [ -n "${opt_version:-}" ]; then
     df_version=$opt_version
   else
-    df_version=$(df_latest_tag "$df_clone") || df_die 4 "no vX.Y.Z tag in $df_clone"
+    # No --version: the newest annotated release tag that verifies (not merely the highest name).
+    _df_rs_rc=0
+    df_pick_verified "$df_clone" || _df_rs_rc=$?
+    case $_df_rs_rc in
+      0) df_picked=1 ;;
+      1) df_die 4 "no annotated vX.Y.Z tag in $df_clone" ;;
+      *) df_die "$_df_rs_rc" "$df_vf_err" ;;
+    esac
   fi
   if ! df_git -C "$df_clone" rev-parse -q --verify "refs/tags/$df_version" >/dev/null 2>&1; then
     if [ "$df_no_network" = 1 ]; then
@@ -776,7 +811,7 @@ df_resolve_source() {
     [ "$(df_vercmp "$df_version" "$df_iv_VERSION")" = -1 ]; then
     df_die 4 "refusing a downgrade from $df_iv_VERSION to $df_version (use rollback, or --allow-downgrade)"
   fi
-  df_verify "$df_clone" "$df_version"
+  [ "$df_picked" = 1 ] || df_verify "$df_clone" "$df_version"
   df_extract_commit "$df_clone" "$df_commit" "$df_tmp/src" || df_die 4 "cannot unpack $df_version from $df_clone"
   df_verify_unmoved "$df_clone" "$df_version"
   df_src=$df_tmp/src
@@ -2082,7 +2117,23 @@ df_cmd_update() {
       df_die 4 "tag $opt_to does not exist"
     df_up_candidate=$opt_to
   else
-    df_up_candidate=$(df_latest_tag "$df_clone") || df_die 4 "no vX.Y.Z tag in the clone"
+    # The newest annotated release tag above the installed one that verifies, as the update
+    # check picks it: a stray lightweight or unsigned v-tag no longer blocks every update.
+    _df_cu_above=
+    df_is_strict_vtag "$df_up_installed" && _df_cu_above=$df_up_installed
+    _df_cu_rc=0
+    df_pick_verified "$df_clone" "$_df_cu_above" || _df_cu_rc=$?
+    case $_df_cu_rc in
+      0) df_up_candidate=$df_version ;;
+      1)
+        if [ -z "$_df_cu_above" ]; then df_die 4 "no annotated vX.Y.Z tag in the clone"; fi
+        df_up_candidate=$df_up_installed
+        ;;
+      *)
+        df_up_candidate=$(df_candidates "$df_clone" "$_df_cu_above" | head -n 1)
+        df_die "$_df_cu_rc" "$df_vf_err"
+        ;;
+    esac
   fi
   if df_is_strict_vtag "$df_up_installed"; then
     case $(df_vercmp "$df_up_candidate" "$df_up_installed") in
