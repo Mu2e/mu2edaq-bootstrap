@@ -109,7 +109,7 @@
     "issues": [
       [
         "I_ACCOUNT_ABSENT",
-        "no passwd entry for mu2eshift on mu2e-mc1-worker-16"
+        "no passwd entry for mu2eshift on mu2e-mc1-worker-16 (config/accounts.yaml expects it on mc1-worker hosts)"
       ]
     ],
     "severity": "info",

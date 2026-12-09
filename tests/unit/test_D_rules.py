@@ -16,6 +16,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "tests" / "fixtures" / "D"))
 import d_helpers as d  # noqa: E402
 
+from mu2edaq_bootstrap.accounts import load_accounts  # noqa: E402
 from mu2edaq_bootstrap.report import aggregate, rules  # noqa: E402
 from mu2edaq_bootstrap.report.model import Attempt, HostInfo, RunInfo, Target, target_from_raw  # noqa: E402
 
@@ -26,7 +27,13 @@ C091 = "2" * 40
 CTX = dict(releases={"v0.9.0": "1" * 40, V091: C091}, latest=V091)
 
 
+#: config/accounts.yaml, as the CLI reads it: a target's kind (group account or not) comes from there.
+ACCOUNTS = load_accounts(REPO / "config" / "accounts.yaml")
+
+
 def target(status=None, account="mu2eshift", host="mu2e-mgr-01.fnal.gov", cls="mgr", **kw):
+    if "kind" not in kw:
+        kw["kind"] = ACCOUNTS[account].kind if account in ACCOUNTS else None
     t = Target(host=HostInfo(fqdn=host, short=host.split(".")[0], host_class=cls, groups=("DAQ Control",),
                              jump=kw.pop("jump", None), jump_user=kw.pop("jump_user", None)),
                account=account, **kw)
@@ -294,13 +301,60 @@ def test_target_severity():
 def evaluate_run1():
     targets = []
     for path in sorted(RUN1.glob("*@*.json")):
-        targets.append(target_from_raw(json.loads(path.read_text())))
+        t = target_from_raw(json.loads(path.read_text()))
+        if t.account in ACCOUNTS:  # as "--from-dir" does: kind and expected from config/accounts.yaml
+            t.kind = ACCOUNTS[t.account].kind
+            t.expected = ACCOUNTS[t.account].expected(t.host.host_class or "")
+        targets.append(t)
     run_doc = json.loads((RUN1 / "_run.json").read_text())
     run = RunInfo(id="x", started_at="2026-12-08T15:00:00Z", repo=run_doc["repo"])
     context = aggregate.build_context(targets, run, rules.DEFAULT_CHECKS)
     aggregate.evaluate_all(targets, context)
     return {t.key: {"symbol": t.symbol, "severity": t.severity,
                     "issues": [[i.code, i.detail] for i in t.issues]} for t in targets}
+
+
+def test_k5login_and_keytab_missing_only_for_group_accounts():
+    """A4 hand-off R12: status gates W_K5LOGIN_MISSING and W_KEYTAB_MISSING on the group accounts of
+    generated/accounts.tsv (rendered from config/accounts.yaml); the report agrees: a personal or unknown
+    account without a .k5login or keytab is not flagged."""
+    doc = healthy()
+    doc["kerberos"]["k5login"] = {"present": False, "mode": None, "owner_ok": None, "principals_count": 0,
+                                  "malformed": 0, "duplicates": 0}
+    doc["kerberos"]["keytab"]["present"] = False
+    group = codes(target(copy.deepcopy(doc), account="mu2eshift"))
+    assert {"W_K5LOGIN_MISSING", "W_KEYTAB_MISSING"} <= set(group)
+    other = codes(target(copy.deepcopy(doc), account="xpersonal"))
+    assert "W_K5LOGIN_MISSING" not in other and "W_KEYTAB_MISSING" not in other
+
+
+def test_tcshrc_is_reported_once_as_shadow_not_as_drift():
+    """A4 hand-off 2.4: ~/.tcshrc is an integrity finding but status reports it once, as W_TCSHRC_SHADOW; the
+    report leaves it out of W_DRIFT too, and real drift next to it is still drift."""
+    doc = healthy()
+    doc["integrity"]["status"] = "drift"
+    doc["integrity"]["unexpected"] = [".tcshrc"]
+    doc["shells"]["tcshrc"] = True
+    found = codes(target(copy.deepcopy(doc)))
+    assert "W_TCSHRC_SHADOW" in found and "W_DRIFT" not in found
+    doc["integrity"]["modified"] = [".bashrc"]
+    t = target(copy.deepcopy(doc))
+    issues = {i.code: i.detail for i in rules.evaluate(t, ctx())}
+    assert "W_TCSHRC_SHADOW" in issues and issues["W_DRIFT"] == "1 modified: .bashrc"
+
+
+def test_status_issues_one_per_code_with_merged_details():
+    """Status emits one issue per code with its details joined by "; " (A4 hand-off 2.4); a status that repeats
+    a code still yields one issue, with every distinct detail; the status's detail wins over a derived one."""
+    doc = healthy()
+    doc["issues"] = [
+        {"code": "W_LEGACY_FILES", "severity": "warn", "detail": ".bashrc hand-edited", "hint": ""},
+        {"code": "W_LEGACY_FILES", "severity": "warn", "detail": "~/bin/get_krb_principal.sh", "hint": ""},
+        {"code": "W_LEGACY_FILES", "severity": "warn", "detail": ".bashrc hand-edited", "hint": ""},
+    ]
+    issues = [i for i in rules.evaluate(target(doc), ctx()) if i.code == "W_LEGACY_FILES"]
+    assert len(issues) == 1
+    assert issues[0].detail == ".bashrc hand-edited; ~/bin/get_krb_principal.sh"
 
 
 def test_golden_rules_on_the_run1_fixtures():

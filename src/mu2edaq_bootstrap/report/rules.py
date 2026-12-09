@@ -243,7 +243,9 @@ class EvalContext:
 
 
 class _Issues(object):
-    """Ordered issue set, one issue per code; the first detail for a code wins."""
+    """Ordered issue set, one issue per code. The status's own issues come first and win over the report's
+    derivations; a code the status reports more than once gets its distinct details joined with "; " (the rule
+    mu2edaq-dotfiles status itself applies, A4 hand-off 2.4), so no detail of the host is lost."""
 
     def __init__(self, checks: Set[str]) -> None:
         self.checks = checks
@@ -252,9 +254,17 @@ class _Issues(object):
     def enabled(self, check: str) -> bool:
         return check == "core" or check in self.checks
 
-    def add(self, code: str, detail: str, check: Optional[str] = None, hint: Optional[str] = None) -> None:
+    def add(self, code: str, detail: str, check: Optional[str] = None, hint: Optional[str] = None,
+            merge: bool = False) -> None:
         rule = RULES[code]
-        if not self.enabled(check or rule.check) or code in self.items:
+        if not self.enabled(check or rule.check):
+            return
+        if code in self.items:
+            if merge:
+                old = self.items[code]
+                parts = [d for d in old.detail.split("; ") if d]
+                if detail and detail not in parts:
+                    self.items[code] = make_issue(code, "; ".join(parts + [detail]), old.hint)
             return
         self.items[code] = make_issue(code, detail, hint)
 
@@ -288,7 +298,7 @@ def evaluate(t: Target, ctx: EvalContext) -> List[Issue]:
     _derive_dotfiles(out, t, s, ctx)
     _derive_git(out, s)
     _derive_packages(out, s)
-    _derive_kerberos(out, s)
+    _derive_kerberos(out, t, s)
     _derive_ssh(out, s)
     _derive_vault(out, s)
     _derive_secrets(out, s)
@@ -309,7 +319,7 @@ def _status_issues(out: _Issues, t: Target, s: Mapping[str, Any], ctx: EvalConte
             continue
         detail = raw.get("detail") if isinstance(raw.get("detail"), str) else ""
         hint = raw.get("hint") if isinstance(raw.get("hint"), str) and raw.get("hint") else None
-        out.add(code, detail or RULES[code].title, hint=hint)
+        out.add(code, detail or RULES[code].title, hint=hint, merge=True)
 
 
 def _derive_home(out: _Issues, t: Target, s: Mapping[str, Any]) -> None:
@@ -370,8 +380,11 @@ def _derive_dotfiles(out: _Issues, t: Target, s: Mapping[str, Any], ctx: EvalCon
         out.add("E_MANIFEST_CORRUPT", "MANIFEST does not match manifest_sha256 of INSTALLED.json")
     elif status == "error":
         out.add("E_TOOL_BROKEN", "the integrity check failed")
-    drift = _drift(s)
-    if drift or status == "drift":
+    # ~/.tcshrc is an "unexpected" integrity finding (INTERFACES 9.1), but status reports it once, as
+    # W_TCSHRC_SHADOW, and leaves it out of W_DRIFT (A4 hand-off 2.4); the report does the same.
+    full = _drift(s)
+    drift = [(p, k) for p, k in full if p != ".tcshrc"]
+    if drift or (status == "drift" and not full):
         counts = []
         for kind in ("modified", "missing", "unexpected"):
             n = sum(1 for _p, k in drift if k == kind)
@@ -482,10 +495,13 @@ def _derive_packages(out: _Issues, s: Mapping[str, Any]) -> None:
             out.add("W_SSH_SELECTOR", "ssh-selector fails")
 
 
-def _derive_kerberos(out: _Issues, s: Mapping[str, Any]) -> None:
+def _derive_kerberos(out: _Issues, t: Target, s: Mapping[str, Any]) -> None:
     krb = _dict(s.get("kerberos"))
     k5 = _dict(krb.get("k5login"))
-    if k5.get("present") is False:
+    # A missing .k5login or group keytab matters only for the group accounts of config/accounts.yaml (a target
+    # with a kind); status gates both codes on generated/accounts.tsv, the same table (A4 hand-off R12).
+    group = t.kind is not None
+    if k5.get("present") is False and group:
         out.add("W_K5LOGIN_MISSING", "~/.k5login does not exist")
     elif k5:
         if k5.get("owner_ok") is False or _mode_bits(k5.get("mode")) & 0o022:
@@ -497,7 +513,7 @@ def _derive_kerberos(out: _Issues, s: Mapping[str, Any]) -> None:
         if k5.get("operator_listed") is False:
             out.add("I_K5LOGIN_OPERATOR_ABSENT", "the operator principal is not listed")
     kt = _dict(krb.get("keytab"))
-    if kt.get("present") is False:
+    if kt.get("present") is False and group:
         out.add("W_KEYTAB_MISSING", "no %s in %s" % (kt.get("expected") or "keytab", kt.get("dir") or "~/.krb5"))
     perms, unknown = [], []
     for item in _list(kt.get("files")):
