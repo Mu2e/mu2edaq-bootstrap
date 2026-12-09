@@ -310,24 +310,28 @@ def test_a_tampered_candidate_cannot_vouch_for_itself(tmp_path, tampered, keys):
     assert r.rc == 0 and r.json()["verified"] is True and ctl.installed_json()["version"] == "v0.9.1", r
 
 
-def test_a_pinned_account_without_an_installed_release_is_refused(tmp_path, tampered, keys):
-    """A pinned list but no complete release to verify with (current dangling, no release left): the session
-    refuses instead of letting the candidate's tooling verify itself; with a complete older release left, that
-    release's tooling is used."""
+def test_a_broken_current_and_a_reinstall_after_uninstall(tmp_path, tampered, keys):
+    """A dangling current with the release still there: that release's tooling verifies (and rejects the tampered
+    tag). No complete release at all (uninstall keeps state/, so the pinned list stays): first-install semantics,
+    the clone's tooling with the remaining pinned list, no new trust anchor from the deploy checkout."""
     a = keys.signers["A"]
     rig = _rig(tmp_path, tampered)
     proc, _session = _deploy_install(rig, tampered, keys, "v0.9.0")
     assert proc.returncode == 0
     mu = rig.home / ".mu2edaq"
-    release = mu / "releases" / rig.installed_json()["release_id"]
-    # current dangling, the release still there: its tooling verifies (and rejects the tampered tag).
+    release_id = rig.installed_json()["release_id"]
     os.unlink(str(mu / "current"))
     os.symlink("releases/no-such-release", str(mu / "current"))
     proc, session = _deploy_install(rig, tampered, keys, "v0.9.1")
     assert proc.returncode == 6 and session["installer"] == "installed", (proc.stdout, proc.stderr)
-    # no release left at all: refused before any install runs.
-    shutil.rmtree(str(release))
-    proc, session = _deploy_install(rig, tampered, keys, "v0.9.1")
-    assert proc.returncode == 4 and session["result"] == "precondition" and session["installer"] is None, session
-    assert "run mu2edaq-dotfiles repair" in session["error"]
-    assert _pinned(rig) == [a.fpr]
+    # put the link back, uninstall, and reinstall v0.9.0 through deploy's session.
+    os.unlink(str(mu / "current"))
+    os.symlink("releases/" + release_id, str(mu / "current"))
+    assert rig.df("verify").rc == 0
+    r = rig.df("uninstall", "--yes")
+    assert r.rc == 0 and not (mu / "current").exists() and _pinned(rig) == [a.fpr], r
+    proc, session = _deploy_install(rig, tampered, keys, "v0.9.0")
+    assert proc.returncode == 0 and session["installer"] == "candidate", (proc.stdout, proc.stderr)
+    install = json.loads(session["install"]["json"])
+    assert install["pinned_from"] == "state/trust-pinned" and install["signer_fpr"] == a.fpr
+    assert rig.installed_json()["version"] == "v0.9.0"

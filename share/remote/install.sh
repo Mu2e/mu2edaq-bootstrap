@@ -16,10 +16,10 @@
 #        --version vX.Y.Z ..., so the installed verifier and the pinned list state/trust-pinned check the
 #        candidate; a tampered candidate (say, a mu2edaq-verify-tag that always says ok) cannot vouch for
 #        itself. --trust-fingerprint is passed only when no pinned list exists yet (a dev install);
-#      - a first install: the clone's own ~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles install
-#        --version vX.Y.Z ... --trust-fingerprint FPR... (the deploy checkout's config/release-signers.fpr:
-#        the only time the deploy checkout's list is used); with a pinned list but no installed release
-#        to verify with, the session refuses (exit 4; run mu2edaq-dotfiles repair);
+#      - no complete release in the home (a first install, or a reinstall after uninstall): the clone's
+#        own ~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles install --version vX.Y.Z ..., as for any
+#        first install; trust comes from the pinned list uninstall kept, else from --trust-fingerprint
+#        FPR... (the deploy checkout's config/release-signers.fpr: the only case it is used);
 #      common options: --yes --json --on-drift P --deploy-run ID [--host-class C] [--allow-downgrade];
 #   4. the staged status --json --no-network (post-state) and the installed verify --json.
 # Dry-run mode (dry_run=1): no clone and no change; the staged tool runs
@@ -195,10 +195,6 @@ if [ -n "$_i_rel" ]; then
     _i_installer=installed
     _i_tool=$_i_rel/bin/mu2edaq-dotfiles
     set -- "$@" --source "$_i_clone"
-elif [ "$_i_pinned" = 1 ]; then
-    _i_out precondition E_INSTALL_FAILED \
-        "a pinned signer list but no installed release to verify the candidate with: run mu2edaq-dotfiles repair"
-    exit 4
 else
     _i_installer=candidate
     _i_tool=$_i_clone/runtime/bin/mu2edaq-dotfiles
