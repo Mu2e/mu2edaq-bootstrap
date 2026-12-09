@@ -90,6 +90,32 @@ seconds (65), at most
 .B throttle_retries
 times (2); then its target is unreachable.
 Never a reason for the next access mode.
+Since contract 1.7 a connect timeout on a host (or its jump host) that
+accepted a connection within
+.B connect_rate_window_s
+before the attempt counts too, and sessions through a jump host count on the
+jump host's window unless a live ControlMaster carries them.
+.TP
+.B limits.pacing_state
+File of the pacing window shared by every run of both fleet tools of the
+account (default
+.BR \(ti/.cache/mu2edaq\-bootstrap/pacing\-state.json ;
+.B none
+paces each run on its own).
+A per-user path: better set in
+.B \(ti/.config/mu2edaq/bootstrap/fleet.yaml
+or the environment than in the shared file.
+.TP
+.BR sandbox.samples ", " sandbox.login_budget_ms
+.B mu2edaq-dotfiles-deploy sandbox
+(gate G2): timed samples per smoke command, with an empty home (the baseline)
+and installed (5; 1\(en20), and the budget in milliseconds for the added p95
+of
+.B bash \-l \-i
+and
+.B tcsh \-l
+over the baseline median (250; over it, the warning
+.BR W_LOGIN_BUDGET ).
 .TP
 .BR timeouts.connect ", " timeouts.probe ", " timeouts.install ", " timeouts.verify
 Seconds (15, 60, 900, 60).
@@ -143,6 +169,9 @@ limits:
   connect_rate_window_s: 60
   throttle_backoff_s: 65
   throttle_retries: 2
+sandbox:
+  samples: 5
+  login_budget_ms: 250
 report:
   checks: [all, keytab\-kinit]
   fail_on: error

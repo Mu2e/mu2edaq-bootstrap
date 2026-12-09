@@ -19,9 +19,13 @@ Two layers, applied to everything the report writes (JSON, text, HTML and the ra
    - well-known token shapes (Vault/openbao ``hvs.``/``hvb.``/``s.`` tokens, GitHub ``gh?_``/``github_pat_``,
      ``sk-`` API keys, Slack ``xox?-``, AWS access key ids, JWTs, PEM private-key blocks) become ``<redacted>``;
    - explicitly named strings (the operator principal given with ``--operator-principal``) become
-     ``<principal>``.
+     ``<principal>``;
+   - only with ``long_tokens=N`` (deploy's sandbox output heads, contract 1.7): every run of N or more characters
+     from ``A-Z a-z 0-9 + = _ -`` becomes ``<redacted>``, whatever it is (a token of unknown shape; also a long
+     hex digest or knob name). Dots, slashes and colons end a run, so host names and paths keep their parts.
 
-The scrubber never touches hex digests, fingerprints, hostnames or paths, which the report needs.
+Without ``long_tokens`` the scrubber never touches hex digests, fingerprints, hostnames or paths, which the report
+needs.
 """
 
 from __future__ import annotations
@@ -79,13 +83,15 @@ class Redactor(object):
     :param accounts: managed group account names (``config/accounts.yaml``).
     :param group_principals: known group service principals (``generated/kerberos-principals.txt``).
     :param extra: exact strings to remove wherever they appear (the operator principal).
+    :param long_tokens: redact every run of this many or more token characters (``None``: off; module docs).
     """
 
     def __init__(self, accounts: Iterable[str] = (), group_principals: Iterable[str] = (),
-                 extra: Iterable[str] = ()) -> None:
+                 extra: Iterable[str] = (), long_tokens: Optional[int] = None) -> None:
         self.accounts: Set[str] = {a for a in accounts if a}
         self.group_principals: Set[str] = {p for p in group_principals if p}
         self.extra: List[str] = sorted({e for e in extra if e}, key=len, reverse=True)
+        self.long_tokens = re.compile(r"[A-Za-z0-9+=_-]{%d,}" % int(long_tokens)) if long_tokens else None
 
     # -- predicates ------------------------------------------------------------------------------------------
     def is_group_principal(self, principal: str) -> bool:
@@ -110,6 +116,8 @@ class Redactor(object):
         out = _JSON_ASSIGN_RE.sub(lambda m: '%s%s"<redacted>"' % (m.group("name"), m.group("sep")), out)
         out = _PRINCIPAL_RE.sub(self._principal, out)
         out = _EMAIL_RE.sub(self._email, out)
+        if self.long_tokens is not None:
+            out = self.long_tokens.sub("<redacted>", out)
         return out
 
     def _principal(self, match: "re.Match[str]") -> str:

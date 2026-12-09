@@ -148,6 +148,11 @@ FLEET_DEFAULTS: Dict[str, Option] = {
     # Contract 1.7: the pacing window kept across runs and tools of the operator's account (pacing_state.py).
     "pacing_state": Option("~/.cache/mu2edaq-bootstrap/pacing-state.json", kind="str", yaml="limits.pacing_state",
                            help="file of the new-connection window shared by every run (none = this run only)"),
+    # Contract 1.7: the sandbox's smoke-login measurement (deploy sandbox; gate G2).
+    "sandbox_samples": Option(5, yaml="sandbox.samples",
+                              help="samples per smoke command, with an empty home and installed (1-20)"),
+    "sandbox_login_budget_ms": Option(250, yaml="sandbox.login_budget_ms",
+                                      help="G2 budget: added p95 of an interactive smoke login, in ms"),
     "connect_timeout": Option(15, yaml="timeouts.connect", help="ssh ConnectTimeout in seconds"),
     "probe_timeout": Option(60, yaml="timeouts.probe", help="seconds allowed for a discovery session"),
     "install_timeout": Option(900, yaml="timeouts.install", help="seconds allowed for an install session"),

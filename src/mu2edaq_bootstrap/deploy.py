@@ -8,7 +8,8 @@ Subcommands (``plan`` is the default)::
     install    plan, then per home domain: pre-state, install on the primary, verify, verify every member
     update     like install, for targets that already have an install
     verify     read-only: every in-scope target's staged status, installed verify and non-interactive shells
-    sandbox    install into a throwaway home on every target, smoke logins, uninstall; the real home unchanged
+    sandbox    install into a throwaway home on every target, smoke logins measured against an empty-home baseline
+               (gate G2, contract 1.7), uninstall; the real home unchanged
     canary     install and verify, print the checklist (DESIGN C.6), then wait for go / no-go / rollback
     rollback   --run ID: walk the run's journal backwards: install --version <before>, or uninstall --restore
     uninstall  per home domain: mu2edaq-dotfiles uninstall [--restore latest|UTC]
@@ -96,6 +97,13 @@ STATUS_SCHEMA = "mu2edaq-dotfiles/status/1"
 _FPR_RE = re.compile(r"[0-9A-Fa-f]{40}")
 _UTC_RE = re.compile(r"[0-9]{8}T[0-9]{6}Z")
 _LEGACY_NAMES = (".bashrc", ".bash_profile", ".bash_logout", ".aliases", ".profile")
+#: Upper bound of ``sandbox_samples`` (sandbox.sh accepts samples=1..20).
+MAX_SANDBOX_SAMPLES = 20
+#: Smoke commands whose added time counts against the G2 login budget (DESIGN C.5; contract 1.7).
+SANDBOX_INTERACTIVE = ("bash -l -i", "tcsh -l")
+#: Bytes of a smoke command's stdout and stderr kept in the step record, and the token length the redactor removes.
+SANDBOX_HEAD_BYTES = 512
+SANDBOX_TOKEN_CHARS = 24
 
 #: The fleet table (which includes the report's two settings, INTERFACES 17.1 OD-10) plus the deploy-only settings
 #: (environment / .env / command line; kept out of the shared fleet.yaml). DEPLOY_OPTIONS lives in settings.py, so
@@ -160,6 +168,13 @@ def _positive_float(text: str) -> float:
     value = float(text)
     if not value > 0 or value != value or value == float("inf"):
         raise argparse.ArgumentTypeError("must be a positive number of seconds")
+    return value
+
+
+def _samples(text: str) -> int:
+    value = int(text)
+    if not 1 <= value <= MAX_SANDBOX_SAMPLES:
+        raise argparse.ArgumentTypeError("must be between 1 and %d" % MAX_SANDBOX_SAMPLES)
     return value
 
 
@@ -259,7 +274,12 @@ def build_parser() -> _Parser:
             p.add_argument("--decision", choices=("go", "no-go", "rollback"), default=None,
                            help="with --resume ID: continue a paused canary")
     sub.add_parser("verify", parents=common + [release], help="read-only verification of every target")
-    sub.add_parser("sandbox", parents=common + [release], help="install into a throwaway home and smoke-test")
+    p = sub.add_parser("sandbox", parents=common + [release], help="install into a throwaway home and smoke-test")
+    group = p.add_argument_group("sandbox measurement (gate G2)")
+    group.add_argument("--sandbox-samples", dest="sandbox_samples", type=_samples, default=None, metavar="N",
+                       help="timed samples per smoke command, with an empty home and installed (1-20, default 5)")
+    group.add_argument("--sandbox-login-budget-ms", dest="sandbox_login_budget_ms", type=_positive_int, default=None,
+                       metavar="MS", help="budget for the added p95 of an interactive smoke login (default 250)")
     p = sub.add_parser("rollback", parents=[config, reach, control, dry], help="roll back a run (--run ID)")
     p.add_argument("--run", dest="run_id", required=True, metavar="ID")
     p.add_argument("--transport", choices=("auto", "git", "bundle"), default=None)
@@ -616,6 +636,16 @@ def _snapshot(settings: Any) -> Dict[str, Any]:
     return out
 
 
+def _check_sandbox_settings(settings: Any) -> None:
+    """``sandbox_samples`` 1-20 and ``sandbox_login_budget_ms`` >= 1, from any source (``ValueError``)."""
+    samples = getattr(settings, "sandbox_samples", 5)
+    budget = getattr(settings, "sandbox_login_budget_ms", 250)
+    if isinstance(samples, bool) or not isinstance(samples, int) or not 1 <= samples <= MAX_SANDBOX_SAMPLES:
+        raise ValueError("sandbox_samples must be between 1 and %d, got %r" % (MAX_SANDBOX_SAMPLES, samples))
+    if isinstance(budget, bool) or not isinstance(budget, int) or budget < 1:
+        raise ValueError("sandbox_login_budget_ms must be a positive number of milliseconds, got %r" % (budget,))
+
+
 def _apply_run_settings(settings: Any, snapshot: Any) -> None:
     """Overlay the settings snapshot of an earlier run (meta.json) on ``settings``, except the options
     given on this command line and runs_dir (the run was found through the current one)."""
@@ -664,6 +694,7 @@ def cmd_new_run(ns: argparse.Namespace, argv: List[str], out: Output) -> int:
     try:
         limits = Limits.from_settings(settings)
         Pacing.from_settings(settings)
+        _check_sandbox_settings(settings)
     except ValueError as exc:
         raise UsageError(str(exc)) from None
     checkout = Path(os.path.abspath(os.path.expanduser(settings.checkout or str(REPO_ROOT))))
@@ -2037,13 +2068,22 @@ def _op_verify(ctx: Ctx) -> None:
 
 
 def _op_sandbox(ctx: Ctx, discovery: Dict[str, HostDiscovery]) -> None:
+    """Throwaway-home install, verify, smoke logins with an empty-home baseline (contract 1.7), uninstall.
+
+    The account script (``share/remote/sandbox.sh``, ``mu2edaq-bootstrap/sandbox/2``) times ``sandbox_samples``
+    runs of every smoke command, with an empty home first (the baseline: system rc files only) and then in the
+    installed home; :func:`_sandbox_measure` turns them into the step's measurement and the G2 budget verdict."""
     targets = _in_scope(ctx)
+    samples = int(getattr(ctx.settings, "sandbox_samples", 5) or 5)
+    budget = int(getattr(ctx.settings, "sandbox_login_budget_ms", 250) or 250)
+    redactor = _head_redactor()
     items = []
     for target in targets:
         transport = _transport_for(ctx, target.host.fqdn, discovery)
         release = ctx.release or {}
         args = ["version=%s" % release["tag"], "commit=%s" % release["commit"], "url=%s" % release["url"],
-                "transport=%s" % transport, "run=%s" % ctx.run.id] + ["trust=%s" % f for f in ctx.meta.get("trust") or []]
+                "transport=%s" % transport, "run=%s" % ctx.run.id, "samples=%d" % samples] + [
+                    "trust=%s" % f for f in ctx.meta.get("trust") or []]
         items.append(Item(target.key, target, "sandbox", tuple(args), "bundle" if transport == "bundle" else "plain"))
     outcomes = _sessions(ctx, "sandbox", items)
     for target in targets:
@@ -2056,19 +2096,144 @@ def _op_sandbox(ctx: Ctx, discovery: Dict[str, HostDiscovery]) -> None:
             continue
         body = outcome.body()
         real = (body.get("real_home") or {}).get("unchanged")
-        smoke = body.get("smoke") or []
+        smoke, verdict = _sandbox_measure(body.get("smoke") or [], budget, redactor)
+        measured = _sandbox_text(smoke, verdict)
         if real is False:
             result.set("failed", "E_SANDBOX_LEAK", "the real home changed during the sandbox run")
         elif outcome.frame is not None and outcome.frame.rc == 0:
-            result.set("passed", None, "; ".join("%s %sms out=%sB" % (s.get("cmd"), s.get("ms"), s.get("stdout_bytes"))
-                                                 for s in smoke if isinstance(s, dict)))
+            result.set("passed", "W_LOGIN_BUDGET" if verdict["ok"] is False else None, measured)
         else:
-            result.set("failed", "E_RC_SYNTAX" if outcome.frame is not None and outcome.frame.rc == 7
-                       else "E_INSTALL_FAILED", "sandbox stage %s, exit %s" % (
-                           body.get("stage"), outcome.frame.rc if outcome.frame else "?"))
+            rc = outcome.frame.rc if outcome.frame else None
+            failed = _sandbox_failures(smoke) if rc == 7 else ""
+            if failed:
+                result.set("failed", "E_RC_SYNTAX", "sandbox smoke logins failed (exit 7): %s" % failed)
+            else:
+                result.set("failed", "E_RC_SYNTAX" if rc == 7 else "E_INSTALL_FAILED", "sandbox stage %s, exit %s" % (
+                    body.get("stage"), "?" if rc is None else rc))
         _step(ctx, None, target, "sandbox", result.status, result.code, result.detail, outcome,
               sandbox={"stage": body.get("stage"), "smoke": smoke, "real_home_unchanged": real,
-                       "transport": body.get("transport")})
+                       "transport": body.get("transport"), "samples": body.get("samples", samples),
+                       "budget": verdict})
+
+
+def _head_redactor() -> Any:
+    """The redactor of the smoke output heads: the report's rules plus every run of 24+ token characters."""
+    from .report.redact import Redactor  # deferred: deploy needs it only for the sandbox
+    principals: List[str] = []
+    try:
+        path = REPO_ROOT / "runtime" / "generated" / "kerberos-principals.txt"
+        principals = [line.strip() for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    except OSError:
+        pass
+    return Redactor(accounts=list(_accounts_table()), group_principals=principals, long_tokens=SANDBOX_TOKEN_CHARS)
+
+
+def _rank(values: Sequence[int], percent: int) -> Optional[int]:
+    """Nearest-rank percentile: the ceil(percent/100 x n)-th smallest of the n values (None for none)."""
+    if not values:
+        return None
+    ordered = sorted(values)
+    return ordered[max(1, -(-percent * len(ordered) // 100)) - 1]
+
+
+def _ints(values: Any) -> List[int]:
+    return [int(v) for v in values if isinstance(v, (int, float)) and not isinstance(v, bool)] \
+        if isinstance(values, list) else []
+
+
+def _head(redactor: Any, value: Any) -> Optional[str]:
+    if not isinstance(value, str):
+        return None
+    return redactor.text(value.encode("utf-8", "replace")[:SANDBOX_HEAD_BYTES].decode("utf-8", "replace"))
+
+
+def _sandbox_measure(smoke: Sequence[Any], budget_ms: int,
+                     redactor: Any) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Per smoke command: the samples, their median and p95 (nearest rank), the baseline's, and ``added_ms_p95`` =
+    p95(installed) - median(baseline); the G2 verdict over the interactive commands (``bash -l -i``, ``tcsh -l``):
+    ``added_ms_p95 < budget_ms``. Accepts the sandbox/1 shape too (one ``ms`` per command, no baseline)."""
+    entries: List[Dict[str, Any]] = []
+    verdict: Dict[str, Any] = {"limit_ms": budget_ms, "ok": True, "over": [], "unknown": []}
+    for raw in smoke:
+        if not isinstance(raw, dict) or not isinstance(raw.get("cmd"), str):
+            continue
+        cmd = raw["cmd"]
+        interactive = bool(raw.get("interactive", cmd in SANDBOX_INTERACTIVE))
+        entry: Dict[str, Any] = {"cmd": cmd, "interactive": interactive}
+        if raw.get("available") is False:
+            entry["available"] = False
+            entries.append(entry)
+            continue
+        samples = _ints(raw.get("samples_ms")) or _ints([raw.get("ms")])
+        entry.update(available=True, rc=raw.get("rc"), samples=len(samples), samples_ms=samples,
+                     median_ms=_rank(samples, 50), p95_ms=_rank(samples, 95), stdout_bytes=raw.get("stdout_bytes"),
+                     stderr_bytes=raw.get("stderr_bytes"), stdout_head=_head(redactor, raw.get("stdout_head")),
+                     stderr_head=_head(redactor, raw.get("stderr_head")))
+        base = raw.get("baseline") if isinstance(raw.get("baseline"), dict) else None
+        base_samples = _ints(base.get("samples_ms")) if base else []
+        entry["baseline_median_ms"] = _rank(base_samples, 50)
+        entry["baseline_p95_ms"] = _rank(base_samples, 95)
+        entry["baseline"] = None if base is None else {
+            "rc": base.get("rc"), "samples": len(base_samples), "samples_ms": base_samples,
+            "stdout_bytes": base.get("stdout_bytes"), "stderr_bytes": base.get("stderr_bytes"),
+            "stdout_head": _head(redactor, base.get("stdout_head")),
+            "stderr_head": _head(redactor, base.get("stderr_head"))}
+        added = None
+        if entry["p95_ms"] is not None and entry["baseline_median_ms"] is not None:
+            added = entry["p95_ms"] - entry["baseline_median_ms"]
+        entry["added_ms_p95"] = added
+        entry["over_budget"] = None
+        if interactive:
+            if added is None:
+                verdict["unknown"].append(cmd)
+            else:
+                entry["over_budget"] = added >= budget_ms
+                if entry["over_budget"]:
+                    verdict["over"].append(cmd)
+        entries.append(entry)
+    if verdict["over"]:
+        verdict["ok"] = False
+    elif verdict["unknown"]:
+        verdict["ok"] = None
+    return entries, verdict
+
+
+def _sandbox_text(smoke: Sequence[Dict[str, Any]], verdict: Dict[str, Any]) -> str:
+    """The step detail: the G2 verdict first, then per command ``p95 (+added)`` or ``not installed``."""
+    parts = []
+    for entry in smoke:
+        if entry.get("available") is False:
+            parts.append("%s: not installed" % entry["cmd"])
+            continue
+        added = entry.get("added_ms_p95")
+        parts.append("%s p95 %sms (%s)" % (entry["cmd"], _ms(entry.get("p95_ms")),
+                                         "added unknown" if added is None else "%+dms" % added))
+    limit = verdict.get("limit_ms")
+    if verdict.get("ok") is False:
+        head = "over the G2 login budget (%sms): %s" % (limit, ", ".join(verdict.get("over") or []))
+    elif verdict.get("ok") is None:
+        head = "G2 login budget (%sms) not judged, no baseline: %s" % (limit, ", ".join(verdict.get("unknown") or []))
+    else:
+        head = "G2 login budget %sms ok" % limit
+    return "; ".join([head] + parts)
+
+
+def _sandbox_failures(smoke: Sequence[Dict[str, Any]]) -> str:
+    """Why the smoke stage failed: commands with a non-zero exit, non-interactive shells with output."""
+    found = []
+    for entry in smoke:
+        if entry.get("available") is False:
+            continue
+        if entry.get("rc") not in (0, None):
+            found.append("%s exit %s" % (entry["cmd"], entry["rc"]))
+        elif not entry.get("interactive") and ((entry.get("stdout_bytes") or 0) + (entry.get("stderr_bytes") or 0)):
+            found.append("%s printed %s+%s bytes (non-interactive)" % (entry["cmd"], entry.get("stdout_bytes") or 0,
+                                                                       entry.get("stderr_bytes") or 0))
+    return "; ".join(found)
+
+
+def _ms(value: Any) -> str:
+    return "?" if value is None else str(value)
 
 
 def _op_uninstall(ctx: Ctx) -> None:
@@ -2448,11 +2613,14 @@ def cmd_show_run(ns: argparse.Namespace, out: Output) -> int:
         last = run.path / "rounds" / rounds[-1]
         if not (last / "out" / ".complete").exists() and result is None:
             pending = rounds[-1]
+    sandbox = _sandbox_records(records)
     info = {"schema": "mu2edaq-bootstrap/show-run/1", "run": run.id, "path": str(run.path),
             "command": meta.get("command"), "created": meta.get("created"), "operator": meta.get("operator"),
             "release": meta.get("release"), "options": meta.get("options"), "events": events, "rounds": rounds,
             "pending_round": pending, "result": result,
             "canary": read_json_safe(run.file("canary.json"))}
+    if sandbox:
+        info["sandbox"] = sandbox
     if out.json_mode:
         out.emit(info)
         return EXIT["ok"]
@@ -2472,10 +2640,80 @@ def cmd_show_run(ns: argparse.Namespace, out: Output) -> int:
         out.say(_table(rows))
     else:
         out.say("No result yet.")
+    if sandbox:
+        _print_sandbox(out, sandbox)
     canary = info["canary"]
     if canary:
         out.say("Canary: %s" % canary.get("state"))
     return EXIT["ok"]
+
+
+def _sandbox_records(records: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """The last ``sandbox`` step record of every target that has a measurement: ``{target, outcome, code,
+    sandbox}``."""
+    found: Dict[str, Dict[str, Any]] = {}
+    for record in records:
+        if record.get("event") == "step" and record.get("step") == "sandbox" and isinstance(record.get("sandbox"),
+                                                                                              dict):
+            found[record.get("target") or "?"] = {"target": record.get("target"), "outcome": record.get("outcome"),
+                                                  "code": record.get("code"), "sandbox": record["sandbox"]}
+    return [found[key] for key in sorted(found)]
+
+
+def _print_sandbox(out: Output, records: Sequence[Dict[str, Any]]) -> None:
+    """show-run: the smoke measurement per target (contract 1.7) and the interactive commands' stderr heads."""
+    for record in records:
+        box = record["sandbox"]
+        smoke = [s for s in box.get("smoke") or [] if isinstance(s, dict)]
+        verdict = box.get("budget") if isinstance(box.get("budget"), dict) else None
+        if verdict is None:  # a run before contract 1.7: one sample per command, no baseline
+            smoke, verdict = _sandbox_measure(smoke, 0, _PlainText())
+            verdict = {"limit_ms": None, "ok": None, "over": [], "unknown": []}
+        state = {True: "ok", False: "OVER", None: "not judged"}[verdict.get("ok")]
+        out.say("")
+        out.say("Sandbox %s: %s%s; G2 login budget %s ms: %s; %s sample(s) per command (ms, nearest rank; "
+                "added = p95 - baseline median)" % (
+                    record["target"], record.get("outcome"), " " + record["code"] if record.get("code") else "",
+                    _ms(verdict.get("limit_ms")), state, _ms(box.get("samples"))))
+        rows = [("COMMAND", "N", "MEDIAN", "P95", "BASE-MED", "BASE-P95", "ADDED", "RC", "OUT/ERR B", "BASE OUT/ERR B")]
+        absent = [entry["cmd"] for entry in smoke if entry.get("available") is False]
+        for entry in smoke:
+            if entry.get("available") is False:
+                continue
+            base = entry.get("baseline") or {}
+            added = entry.get("added_ms_p95")
+            rows.append((entry["cmd"], _ms(entry.get("samples")), _ms(entry.get("median_ms")), _ms(entry.get("p95_ms")),
+                         _ms(entry.get("baseline_median_ms")), _ms(entry.get("baseline_p95_ms")),
+                         "?" if added is None else "%+d%s" % (added, " OVER" if entry.get("over_budget") else ""),
+                         _ms(entry.get("rc")), "%s/%s" % (_ms(entry.get("stdout_bytes")), _ms(entry.get("stderr_bytes"))),
+                         "%s/%s" % (_ms(base.get("stdout_bytes")), _ms(base.get("stderr_bytes"))) if base else "-"))
+        out.say("  " + _table(rows).replace("\n", "\n  "))
+        for cmd in absent:
+            out.say("  %s: not installed" % cmd)
+        for entry in smoke:
+            if not entry.get("interactive") or entry.get("available") is False:
+                continue
+            base = entry.get("baseline") or {}
+            for label, text in (("installed", entry.get("stderr_head")), ("baseline", base.get("stderr_head"))):
+                if text is None:
+                    continue
+                out.say("  %s stderr, %s (first %d bytes, redacted):%s" % (entry["cmd"], label, SANDBOX_HEAD_BYTES,
+                                                                         "" if text else " (empty)"))
+                for line in text.rstrip("\n").split("\n") if text else []:
+                    out.say("    | %s" % _visible(line))
+
+
+def _visible(text: str) -> str:
+    """Control characters (escape sequences, carriage returns) as ``\\xNN``, so a head cannot drive the terminal."""
+    return "".join(c if (c >= " " and c != "\x7f") or c == "\t" else "\\x%02x" % ord(c) for c in text)
+
+
+class _PlainText(object):
+    """A redactor that changes nothing (show-run of records that were redacted when they were written)."""
+
+    @staticmethod
+    def text(value: str) -> str:
+        return value
 
 
 if __name__ == "__main__":

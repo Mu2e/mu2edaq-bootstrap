@@ -176,6 +176,25 @@ A login-mode report of a host with many accounts takes about
 .I accounts
 / 3 minutes with the defaults; root mode takes one connection.
 .PP
+Since contract 1.7 the window is shared with every other run of both fleet
+tools of the account (the pacing state,
+.BR \(ti/.cache/mu2edaq\-bootstrap/pacing\-state.json ;
+.B \-\-pacing\-state
+.I FILE
+or
+.BR none ),
+a session through a jump host counts as a new connection to the jump host
+unless a live ControlMaster carries it, a connect timeout on a host (or its
+jump host) that accepted a connection within the window is
+.B throttled
+too, and direct sessions run with
+.B \-o ControlPath=none
+so that ssh reports its own errors; see
+.BR mu2edaq-dotfiles-deploy (1),
+.BR "Connection pacing" .
+A pacing state that cannot be used is a run warning; the run then paces
+itself alone.
+.PP
 Every output is redacted: person principals, e-mail addresses (except
 .BR account@host ),
 token shapes, secret-looking
@@ -343,6 +362,7 @@ One line per finished session on stderr.
 .BR \-\-connect\-rate\-window\-s ,
 .BR \-\-throttle\-backoff\-s ,
 .BR \-\-throttle\-retries ,
+.BR \-\-pacing\-state ,
 .BR \-\-config ,
 .BR \-\-env\-file ,
 .BR \-\-inventory ,
@@ -367,8 +387,15 @@ and
 .BR MU2EDAQ_DOTFILES_CONNECT_RATE_PER_HOST ,
 .BR _CONNECT_RATE_WINDOW_S ,
 .BR _THROTTLE_BACKOFF_S ,
-.BR _THROTTLE_RETRIES ),
-plus:
+.BR _THROTTLE_RETRIES ;
+.B pacing_state
+is
+.B limits.pacing_state
+and
+.BR MU2EDAQ_DOTFILES_PACING_STATE ;
+deploy's
+.B sandbox.*
+keys never warn), plus:
 .TP
 .B report_checks
 YAML

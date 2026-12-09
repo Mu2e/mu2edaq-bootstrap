@@ -28,6 +28,10 @@ limits:
   connect_rate_window_s: 60       # pacing window, seconds
   throttle_backoff_s: 65          # a refused session on a host that accepted one before waits this long
   throttle_retries: 2             # retries of a throttled session before it is unreachable
+  # pacing_state: ~/.cache/mu2edaq-bootstrap/pacing-state.json   # window shared by every run (none = per run)
+sandbox:                          # deploy sandbox, gate G2 (contract 1.7)
+  samples: 5                      # timed samples per smoke command, empty home (baseline) and installed (1-20)
+  login_budget_ms: 250            # added p95 of bash -l -i / tcsh -l over the baseline median must stay below
 timeouts: {connect: 15, probe: 60, install: 900, verify: 60}
 min_ticket_minutes: 60
 transport: auto                   # auto | git | bundle

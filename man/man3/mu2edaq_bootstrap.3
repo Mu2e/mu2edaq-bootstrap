@@ -148,7 +148,18 @@ writes the per-run
 (GSSAPI only, no delegation, BatchMode, ControlMaster on jump hosts,
 .BR "LogLevel INFO" );
 .B ssh_argv(cfg, host, login, jump_user, remote_cmd=\(dqexec /bin/sh \-s\(dq)
-builds the argv and refuses option injection.
+builds the argv and refuses option injection; since contract 1.7 a direct
+session (no jump host) gets
+.B DIRECT_OPTIONS
+.RB ( "\-o ControlPath=none" ),
+so it never attaches to a jump host's ControlMaster, whose clients print
+nothing when the master dies.
+.B MasterProbe(cfg).alive(jump, user)
+tells whether a live master carries that hop
+.RB ( "ssh \-G"
+for the
+.BR ControlPath ,
+then a Unix-socket connect).
 .TP
 .B classify
 .B classify(rc, stderr, timed_out)
@@ -224,6 +235,39 @@ reads the four settings
 .BR connect_rate_window_s ,
 .BR throttle_backoff_s ,
 .BR throttle_retries .
+Since contract 1.7,
+.B Pacer(pacing, clock, *, state=None, wall=time.time, jump_live=None, owner=None)
+keeps the window in a
+.B pacing_state.PacingState
+shared by every run (each start claimed under the file's lock by
+.BR Pacer.claim ),
+counts a task through a jump host
+.RB ( Task.jump ,
+.BR Task.jump_user )
+on the jump host too unless
+.B jump_live(jump, user)
+says a master carries it, and
+.B throttle_candidate(task, result)
+also takes ssh's own connect timeouts, judged on the failing host (the jump
+host when the hop names it): throttled when that host accepted a connection
+within the window before the attempt
+.RB ( Pacer.evidence ).
+.TP
+.B pacing_state
+.B open_state(settings)
+returns the
+.B PacingState
+of
+.B settings.pacing_state
+(none for
+.BR none ):
+.BR load() ,
+.BR "claim(hosts, now, rate, window, owner)" ,
+.BR "accept(host, when)" ,
+.BR accepted_at(host) ,
+.BR "merge(starts, accepted, owner)" ;
+.B error
+is set, and the state off, when the file cannot be written.
 .TP
 .B access
 .B access_order(host, settings)

@@ -192,7 +192,7 @@ smoke logins
 .RB ( "bash \-l \-i" ,
 .BR "sh \-l" ,
 .B tcsh \-l
-where installed,
+where installed (else reported as not installed),
 .BR "bash \-c true" ;
 20 s each, with
 .BR MU2EDAQ_DOTFILES_NO_NETWORK=1 ),
@@ -200,6 +200,9 @@ then uninstall the sandbox.
 The sha256 of the real home's managed paths is compared before and after; a
 difference is
 .BR E_SANDBOX_LEAK .
+See
+.B Sandbox measurement
+for how gate G2 is judged.
 .TP
 .B canary
 Install and verify, write
@@ -379,6 +382,88 @@ record and the summary count the throttled sessions.
 With pacing, a login-mode step on a host with many accounts takes about
 .I accounts
 / 3 minutes; root mode takes one connection.
+.PP
+Since contract 1.7 the window is kept across runs and tools: every run of
+.B mu2edaq\-dotfiles\-deploy
+and
+.B mu2edaq\-dotfiles\-report
+of the operator's account reads and updates the pacing state
+.RB ( pacing_state ,
+default
+.BR \(ti/.cache/mu2edaq\-bootstrap/pacing\-state.json ),
+and claims each start under a lock, so back-to-back and concurrent runs
+together keep within the rate.
+A session through a jump host counts as a new connection to the jump host
+too, unless a live ControlMaster for that jump host and jump account carries
+it (the tool asks the control socket that
+.B ssh \-G
+names; print mode runs
+.BR "ssh \-O check" ).
+A connect timeout of ssh itself (never the tool's own session timeout) on a
+host that accepted a connection within
+.B connect_rate_window_s
+before the attempt, in this run or another, is
+.B throttled
+as well: a limit that drops new connections instead of refusing them.
+The host judged is the jump host when the hop's own ssh names it
+.RB ( "ssh: connect to host" " JUMP " "port 22: ..." ),
+else the target; each retry is judged by its own start.
+Journal
+.B throttles
+entries name that
+.BR host .
+Direct sessions run with
+.BR "\-o ControlPath=none" :
+a direct session to a jump host used to attach to the jump host's
+ControlMaster, and a ControlMaster client prints nothing when its master
+dies (2026-12-09: the probe of g2gateway01 ended with ssh exit 255 after
+33 s and an empty stderr).
+Discovery details now end with ssh's own last message.
+.SS Sandbox measurement
+Before the install, the sandbox runs the smoke commands with an
+.I empty
+throwaway home (the baseline: only the host's system rc files run, never
+the account's own or legacy ones), with the same environment and bounds.
+Each command runs
+.B sandbox_samples
+(default 5) times in each home; no further sample once a command's samples
+took 20 s together.
+For every command the step record holds the samples,
+.B median_ms
+and
+.B p95_ms
+(nearest rank: the ceil(p/100 x n)-th smallest of n samples), the baseline's
+.B baseline_median_ms
+and
+.BR baseline_p95_ms ,
+and
+.BR "added_ms_p95 = p95_ms \- baseline_median_ms" ,
+plus the first 512 bytes of stdout and stderr of the first sample, installed
+and baseline, redacted (principals, secret assignments, known token shapes
+and every run of 24 or more characters from
+.BR A\-Z " " a\-z " " 0\-9 " " + " " = " " _ " " \- ).
+The interactive commands
+.RB ( "bash \-l \-i" ,
+.B tcsh \-l
+where installed) must stay below
+.B sandbox_login_budget_ms
+(default 250): over it the target stays
+.B passed
+with the warning
+.B W_LOGIN_BUDGET
+(exit 1) and the detail starts with "over the G2 login budget".
+The non-interactive
+.B sh \-l
+and
+.B bash \-c true
+must print nothing on stdout or stderr in the installed home; a byte fails
+the target
+.RB ( E_RC_SYNTAX ,
+the detail names the command).
+.B show\-run
+prints the measurement per target and the stderr heads of the interactive
+commands (control characters as
+.BR \(rsxNN ).
 .SS Home domains
 Targets of one account whose home is the same directory form one domain; one
 install on the
@@ -546,6 +631,12 @@ Seconds a throttled session waits before it is tried again (default 65).
 .TP
 .BI \-\-throttle\-retries " N"
 Retries of a throttled session before its target is blocked (default 2).
+.TP
+.BI \-\-pacing\-state " FILE"
+The pacing state shared by every run of both fleet tools (default
+.BR \(ti/.cache/mu2edaq\-bootstrap/pacing\-state.json ;
+.B none
+paces this run on its own).
 .SS Run control
 .TP
 .B \-\-yes
@@ -629,6 +720,21 @@ uses the bundle for a host whose probe could not reach the repository.
 Policy for drifted managed files, passed to the tool (default from
 .BR config/fleet.yaml :
 .BR abort ).
+.SS Sandbox measurement (sandbox)
+.TP
+.BI \-\-sandbox\-samples " N"
+Timed samples per smoke command, with the empty home and installed
+(1\(en20, default 5).
+.TP
+.BI \-\-sandbox\-login\-budget\-ms " MS"
+Budget for
+.B added_ms_p95
+of
+.B bash \-l \-i
+and
+.B tcsh \-l
+(default 250); over it,
+.BR W_LOGIN_BUDGET .
 .SH SETTINGS
 Precedence: command line >
 .B MU2EDAQ_DOTFILES_*
@@ -698,6 +804,23 @@ YAML
 .BR _THROTTLE_RETRIES .
 See
 .BR "Connection pacing" .
+.TP
+.BR pacing_state " (" limits.pacing_state ", " MU2EDAQ_DOTFILES_PACING_STATE )
+The pacing state shared by every run of both fleet tools
+.RB ( \(ti/.cache/mu2edaq\-bootstrap/pacing\-state.json ;
+.BR none :
+off).
+.TP
+.BR sandbox_samples ", " sandbox_login_budget_ms
+YAML
+.B sandbox.samples
+(5),
+.B sandbox.login_budget_ms
+(250);
+.BR MU2EDAQ_DOTFILES_SANDBOX_SAMPLES ,
+.BR _SANDBOX_LOGIN_BUDGET_MS .
+See
+.BR "Sandbox measurement" .
 .TP
 .BR connect_timeout ", " probe_timeout ", " install_timeout ", " verify_timeout
 YAML
@@ -788,6 +911,22 @@ the target, outcome, code, the access attempts and the
 and
 .B after
 states.
+A
+.B sandbox
+step adds
+.BR sandbox :
+.BR "stage transport real_home_unchanged samples" ,
+.B budget
+.RB ( "limit_ms ok over unknown" )
+and
+.BR smoke ,
+per command
+.BR "cmd interactive available" ,
+then
+.B "rc samples samples_ms median_ms p95_ms baseline_median_ms baseline_p95_ms"
+.B "added_ms_p95 over_budget stdout_bytes stderr_bytes stdout_head stderr_head"
+and
+.BR baseline .
 .TP
 .B ssh_config
 The per-run ssh configuration (GSSAPI only, no delegation, ControlMaster on
@@ -814,7 +953,13 @@ Print mode: the start times (epoch seconds) of the run's sessions to the
 host, for the pacing window of
 .BR commands.sh ;
 .B rate/<host>.ok
-marks a host that accepted a session.
+marks a host that accepted a session,
+.B rate/<host>.seen
+holds the epoch of its last acceptance (any run) and
+.B rate/<host>.seed
+the other runs' starts from the pacing state.
+.B ingest
+adds this run's entries to the pacing state.
 .TP
 .BR commands.sh ", " result.json ", " canary.json
 Print-mode commands; the result
@@ -822,6 +967,15 @@ Print-mode commands; the result
 also the
 .B \-\-json
 output); the canary pause state and decision.
+.TP
+.B \(ti/.cache/mu2edaq\-bootstrap/pacing\-state.json
+The pacing state
+.RB ( mu2edaq\-bootstrap/pacing\-state/1 ;
+per host the starts and the last accepted connection), shared with
+.BR mu2edaq\-dotfiles\-report (1);
+locked through
+.BR pacing\-state.json.lock .
+Deleting it forgets the history.
 .TP
 .B config/fleet.yaml
 Shared defaults; see
@@ -907,7 +1061,11 @@ but before its frame: the step may have run) and
 .BR E_INTERNAL ,
 and since 1.6 (report)
 .B E_DOMAIN_MIXED_SSH_CLASS
-(a home domain over two ssh classes, refused).
+(a home domain over two ssh classes, refused), and since 1.7
+.B W_LOGIN_BUDGET
+(sandbox: an interactive smoke login added at least
+.B sandbox_login_budget_ms
+over the empty-home baseline; the target still passed).
 .PP
 A session that ended without a frame counts as never started
 .RB ( blocked )
