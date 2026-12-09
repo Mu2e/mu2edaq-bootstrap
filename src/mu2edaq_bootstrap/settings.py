@@ -45,6 +45,10 @@ Lists are returned as tuples; mappings as new dicts whose list values are tuples
 :data:`FLEET_DEFAULTS` is the canonical option table of ``mu2edaq-dotfiles-deploy`` and
 ``mu2edaq-dotfiles-report`` (``config/fleet.yaml``). ``sshcmd``, ``access`` and ``executor`` read these
 attribute names, and every reader falls back to the same built-in defaults when an attribute is absent.
+Each tool adds its own table (:data:`DEPLOY_OPTIONS`, :data:`REPORT_OPTIONS`, collected in
+:data:`TOOL_OPTIONS`). The YAML files are shared, so the unknown-key warning has one rule for every caller: a
+key is unknown only when no table reads it (deploy never warns about ``report.*``, the report never about
+deploy's keys).
 """
 
 from __future__ import annotations
@@ -60,10 +64,12 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 import yaml
 
 __all__ = [
+    "DEPLOY_OPTIONS",
     "ENV_PREFIX",
     "FLEET_DEFAULTS",
     "KINDS",
     "Option",
+    "REPORT_OPTIONS",
     "SOURCES",
     "Settings",
     "SettingsError",
@@ -71,6 +77,7 @@ __all__ = [
     "load_settings",
     "read_dotenv",
     "standard_paths",
+    "TOOL_OPTIONS",
 ]
 
 #: Prefix of every environment / dotenv variable the operator tools read.
@@ -139,6 +146,29 @@ FLEET_DEFAULTS: Dict[str, Option] = {
     "on_drift": Option("abort", choices=("abort", "backup", "keep"), help="install policy for drifted files"),
     "control_dir": Option("~/.cache/mu2edaq-bootstrap/cm", help="ControlPath directory of the jump-host masters"),
 }
+
+#: Settings only ``mu2edaq-dotfiles-deploy`` reads (stream C; meant for the environment, ``.env`` or the command
+#: line, and kept out of the shared ``config/fleet.yaml``, but accepted there).
+DEPLOY_OPTIONS: Dict[str, Option] = {
+    "checkout": Option(None, kind="str", help="release source checkout (git archive, tags, release-signers.fpr)"),
+    "runs_dir": Option(None, kind="str", help="directory of the run directories (default <repo>/runs)"),
+    "lock_retries": Option(3, help="re-checks of a target whose install.lock is held, before it is blocked"),
+    "lock_retry_delay": Option(15.0, kind="float", help="seconds between those re-checks (direct mode)"),
+}
+
+#: Settings only ``mu2edaq-dotfiles-report`` reads (stream D); the ``REPORT_`` prefix keeps their environment
+#: names clear of the login knobs.
+REPORT_OPTIONS: Dict[str, Option] = {
+    "report_checks": Option(("all",), kind="list", yaml="report.checks", env="REPORT_CHECKS",
+                            help="report checks: all, or a comma list of check groups and opt-ins"),
+    "report_fail_on": Option("warn", choices=("never", "warn", "error"), yaml="report.fail_on",
+                             env="REPORT_FAIL_ON", help="exit-code threshold (--fail-on)"),
+}
+
+#: Every tool's own option table. The YAML files are shared (``config/fleet.yaml``, ``--config``,
+#: ``~/.config/mu2edaq/bootstrap/fleet.yaml``), so a key that any fleet tool reads is never an "unknown key"
+#: warning in another tool (C-6/D-5): ``load_settings`` warns only about keys that no table consumes.
+TOOL_OPTIONS: Dict[str, Dict[str, Option]] = {"deploy": DEPLOY_OPTIONS, "report": REPORT_OPTIONS}
 
 
 # --------------------------------------------------------------------------------------------------------------
@@ -474,10 +504,24 @@ def _lookup(doc: Mapping[str, Any], dotted: str) -> Tuple[bool, Any]:
     return True, node
 
 
+def _shared_specs() -> Dict[str, Tuple[Option, str, str, str]]:
+    """The compiled specs of every fleet tool's options (FLEET_DEFAULTS and TOOL_OPTIONS)."""
+    tables: Dict[str, Any] = dict(FLEET_DEFAULTS)
+    for table in TOOL_OPTIONS.values():
+        tables.update(table)
+    return _compile_specs(tables)
+
+
 def _unknown_yaml_keys(path: Path, doc: Mapping[str, Any], specs) -> List[str]:
-    """Leaf key paths of ``doc`` that no option consumes (typos such as ``limts:``)."""
-    exact = {ypath for (_spec, _kind, _env, ypath) in specs.values()}
-    subtrees = {ypath for (_spec, kind, _env, ypath) in specs.values() if kind == "dict"}
+    """Leaf key paths of ``doc`` that no option consumes (typos such as ``limts:``).
+
+    The fleet YAML files are shared by the tools: a key read by any table of :data:`TOOL_OPTIONS` (or by
+    :data:`FLEET_DEFAULTS`) is known to every caller, so deploy never warns about ``report.checks`` and the
+    report never about ``runs_dir`` (C-6/D-5)."""
+    every = dict(_shared_specs())
+    every.update(specs)
+    exact = {ypath for (_spec, _kind, _env, ypath) in every.values()}
+    subtrees = {ypath for (_spec, kind, _env, ypath) in every.values() if kind == "dict"}
     prefixes = set()
     for ypath in exact:
         parts = ypath.split(".")

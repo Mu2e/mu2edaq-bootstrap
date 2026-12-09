@@ -222,6 +222,45 @@ def test_fleet_defaults_against_the_repo_fleet_yaml():
     assert s.jump_user is None and s.command_timeout is None
 
 
+def test_tool_keys_are_known_to_every_tool(tmp_path):
+    """C-6/D-5: the fleet YAML files are shared, so neither tool warns about the other's keys: deploy reads
+    report.* without a warning, the report reads deploy's keys without one; typos still warn in both."""
+    shared = write(tmp_path / "shared.yaml", "\n".join([
+        "report: {checks: [dotfiles, kerberos], fail_on: error}",
+        "checkout: /srv/checkout",
+        "runs_dir: /srv/runs",
+        "lock_retries: 5",
+        "lock_retry_delay: 2.5",
+        "limits: {total: 8}",
+    ]) + "\n")
+    deploy_table = dict(FLEET_DEFAULTS, **st.DEPLOY_OPTIONS)
+    report_table = dict(FLEET_DEFAULTS, **st.REPORT_OPTIONS)
+    d = load_settings(None, deploy_table, {}, (), [shared])
+    r = load_settings(None, report_table, {}, (), [shared])
+    assert d.warnings == [] and r.warnings == []
+    assert (d.checkout, d.runs_dir, d.lock_retries, d.lock_retry_delay, d.parallel) == (
+        "/srv/checkout", "/srv/runs", 5, 2.5, 8)
+    assert not hasattr(d, "report_checks") and not hasattr(r, "checkout")
+    assert (r.report_checks, r.report_fail_on, r.parallel) == (("dotfiles", "kerberos"), "error", 8)
+    typo = write(tmp_path / "typo.yaml", "report: {chekcs: [all]}\nrun_dir: /x\n")
+    for table in (deploy_table, report_table):
+        joined = "\n".join(load_settings(None, table, {}, (), [typo]).warnings)
+        assert "'report.chekcs'" in joined and "'run_dir'" in joined
+    assert set(st.TOOL_OPTIONS) == {"deploy", "report"}
+
+
+def test_tool_tables_never_collide():
+    """Each tool table adds names, environment variables and YAML keys of its own."""
+    seen_env, seen_yaml = {}, {}
+    for table_name, table in [("fleet", FLEET_DEFAULTS)] + sorted(st.TOOL_OPTIONS.items()):
+        for name, opt in table.items():
+            env = opt.env or name.upper()
+            ypath = opt.yaml or name
+            assert env not in seen_env, (name, seen_env.get(env))
+            assert ypath not in seen_yaml, (name, seen_yaml.get(ypath))
+            seen_env[env], seen_yaml[ypath] = table_name, table_name
+
+
 def test_fleet_cli_and_env_names():
     ns = argparse.Namespace(per_jump=6, jump_user="mu2eshift", access="root")
     env = {"MU2EDAQ_DOTFILES_PARALLEL": "3", "MU2EDAQ_DOTFILES_CONNECT_TIMEOUT": "7"}

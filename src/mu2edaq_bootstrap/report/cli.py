@@ -36,6 +36,7 @@ Environment for reproducible output: ``SOURCE_DATE_EPOCH`` fixes the run's times
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
 import re
@@ -55,7 +56,7 @@ from ..accounts import AccountsError, load_accounts
 from ..executor import Limits
 from ..inventory import Host, Inventory, InventoryError, find_inventory, load_host_classes, load_inventory
 from ..selectors import SelectionError, add_arguments, select
-from ..settings import FLEET_DEFAULTS, Option, SettingsError, describe, load_settings, standard_paths
+from ..settings import FLEET_DEFAULTS, REPORT_OPTIONS, SettingsError, describe, load_settings, standard_paths
 from ..sshcmd import SshConfigError, write_ssh_config
 from ..versions import VersionsError, latest, remote_releases
 from . import aggregate, render_html, render_json, render_text, rules
@@ -82,15 +83,13 @@ EXIT_INCOMPLETE = 3
 EXIT_USAGE = 64
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
-#: deploy's option table plus the report's own settings.
+#: deploy's option table plus the report's own settings (settings.REPORT_OPTIONS: the tables live together in
+#: settings.py, so neither tool warns about the other's YAML keys, C-6/D-5).
 REPORT_DEFAULTS: Dict[str, Any] = dict(FLEET_DEFAULTS)
-REPORT_DEFAULTS.update({
-    "report_checks": Option(("all",), kind="list", yaml="report.checks", env="REPORT_CHECKS",
-                            help="checks: all (= %s) plus the opt-ins %s" % (",".join(rules.DEFAULT_CHECKS),
-                                                                             ",".join(rules.OPT_IN_CHECKS))),
-    "report_fail_on": Option("warn", choices=("never", "warn", "error"), yaml="report.fail_on", env="REPORT_FAIL_ON",
-                             help="exit-code threshold (--fail-on)"),
-})
+REPORT_DEFAULTS.update(REPORT_OPTIONS)
+REPORT_DEFAULTS["report_checks"] = dataclasses.replace(
+    REPORT_OPTIONS["report_checks"],
+    help="checks: all (= %s) plus the opt-ins %s" % (",".join(rules.DEFAULT_CHECKS), ",".join(rules.OPT_IN_CHECKS)))
 _ACCOUNT_RE = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 _DEST_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,252}")
 _RAW_NAME_RE = re.compile(r"[a-z_][a-z0-9_-]{0,31}@[a-z0-9][a-z0-9.-]*\.json")

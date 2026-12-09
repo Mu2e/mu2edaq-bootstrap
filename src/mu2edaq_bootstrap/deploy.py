@@ -62,7 +62,7 @@ from .payload import RC_ABSENT, RC_NO_RUNUSER, RC_NOT_ROOT, RC_REASONS, AccountR
 from .printer import (DirectRunner, Payloads, Pending, PrintRunner, ReplayError, Session, SessionSpec,
                       host_from_json, host_to_json)
 from .selectors import SelectionError, Target
-from .settings import FLEET_DEFAULTS, Option, SettingsError, describe, load_settings, standard_paths
+from .settings import DEPLOY_OPTIONS, FLEET_DEFAULTS, Option, SettingsError, describe, load_settings, standard_paths
 from .sshcmd import REMOTE_COMMAND, SshConfigError, write_ssh_config
 
 __all__ = ["DEPLOY_DEFAULTS", "EXIT", "StatusView", "build_parser", "main"]
@@ -86,13 +86,8 @@ _FPR_RE = re.compile(r"[0-9A-Fa-f]{40}")
 _UTC_RE = re.compile(r"[0-9]{8}T[0-9]{6}Z")
 _LEGACY_NAMES = (".bashrc", ".bash_profile", ".bash_logout", ".aliases", ".profile")
 
-#: Deploy-only settings (environment / .env / command line; kept out of the shared fleet.yaml).
-DEPLOY_OPTIONS: Dict[str, Option] = {
-    "checkout": Option(None, kind="str", help="release source checkout (git archive, tags, release-signers.fpr)"),
-    "runs_dir": Option(None, kind="str", help="directory of the run directories (default <repo>/runs)"),
-    "lock_retries": Option(3, help="re-checks of a target whose install.lock is held, before it is blocked"),
-    "lock_retry_delay": Option(15.0, kind="float", help="seconds between those re-checks (direct mode)"),
-}
+#: Deploy-only settings (environment / .env / command line; kept out of the shared fleet.yaml). The table lives
+#: in settings.py, next to the report's, so neither tool warns about the other's YAML keys (C-6/D-5).
 DEPLOY_DEFAULTS: Dict[str, Option] = dict(FLEET_DEFAULTS, **DEPLOY_OPTIONS)
 
 CHECKLIST = (
