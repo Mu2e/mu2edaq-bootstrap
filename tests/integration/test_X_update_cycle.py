@@ -238,8 +238,9 @@ def test_signed_update_cycle(tmp_path, release, keys):
 # Deliverable 8 (security, A4 hand-off R7): the installed release, not the candidate, verifies the candidate
 # ============================================================================================================
 TAMPERED_VERIFIER = """#!/bin/sh
-# A tampered verifier: vouches for any tag with the pinned key's fingerprint.
-printf 'ok %s\\n' '@FPR@'
+# A tampered verifier: vouches for any tag with the pinned key's fingerprint (in the contract 1.4
+# answer form, naming the objects it pretends to have verified).
+printf 'ok %s %s %s\\n' '@FPR@' "$(git -C "$1" rev-parse "refs/tags/$2")" "$(git -C "$1" rev-parse "$2^{commit}")"
 exit 0
 """
 
