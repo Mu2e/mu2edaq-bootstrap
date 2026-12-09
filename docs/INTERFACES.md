@@ -7,9 +7,9 @@ and update every consumer named in the affected section in the same change.
 Contract version: **1.6** (the 0.9.x/1.x series; 1.1, 1.2 and 1.3 fold in the Phase-1 and Phase-2 hand-offs, 1.4 the
 fixes of the adversarial review and of OD-3, OD-4, OD-9 and OD-14 (stream R-FIX), 1.5 the release preparation of
 v0.9.0 (man pages in the release), 1.6 the fix of the first live run (connection pacing, throttled retries, root
-first on mgr and mc1-worker) and 1.6 (lock) the lock races of CI run 48350991281, see §16; decisions still open
-are in §17). "Stub API 1" (§3) stays frozen for
-the whole 1.x major series.
+first on mgr and mc1-worker), 1.6 (lock) the lock races of CI run 48350991281 and 1.6 (report) the defects of the
+baseline report S-09, see §16; decisions still open are in §17). "Stub API 1" (§3) stays frozen for the whole 1.x
+major series.
 
 ---------------------------------------------------------------------------------------------------------
 
