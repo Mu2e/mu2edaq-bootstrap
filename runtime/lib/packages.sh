@@ -99,7 +99,9 @@ df_find_on_path() {
 }
 
 # df_tool_version NAME PATH: print the first dotted version number the tool reports (bounded,
-# stdin /dev/null, no update notifiers, a throwaway GNUPGHOME). Prints nothing if unknown.
+# stdin /dev/null, no update notifiers; GNUPGHOME, the XDG directories and gh's configuration
+# point into the temporary directory, so "--version" can never write into the home: status is
+# read-only). Prints nothing if unknown.
 df_tool_version() {
   case $1 in
     ssh) set -- "$2" -V ;;
@@ -108,9 +110,11 @@ df_tool_version() {
     kinit | klist | kdestroy) return 0 ;;
     *) set -- "$2" --version ;;
   esac
-  _df_tv_g=${df_tmp:-${TMPDIR:-/tmp}}/gnupg-version
-  _df_tv_out=$(df_timeout 10 env GH_NO_UPDATE_NOTIFIER=1 GNUPGHOME="$_df_tv_g" \
-    PYTHONDONTWRITEBYTECODE=1 "$@" </dev/null 2>&1 3>&-) || :
+  _df_tv_g=${df_tmp:-${TMPDIR:-/tmp}}/tool-version
+  _df_tv_out=$(df_timeout 10 env GH_NO_UPDATE_NOTIFIER=1 GH_PROMPT_DISABLED=1 GNUPGHOME="$_df_tv_g/gnupg" \
+    GH_CONFIG_DIR="$_df_tv_g/gh" XDG_CONFIG_HOME="$_df_tv_g/config" XDG_CACHE_HOME="$_df_tv_g/cache" \
+    XDG_DATA_HOME="$_df_tv_g/data" XDG_STATE_HOME="$_df_tv_g/state" PYTHONDONTWRITEBYTECODE=1 \
+    "$@" </dev/null 2>&1 3>&-) || :
   printf '%s\n' "$_df_tv_out" | sed -n 's/^[^0-9]*\([0-9][0-9]*\(\.[0-9][0-9]*\)\{1,\}\).*/\1/p' |
     head -n 1
 }
