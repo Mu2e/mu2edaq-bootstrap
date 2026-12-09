@@ -44,6 +44,18 @@ and deploy plan with zero refusals, throttled bursts retried, a refusing host no
 throttle, one root session per host and step). The fake fleet's `rate_limit` host key drives them; the other fleet
 fixtures turn pacing off (`MU2EDAQ_DOTFILES_CONNECT_RATE_PER_HOST=0`).
 
+Contract 1.7 (sandbox measurement, persistent pacing) adds `tests/unit/test_S_sandbox_measure.py` (nearest-rank
+median and p95, `added_ms_p95`, the G2 budget flag, redacted heads, show-run, the settings),
+`tests/unit/test_S_sandbox_script.py` (`share/remote/sandbox.sh` under sh, dash and `bash --posix`: the empty-home
+baseline, samples, heads, `tcsh -l` not installed, a noisy non-interactive shell fails), `tests/unit/test_S_pacing_17.py`
+(the window shared by back-to-back and concurrent runs, jump hosts counted unless a master carries them, connect
+timeouts judged on the failing host, `-o ControlPath=none`, the master probe against a listening socket, `commands.sh`
+seeds and timeout retries) and `tests/fleet/test_S_sandbox_pacing_fleet.py` (a slow, chatty release flagged
+`W_LOGIN_BUDGET` with redacted heads in show-run; three runs within one host window; three workers behind a
+dropping g2gateway01; a drop after an earlier run throttled and retried). The fake fleet's `rate_limit` has
+`style: drop` for limits that drop instead of refusing. Fleet fixtures keep the pacing state in their private
+`HOME`.
+
 ## 2. Running
 
 ```sh

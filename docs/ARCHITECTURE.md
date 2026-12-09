@@ -188,6 +188,13 @@ interactive login shows the notice or the `[y/N]` prompt (15 s); `y` runs the **
   scheduler re-queues the task after `throttle_backoff_s` (65 s), at most `throttle_retries` (2) times, then
   reports reach `throttled`. The pacer's clock is injected (tests run the windows fast). `commands.sh` applies the
   same window in whole seconds through files under `runs/<id>/rate/`.
+- **Pacing across runs** (contract 1.7). The window lives in `pacing_state.PacingState`
+  (`~/.cache/mu2edaq-bootstrap/pacing-state.json`), which every run of both tools reads at start and claims each new
+  connection in under an `flock` (read, check, append, atomic replace), so runs one after the other, or side by
+  side, share the host's limit. A session through a jump host counts on the jump host too unless
+  `sshcmd.MasterProbe` finds a live ControlMaster for that hop; direct sessions never use a master
+  (`-o ControlPath=none`). A connect timeout on a host (or its jump host) that accepted a connection within the
+  window is throttled like a refusal (`executor.throttle_candidate`, `Pacer.evidence`).
 - **Workers** each run one `ssh` subprocess in its own session (`start_new_session`), so a terminal Ctrl-C reaches
   only the tool; on timeout or interrupt the whole process group is killed. `Interrupted` carries the results so
   far; deploy journals them and exits 4.

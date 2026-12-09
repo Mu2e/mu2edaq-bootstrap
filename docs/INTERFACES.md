@@ -4,11 +4,13 @@ This file defines the boundaries between the components and the parallel work st
 When `docs/DESIGN.md` and this file disagree, **this file wins**. Change it only through the merge captain,
 and update every consumer named in the affected section in the same change.
 
-Contract version: **1.6** (the 0.9.x/1.x series; 1.1, 1.2 and 1.3 fold in the Phase-1 and Phase-2 hand-offs, 1.4 the
+Contract version: **1.7** (the 0.9.x/1.x series; 1.1, 1.2 and 1.3 fold in the Phase-1 and Phase-2 hand-offs, 1.4 the
 fixes of the adversarial review and of OD-3, OD-4, OD-9 and OD-14 (stream R-FIX), 1.5 the release preparation of
 v0.9.0 (man pages in the release), 1.6 the fix of the first live run (connection pacing, throttled retries, root
 first on mgr and mc1-worker), 1.6 (lock) the lock races of CI run 48350991281 and 1.6 (report) the defects of the
-baseline report S-09, see §16; decisions still open are in §17). "Stub API 1" (§3) stays frozen for the whole 1.x
+baseline report S-09, 1.7 the sandbox measurement of gate G2 (baseline, samples, added p95, output heads) and the
+persistent pacing (window across runs, jump hosts, connect timeouts, no ControlMaster for direct sessions) after the
+first live G2 sandbox runs, see §16; decisions still open are in §17). "Stub API 1" (§3) stays frozen for the whole 1.x
 major series.
 
 ---------------------------------------------------------------------------------------------------------
@@ -58,7 +60,7 @@ request into `docs/rollout/handoff/<stream>.md`; the merge captain applies or de
 | `runtime/bin/mu2edaq-dotfiles`, `runtime/lib/{install.sh,status.sh,packages.sh}` | A4 |
 | `runtime/libexec/{mu2edaq-tail,mu2edaq-integrity,mu2edaq-update-check,mu2edaq-verify-tag}`, `runtime/lib/trust.sh` | A5 |
 | `home/{gitconfig.in,ssh_config.in}`, `ssh/config.d/*`, `config/ssh-expectations.yaml` (rendered to `generated/ssh-expectations.tsv`), `runtime/libexec/gh-credential` | A6 |
-| `src/mu2edaq_bootstrap/{__init__,settings,inventory,accounts,selectors,versions,sshcmd,classify,payload,executor,access}.py`, `bin/*` | B |
+| `src/mu2edaq_bootstrap/{__init__,settings,inventory,accounts,selectors,versions,sshcmd,classify,payload,executor,access,pacing_state}.py`, `bin/*` | B |
 | `src/mu2edaq_bootstrap/{discovery,domains,journal,printer,deploy}.py`, `share/remote/*`, `config/{fleet,inventory-overrides}.yaml` | C |
 | `src/mu2edaq_bootstrap/report/*`, `share/report/*`, `share/schema/*` | D |
 | `tests/conftest.py`, `tests/helpers/*`, `tests/fakes/*`, `tests/container/*`, `.github/workflows/*`, `pytest.ini` | E |
@@ -1139,12 +1141,28 @@ def run_tasks(tasks: Sequence["Task"], limits: Limits, timeout: float) -> List["
 @dataclass class Pacing: rate: int = 3; window: float = 60.0; backoff: float = 65.0; retries: int = 2   # from_settings
 class Pacer: Pacer(pacing, clock=time.monotonic)   # one per tool run: per-host windows, hosts that accepted
 THROTTLED = "throttled"   # TaskResult.reach after the retries; TaskResult.throttles (retried attempts), .throttled
+# 1.7 (additive): Pacer(pacing, clock, *, state=None, wall=time.time, jump_live=None, owner=None)
+#   .counted(task) -> [host, jump?]  .ready_for(task, now)  .claim(task, now) -> None | retry time
+#   .accepted_within(host, since)  .evidence(host, kind, started)  .jump_starts  .blocker
+# Task.jump_user: Optional[str]; TaskResult.throttle_on: Optional[str]; ThrottledAttempt.host (to_json "host")
+def throttle_candidate(task, result) -> Optional[Tuple[str, str]]   # ("refusal"|"timeout", failing host) or None
+# pacing_state.py (1.7)
+class PacingState: PacingState(path, wall=time.time)   # .load() .claim(hosts, now, rate, window, owner) .accept()
+                                                       # .accepted_at(host) .merge(starts, accepted, owner) .error
+def open_state(settings) -> Optional[PacingState]; def state_path(settings) -> Optional[Path]   # "none": None
+# sshcmd.py (1.7): DIRECT_OPTIONS = ("-o", "ControlPath=none") on every direct session
+class MasterProbe: MasterProbe(cfg, ssh="ssh", ttl=1.0)   # .control_path(jump, user) .alive(jump, user) -> bool
+# report/redact.py (1.7): Redactor(..., long_tokens=None)   # N: every run of N+ [A-Za-z0-9+=_-] -> <redacted>
 # access.py
 def access_order(host: Host, settings) -> Tuple[str,...]                   # ("login","root") etc.
 ```
 
 ### 14.3 Remote protocol
-- **Invocation:** `ssh -F <run cfg> [-J <jump_user>@<jump>] <login>@<host> 'exec /bin/sh -s' < payload`.
+- **Invocation:** `ssh -F <run cfg> [-J <jump_user>@<jump> | -o ControlPath=none] <login>@<host> 'exec /bin/sh -s'
+  < payload`. Since 1.7 every direct session (no `-J`) carries `-o ControlPath=none`: a direct session to a jump host
+  matched the jump block and its `%C` equals that of the ProxyJump hop, so it attached to (or became) the hop's
+  master, and a ControlMaster client prints nothing at `LogLevel INFO` when its master dies (live 2026-12-09, S-07:
+  exit 255 after 33 s, empty stderr). The hops of jumped sessions keep sharing one master per (jump host, jump user).
 - **root mode:**
   - each account runs as `runuser -u <acct> -- env -i HOME=<home> USER=<acct> LOGNAME=<acct> SHELL=<shell> PATH=/usr/bin:/bin /bin/sh <script>`;
   - no rc file is read;
@@ -1223,7 +1241,8 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   `E_NOT_PROCESSED`, `E_PRECONDITION`, `E_PAYLOAD`, `E_NETWORK`, `E_TICKET`, `E_CHECKOUT`, `E_CONFIG`,
   `E_INVENTORY`, `E_SSH_CONFIG`, `E_REPLAY`, `W_VERSION` (installed version differs, not older), and since 1.4
   `E_OUTCOME_UNKNOWN` (the session ended before its frame; the step may have run) and `E_INTERNAL`, and since
-  1.6 (report) `E_DOMAIN_MIXED_SSH_CLASS`.
+  1.6 (report) `E_DOMAIN_MIXED_SSH_CLASS`, and since 1.7 `W_LOGIN_BUDGET` (sandbox: the added time of an
+  interactive smoke login is not below `sandbox_login_budget_ms`; the target stays `passed`, exit 1).
 - **Ssh class guard (1.6 (report)):** `plan`, `install`, `update`, `canary` and `sandbox` refuse a home domain whose
   member hosts resolve to more than one ssh class (`config/host-classes.yaml` as the installer resolves it, §13):
   every member is `blocked` `E_DOMAIN_MIXED_SSH_CLASS` with the detail `home domain Dn spans ssh classes (<short>
@@ -1265,6 +1284,33 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   - **record:** journal `session` records carry `throttled` (attempts the limit refused) and, in direct mode,
     `throttles` (`[{reach rc secs stderr backoff}]`, the retried attempts); `end` carries `throttled` (sessions with
     a throttled attempt); `result.json` adds `summary.throttled_sessions` when non-zero;
+  - **across runs, jump hosts, connect timeouts (1.7):**
+    - the window is kept in the **pacing state** (`pacing_state`, default
+      `~/.cache/mu2edaq-bootstrap/pacing-state.json`, schema `mu2edaq-bootstrap/pacing-state/1`: per host the starts
+      `[epoch, owner]` and the last acceptance `accepted`), shared by every run of deploy and the report of the
+      operator's account: a run starts from the other runs' starts within the window, and claims each start under
+      an exclusive `flock` of `<file>.lock` (read, check every counted host's window, append, replace the file
+      atomically), so back-to-back and concurrent runs together keep within `connect_rate_per_host` per
+      `connect_rate_window_s`. Entries older than `max(3600 s, window)` and more than 256 per host are dropped. A
+      file that cannot be read counts as empty and is rewritten; one that cannot be written turns the state off
+      for the run (a note on stderr, a report run warning), which then paces itself alone. `none` turns it off;
+    - a session through a jump host J (`-J`, J other than the target) also counts as a new connection to J,
+      unless a live ControlMaster for (J, jump user) carries the hop: `ssh -G -F <cfg> -l <user> J` (no connection)
+      gives the `ControlPath`, a Unix-socket `connect()` to it tells whether a master listens (cached 1 s). The
+      session starts only when every host it counts against has room;
+    - a failed attempt is judged on the host that failed: J when the hop's own ssh reports `ssh: connect to host J
+      port N: ...` or `Connection to J port N timed out`, else the target. Besides a refusal (`refused`,
+      `jump_down`), a **connect timeout** of ssh itself (`classify` says `timeout` and the tool did not stop the
+      session) is a throttle candidate. The evidence: for a refusal, an acceptance by that host earlier in this
+      run (1.6) or within `connect_rate_window_s` before the attempt started in another run (the state); for a
+      timeout, an acceptance within `connect_rate_window_s` before the attempt started, in any run. Each retry is
+      judged again by its own start. A jumped attempt that reached or was judged by the target (`classify.HOP_PROVEN`)
+      is an acceptance by J. An ssh exit 255 with an empty stderr is never a candidate (`error`);
+    - `commands.sh`: `rate/<host>.seed` (the state's other starts when the script is written) counts in the
+      gate, a session through a jump host without a live master (`ssh -F <cfg> -O check -l <user> J`) passes J's
+      gate too, `rate/<host>.seen` holds the epoch of the last acceptance (seeded from the state, then written
+      by the script) for the timeout evidence; `ingest` merges `rate/` into the state (owner `commands:<run>`);
+    - journal `throttles[]` entries add `host` (the host whose limit the attempt met);
   - **root sessions per host:** root-mode items of one round that go to the same host with the same payload (kind,
     arguments, tree, remote command) run as **one** session for all their accounts (`runuser` per account, each
     account's files written by that account; key `<step>:<n>:root:<host>[<accounts>]`, `meta.targets`, `domains`
@@ -1272,7 +1318,11 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
     `access_order` in `config/fleet.yaml` is `[root, login]` for `mgr` and `mc1-worker` (17.1, 2026-12-09).
 - **Settings:** B's `FLEET_DEFAULTS` (1.6 adds `connect_rate_per_host` 3, `connect_rate_window_s` 60,
   `throttle_backoff_s` 65, `throttle_retries` 2: YAML `limits.*`, environment `MU2EDAQ_DOTFILES_{CONNECT_RATE_PER_HOST,
-  CONNECT_RATE_WINDOW_S,THROTTLE_BACKOFF_S,THROTTLE_RETRIES}`, options of the same names on both tools) plus the
+  CONNECT_RATE_WINDOW_S,THROTTLE_BACKOFF_S,THROTTLE_RETRIES}`, options of the same names on both tools; 1.7 adds
+  `pacing_state` (`limits.pacing_state`, `MU2EDAQ_DOTFILES_PACING_STATE`, `--pacing-state FILE` on both tools),
+  `sandbox_samples` 5 (1-20; `sandbox.samples`, `MU2EDAQ_DOTFILES_SANDBOX_SAMPLES`, `sandbox --sandbox-samples N`)
+  and `sandbox_login_budget_ms` 250 (`sandbox.login_budget_ms`, `MU2EDAQ_DOTFILES_SANDBOX_LOGIN_BUDGET_MS`,
+  `sandbox --sandbox-login-budget-ms MS`); no login knob collides) plus the
   deploy-only `checkout` (release source checkout, default this repository), `runs_dir` (default `<repo>/runs`, git-ignored), `lock_retries` (3) and `lock_retry_delay` (15 s);
   environment `MU2EDAQ_DOTFILES_{CHECKOUT,RUNS_DIR,LOCK_RETRIES,LOCK_RETRY_DELAY}`. They are kept out of the shared
   `config/fleet.yaml` (§17 OD-10). `meta.json` stores a snapshot of every setting, so `--resume`, `ingest` and
@@ -1299,13 +1349,35 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   session, in spec order after their round; `discovery` one per host. A `step` record has `step` ∈ `pre-state install
   member-verify split verify sandbox uninstall rollback disable enable`, the fields `target host account domain label
   outcome code detail access`, `attempts[{mode reach rc frame_rc}]`, and `before`/`after` states `{installed version
-  release_id drift legacy backups home_id}` (`after.backup`: the backup set the install wrote). Rollback reads only
+  release_id drift legacy backups home_id}` (`after.backup`: the backup set the install wrote). A `sandbox` step adds
+  `sandbox{stage transport real_home_unchanged samples budget smoke}` (1.7): `budget{limit_ms ok over unknown}`
+  (`ok` false: an interactive command is over, null: not judged for want of a baseline) and per smoke command
+  `{cmd interactive available}`, then for an available one `rc samples samples_ms median_ms p95_ms
+  baseline_median_ms baseline_p95_ms added_ms_p95 over_budget stdout_bytes stderr_bytes stdout_head stderr_head
+  baseline{rc samples samples_ms stdout_bytes stderr_bytes stdout_head stderr_head}` (definitions under
+  "Sandbox" below). `show-run --json` adds `sandbox[{target outcome code sandbox}]`. Rollback reads only
   `step` records with `step=install, outcome=installed`. `ingest` re-runs the logic over the recorded rounds and
   writes only the records past those already in the file (replay numbering from 1), so no record appears twice.
 - **Account-script documents** (`share/remote/*.sh`; `lib.sh` is prepended to all but `status.sh`):
-  `mu2edaq-bootstrap/{probe,install-session,verify-session,uninstall-session,sandbox,switch}/1`, the tools' own JSON
-  embedded as strings; `status.sh` prints the tool's status document unchanged (and
-  `mu2edaq-bootstrap/error/1` with exit 4 when the payload has no staged tool).
+  `mu2edaq-bootstrap/{probe,install-session,verify-session,uninstall-session,switch}/1` and (1.7)
+  `mu2edaq-bootstrap/sandbox/2`, the tools' own JSON embedded as strings; `status.sh` prints the tool's status
+  document unchanged (and `mu2edaq-bootstrap/error/1` with exit 4 when the payload has no staged tool).
+- **Sandbox (1.7, gate G2):** `sandbox.sh ... samples=N` first runs the smoke commands (`bash -l -i`, `sh -l`,
+  `tcsh -l` when installed, `bash -c true`) with an **empty** throwaway home (the baseline: system rc files only,
+  never the account's own or legacy ones), then installs and runs them in the installed throwaway home; both with
+  `env -i HOME=H USER LOGNAME SHELL PATH=/usr/bin:/bin TERM=dumb KRB5CCNAME=FILE:H/krb5cc
+  MU2EDAQ_DOTFILES_NO_NETWORK=1`, stdin `/dev/null`, at most 20 s per run, N runs per command (no further one once
+  the command's runs took 20 s together). `sandbox/2` adds `samples` and per smoke command `interactive`,
+  `available` (false and nothing else for a shell that is not installed), `samples_ms`, the largest
+  `stdout_bytes`/`stderr_bytes` of a run, `stdout_head`/`stderr_head` (the first 512 bytes of the first run) and
+  `baseline` (the same for the empty home); `ms` is gone. Exit 7 when an installed run exits non-zero, or when
+  `sh -l` or `bash -c true` prints a byte on stdout or stderr; the baseline never fails the run. Deploy computes,
+  with nearest-rank percentiles (`pP` = the ceil(P/100 x n)-th smallest of n samples; the median is `p50`),
+  `median_ms`, `p95_ms`, `baseline_median_ms`, `baseline_p95_ms` and `added_ms_p95 = p95_ms - baseline_median_ms`;
+  the interactive commands (`bash -l -i`, `tcsh -l`) must have `added_ms_p95 < sandbox_login_budget_ms`, else
+  `W_LOGIN_BUDGET` (a passed target with a warning; it never fails the sandbox). The heads go into the step record
+  through the report's redactor with `long_tokens=24`; `show-run` prints the table and the stderr heads of the
+  interactive commands, control characters as `\xNN`.
 
 ### 14.5 Report tool (`mu2edaq-dotfiles-report`, D; D-10)
 
@@ -1341,7 +1413,9 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   with reach `throttled`, and gives the info code `I_THROTTLED` (fleet-only, `core`); a target whose attempts were
   all throttled has reach `throttled` and `E_UNREACHABLE`; a run warning counts the throttled sessions. Root mode
   is one session per host for every pending account; a root path that answers with the reserved 103/104 moves the
-  accounts to the next mode, as `auth_denied` does. `--local` sessions are not paced.
+  accounts to the next mode, as `auth_denied` does. `--local` sessions are not paced. Since 1.7 the report shares
+  deploy's pacing state (`--pacing-state`; a state that cannot be used is a run warning), counts jump hosts, judges
+  connect timeouts, and runs direct sessions with `-o ControlPath=none`, all as in 14.4.
 - **Domains and caps (1.4):** home domains come from deploy's `domains.build_domains` (OD-9; ids keep the report's
   form `marker:<uuid>`, `nfs|local:<owner>:<inode>`, `unknown:<target>`); a session to a host that is a jump host of
   the selection counts against its `per_jump` cap; an account expected on the host's class is collected through its
@@ -1383,8 +1457,8 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   - `ssh`/`getent`/`findmnt` read the fake fleet topology from `$FAKE_FLEET` (YAML). Since 1.6 a host may carry
     `rate_limit: {count, window, style}`: the fake ssh refuses a connection when `count` connections from the same
     source (the previous hop, or the client) arrived within `window` seconds, every attempt counted, with OpenSSH's
-    messages (`style: channel`, or `mux` for the dead forward seen through a ControlMaster), and logs
-    `result: throttled`. Known limit (C-5, D-7): a
+    messages (`style: channel`, or `mux` for the dead forward seen through a ControlMaster, or since 1.7 `drop`: a
+    connect timeout on the leg that hit the limit), and logs `result: throttled`. Known limit (C-5, D-7): a
     login-mode payload runs its account scripts under `env -i … PATH=/usr/bin:/bin`, which drops `FAKE_FLEET_*` and
     the fakes; C works around it with `tests/fixtures/C/bin/env` first on `MU2EDAQ_PAYLOAD_PATH`.
 - **pytest markers:**
@@ -1644,6 +1718,48 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   - §14.4, §14.5: deploy refuses a home domain whose member hosts map to more than one ssh class (deploy-local
     `E_DOMAIN_MIXED_SSH_CLASS`, no session) and the report flags it with the new warn code
     `W_DOMAIN_MIXED_SSH_CLASS` (fleet-only; 50 codes, DESIGN C.2 and both schemas).
+
+- **1.7 (2026-12-09, sandbox measurement and persistent pacing, after the first live G2 sandbox runs).** Branch
+  `fix/sandbox-measure`. Evidence: `mu2edaq-dotfiles-deploy sandbox --version v0.9.0 --yes`, one run per target,
+  back to back (22:41:23-22:42:49 UTC): seven targets passed with `real_home_unchanged`; each smoke command was
+  timed once (`bash -l -i` 267-623 ms, `sh -l` 53-175 ms, `bash -c true` 3-8 ms) with no baseline, so G2's "added"
+  time was unknown, and `bash -l -i` wrote 254-266 bytes to stderr that were counted, not kept. S-07 (mu2edaq@
+  g2gateway01, direct) ended with ssh exit 255 after 32.95 s and an empty stderr at 22:42:05, 16 s after S-03r's
+  last session through g2gateway01 as `-J mu2edaq@g2gateway01`. DESIGN C.1/C.5 and OPERATIONS 1.4/1.11/1.12
+  changed with it.
+  - **Why the stderr was empty** (not part of the contract text, the reason for §14.3): `ssh -G` of the live run's
+    configuration gives the direct `mu2edaq@g2gateway01.fnal.gov` and the hop `-l mu2edaq g2gateway01.fnal.gov`
+    the same `ControlPath` (`%C` hashes local host, host, port and user), `ControlMaster auto` and
+    `ControlPersist 120`, and the master of the S-03/S-03r hops was within its 120 s. So the probe was a
+    ControlMaster client. Its stderr did not even hold the post-quantum key-exchange warning that every new
+    connection to g2gateway01 prints (S-03's probe: 2 x 219 bytes), so it never made a connection of its own. A
+    client logs nothing at INFO when its master dies (`debug2` "Control master terminated unexpectedly"), and a
+    `ControlPersist` master detaches with stderr on `/dev/null`; reproduced with a local sshd (the server drops the
+    master's connection: the client exits 255 with 0 bytes; with `-o ControlPath=none` it prints `Connection to
+    ... closed by remote host.`). Ruled out: two addresses (g2gateway01 has one A record; a timed-out connect prints
+    `ssh: connect to host ...: Operation timed out` after one `ConnectTimeout`), `LogLevel` (INFO prints connect
+    errors), the probe's stderr capture (the executor pipes every session's stderr). What made g2gateway01 drop or
+    stall the master's session is not known from this side.
+  - §14.2: executor `Pacer(..., state, wall, jump_live, owner)` with `counted`, `ready_for`, `claim`,
+    `accepted_within`, `evidence`; `Task.jump_user`, `TaskResult.throttle_on`, `ThrottledAttempt.host`,
+    `throttle_candidate`; module `pacing_state` (`PacingState`, `open_state`, `state_path`); `sshcmd.MasterProbe`,
+    `sshcmd.DIRECT_OPTIONS`; `Redactor(long_tokens=)`.
+  - §14.3: every direct session carries `-o ControlPath=none`.
+  - §14.4: the pacing state (window across runs and tools, claims under `flock`), jump hosts counted unless a live
+    master carries the hop, connect timeouts judged as throttles on the failing host (target or jump), each
+    attempt by its own start; `commands.sh` `rate/<host>.seed`/`.seen`, the jump gate (`ssh -O check`), `ingest`
+    merges `rate/` into the state; journal `throttles[].host`; discovery details carry ssh's last message.
+  - §14.4: sandbox `sandbox/2` (empty-home baseline, `samples=N`, heads, `available`), the operator-side metrics
+    (`median_ms`, `p95_ms` nearest rank, `baseline_*`, `added_ms_p95 = p95_ms - baseline_median_ms`), the G2 budget
+    over `bash -l -i` and `tcsh -l` (deploy-local warning `W_LOGIN_BUDGET`, never a failure), non-interactive
+    output on stdout or stderr is a failure (exit 7), redacted heads (512 bytes, `long_tokens=24`), the step's
+    `sandbox{samples budget smoke[...]}` and `show-run`'s table, heads and `sandbox[]`.
+  - Settings `pacing_state` (both tools), `sandbox_samples` 5 and `sandbox_login_budget_ms` 250 (`FLEET_DEFAULTS`,
+    YAML `limits.pacing_state`, `sandbox.samples`, `sandbox.login_budget_ms`, `MU2EDAQ_DOTFILES_*`, options; no
+    login knob collides).
+  - §14.5: the report shares the pacing state and the 1.7 connection rules.
+  - Test harness (§15): the fake fleet's `rate_limit` `style: drop`. Fleet test fixtures keep the state in their
+    private `HOME`; a settings namespace without `pacing_state` (a run recorded before 1.7, unit tests) has none.
 
 ## 17. Open decisions
 

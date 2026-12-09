@@ -3,6 +3,69 @@
 All notable changes to mu2edaq-bootstrap. Versions are strict, annotated, GPG-signed tags `vX.Y.Z` whose `VERSION`
 file equals the tag (decisions D20, D21); see `docs/OPERATIONS.md` section 4 for cutting a release.
 
+## [Unreleased] - 0.9.1
+
+### Contract 1.7: sandbox measurement and persistent pacing
+
+Follows the first live G2 sandbox runs (2026-12-09 22:41-22:43 UTC, `mu2edaq-dotfiles-deploy sandbox --version v0.9.0`,
+one run per target, back to back): seven targets passed with the real home unchanged, but every smoke command was
+timed once with no baseline, so the "added" login time of gate G2 was unknown, and the 254-266 bytes on the stderr
+of `bash -l -i` were counted, not recorded. S-07 (mu2edaq@g2gateway01) was blocked `E_UNREACHABLE` after 33 s with
+ssh exit 255 and an empty stderr, right after S-03 and S-03r had used g2gateway01 as their jump host.
+
+#### Sandbox (`share/remote/sandbox.sh`, `mu2edaq-bootstrap/sandbox/2`; deploy `sandbox`, `show-run`)
+
+- **Baseline:** before the install the same smoke commands run with an **empty** throwaway home (system rc files
+  only, same `env -i` environment and 20 s bound); the account's own and legacy rc files never run.
+- **Samples:** `sandbox_samples` (default 5, 1-20) timed runs per command, empty home and installed; no further
+  sample once a command's samples took 20 s together.
+- **Metrics** per command (step record `sandbox.smoke[]`): `samples`, `samples_ms`, `median_ms`, `p95_ms` (nearest
+  rank: the ceil(p/100 x n)-th smallest sample), `baseline_median_ms`, `baseline_p95_ms`, and
+  `added_ms_p95 = p95_ms - baseline_median_ms`.
+- **G2 budget:** the interactive commands (`bash -l -i`, `tcsh -l` when installed) need `added_ms_p95` below
+  `sandbox_login_budget_ms` (default 250). Over it, the target stays `passed` with the new deploy-local warning
+  code **`W_LOGIN_BUDGET`** (exit 1) and the detail starts with "over the G2 login budget"; `sandbox.budget`
+  records `{limit_ms ok over unknown}`. Output of a non-interactive shell (`sh -l`, `bash -c true`) in the
+  installed home, on stdout or stderr, is still a failure (exit 7, `E_RC_SYNTAX`), now with the command named.
+- **Output heads:** the first 512 bytes of stdout and stderr of the first sample of every command (installed and
+  baseline) are kept as text, redacted (the report's redactor plus every run of 24 or more token characters);
+  `show-run` prints the table and the stderr heads of the interactive commands (control characters escaped).
+- A shell that is not installed is reported as such (`tcsh -l: not installed`), not left out.
+- Settings `sandbox_samples` / `sandbox_login_budget_ms`: YAML `sandbox.samples` / `sandbox.login_budget_ms`,
+  environment `MU2EDAQ_DOTFILES_SANDBOX_SAMPLES` / `MU2EDAQ_DOTFILES_SANDBOX_LOGIN_BUDGET_MS`, options
+  `--sandbox-samples N` / `--sandbox-login-budget-ms MS` of `sandbox`.
+
+#### Connections (both fleet tools)
+
+- **Why S-07's stderr was empty:** the per-run ssh configuration gives the jump hosts `ControlMaster auto` and
+  `ControlPersist 120`, and a *direct* session to a jump host matches that block with the same `ControlPath` (`%C`)
+  as the ProxyJump hop `ssh -l mu2edaq -F cfg -W ... g2gateway01.fnal.gov` of the previous runs, so the probe
+  attached to (or became) that master. A ControlMaster client logs nothing at `LogLevel INFO` when its master dies
+  ("Control master terminated unexpectedly" is `debug2`), and a `ControlPersist` master detaches with its stderr
+  on `/dev/null`. Reproduced against a local sshd: a mux client whose master's connection the server drops exits
+  255 with 0 bytes on stderr; the same session with `-o ControlPath=none` prints `Connection to ... closed by
+  remote host.` g2gateway01 has one address, and a timed-out new connection prints `ssh: connect to host ...: Operation
+  timed out` after one `ConnectTimeout`. **Every direct session now runs with `-o ControlPath=none`**; the hops of
+  jumped sessions still share one master per (jump host, jump user). Discovery details now carry ssh's last
+  message (`timeout: ssh: connect to host ... Connection timed out`, or "ssh exited 255 without a message").
+- **Persistent pacing window:** the per-host window of new connections is kept in
+  `~/.cache/mu2edaq-bootstrap/pacing-state.json` (setting `pacing_state`, YAML `limits.pacing_state`, environment
+  `MU2EDAQ_DOTFILES_PACING_STATE`, option `--pacing-state FILE` of both tools; `none` turns it off), shared by every
+  run of deploy and the report of the operator's account: a start is claimed under an `flock` and the file is
+  replaced atomically, so back-to-back and concurrent runs together keep `connect_rate_per_host` per
+  `connect_rate_window_s`. `--print-commands` seeds `commands.sh` with it (`rate/<host>.seed`, `rate/<host>.seen`)
+  and `ingest` adds the script's starts back. A file that cannot be used never fails a run.
+- **Jump hosts counted:** a session through a jump host counts as a new connection to the jump host too, unless a
+  live ControlMaster carries the hop (`ssh -G` gives its `ControlPath`, a socket `connect()` tells whether a master
+  listens; `commands.sh` asks `ssh -O check`).
+- **Connect timeouts:** a connect or banner timeout of ssh itself (never the tool's own session timeout) on a host
+  that accepted a connection within `connect_rate_window_s` before the attempt (this run or, through the state,
+  another) is `throttled` and retried as a refusal is (a per-source limit that drops instead of refusing). The
+  failing host is the jump host when the hop's own ssh names it (`ssh: connect to host <jump> port 22: ...`).
+  Journal `throttles[]` entries add `host`; ssh exit 255 with an empty stderr stays `error`.
+- Tests: `tests/unit/test_S_{sandbox_measure,sandbox_script,pacing_17}.py`,
+  `tests/fleet/test_S_sandbox_pacing_fleet.py`; the fake fleet's `rate_limit` has `style: drop`.
+
 ## [0.9.0] - 2026-12-09
 
 First release of the managed login environment, contract 1.6 (`docs/INTERFACES.md` section 16, including the

@@ -108,8 +108,40 @@ bin/mu2edaq-dotfiles-deploy show-run <run-id>
 Each target gets a throwaway home: the release is installed there (`--no-packages`), verified, and logged into
 (`bash -l -i`, `sh -l`, `tcsh -l` where installed, `bash -c true`, 20 s each, with the update check off); then it is
 uninstalled. The sha256 of the real home's managed paths before and after must be equal (`real_home.unchanged`;
-otherwise `E_SANDBOX_LEAK`). Gate G2 also needs: zero bytes from non-interactive shells, p95 added interactive
-login time under 250 ms, tcsh working.
+otherwise `E_SANDBOX_LEAK`).
+
+**How G2 is judged (contract 1.7).** Before the install the same four commands run with an *empty* throwaway home
+(the baseline: only the host's system rc files, never the account's own or legacy ones). Each command runs
+`sandbox_samples` times (5) in both homes. For each command:
+
+| Field | Meaning |
+|---|---|
+| `median_ms`, `p95_ms` | nearest rank over the installed samples: the ceil(p/100 x n)-th smallest (n = 5: the 3rd and the 5th) |
+| `baseline_median_ms`, `baseline_p95_ms` | the same over the empty-home samples |
+| `added_ms_p95` | `p95_ms - baseline_median_ms`: what our environment adds, erring on the large side |
+| `stdout_head`, `stderr_head` | the first 512 bytes of the first sample, redacted (principals, secrets, any run of 24+ token characters) |
+
+- **Login time:** `added_ms_p95` of `bash -l -i` and of `tcsh -l` (where installed) must be below
+  `sandbox_login_budget_ms` (250). Over it, the target stays `passed` with the warning `W_LOGIN_BUDGET` (exit 1), and
+  the detail starts with "over the G2 login budget". Rerun the target before concluding: a busy host on one run is
+  not a defect of the release. G2 needs no `W_LOGIN_BUDGET` on S-01..S-08.
+- **Silence:** `sh -l` and `bash -c true` must print 0 bytes on stdout and on stderr in the installed home; any
+  byte fails the target (`E_RC_SYNTAX`, the detail names the command and the byte counts). `bash -l -i` without a
+  terminal prints bash's own job-control lines on stderr; compare its `stderr_head` with the baseline's: the
+  difference is ours.
+- **tcsh:** none of the surveyed hosts has tcsh; the result says `tcsh -l: not installed`.
+
+```sh
+bin/mu2edaq-dotfiles-deploy sandbox --version v0.9.1 --yes --targets mu2eshift@mu2e-mgr-01 --sandbox-samples 5
+bin/mu2edaq-dotfiles-deploy show-run <run-id>      # the table per target and the interactive stderr heads
+# added_ms_p95 per target and command, from the JSON form:
+bin/mu2edaq-dotfiles-deploy show-run <run-id> --json | python3 -c 'import json, sys
+for t in json.load(sys.stdin).get("sandbox", []):
+    for s in t["sandbox"]["smoke"]: print(t["target"], s["cmd"], s.get("added_ms_p95"))'
+```
+
+The sandbox runs may follow each other directly: since 1.7 the pacing window is shared by every run (1.12), so the
+next run waits for the previous runs' connections instead of tripping a host's limit.
 
 The sandbox list: S-01 mgr-01 as mu2eshift, S-02 mu2e-trk-01 (NFS client), S-03 mc1-worker-05 login mode, S-03r
 mc1-worker-05 as mu2etem root mode, S-04 mc1-cr-01 (AlmaLinux 10), S-05 mu2egateway01, S-06 mu2edaq04 (test stand),
@@ -306,6 +338,7 @@ Deploy-local codes (in `result.json` and the journal only):
 | `E_OUTCOME_UNKNOWN` | the session of an install, uninstall or rollback ended after its payload was sent but before its frame: the step may have run | `bin/mu2edaq-dotfiles-deploy verify` on the target; rerun it, or `rollback --run <run-id>` (which undoes it) |
 | `E_INTERNAL` | the tool itself failed (exit 3, one line; `MU2EDAQ_DOTFILES_DEBUG=1` adds the traceback) | rerun with `MU2EDAQ_DOTFILES_DEBUG=1` and report it (a defect) |
 | `W_VERSION` | installed version differs, not older | informational; `install` brings it to the target |
+| `W_LOGIN_BUDGET` | sandbox: an interactive smoke login (`bash -l -i`, `tcsh -l`) added `sandbox_login_budget_ms` or more over the empty-home baseline (p95 against the baseline median) | `show-run <run-id>` for the samples and heads; rerun the target; if it holds, profile the login (`MU2EDAQ_DOTFILES_TRACE=1`) before G2 |
 
 ### 1.12 Connection pacing, throttling and root mode on multi-account hosts [operator]
 
@@ -362,6 +395,32 @@ Settings (`limits.*` in `config/fleet.yaml`, `MU2EDAQ_DOTFILES_*`, or the comman
 
 If a run was throttled anyway: wait a minute (the window), rerun only the unreachable targets (`--targets` or
 `--hosts`), in root mode where the class allows it.
+
+**Across runs, jump hosts and connect timeouts (contract 1.7).** On 2026-12-09 seven sandbox runs followed each other
+within 75 s; each paced only its own connections, and the window counted target hosts only, never the jump host a
+session reaches first. Then the direct probe of g2gateway01 (S-07) ended after 33 s with ssh exit 255 and nothing on
+stderr. That probe had attached to the ControlMaster the previous runs' ProxyJump hops (as mu2edaq) had left on
+g2gateway01 (same `ControlPath`), and a ControlMaster client prints nothing when its master dies. Now:
+
+- every run of either tool on this account shares one window, kept in `~/.cache/mu2edaq-bootstrap/pacing-state.json`
+  (starts and the last accepted connection per host; claimed under a lock, so concurrent runs count each other).
+  Delete the file to forget the history; `--pacing-state none` paces a run on its own;
+- a session through a jump host counts as a new connection to the jump host as well, unless a live ControlMaster
+  carries it (the tools ask the control socket; `commands.sh` runs `ssh -O check`); the hold message names the jump
+  host;
+- direct sessions never use a ControlMaster (`-o ControlPath=none`), so a failed probe records ssh's own message,
+  and the discovery detail carries it (`the host did not answer (timeout: ssh: connect to host ... Connection timed
+  out)`); an ssh exit 255 without any message is said as such;
+- a connect timeout of ssh itself on a host that accepted a connection within `connect_rate_window_s` before the
+  attempt (in this run or another) is `throttled` too and retried after the backoff: a limit that drops new
+  connections instead of refusing them. For a jumped session the jump host is judged when the hop's own message
+  names it. Each retry is judged by its own start, so a host that stays silent past the backoff ends as a timeout.
+
+| Setting | Default | Option | Environment |
+|---|---|---|---|
+| `pacing_state` | `~/.cache/mu2edaq-bootstrap/pacing-state.json` | `--pacing-state FILE` (`none`: off) | `MU2EDAQ_DOTFILES_PACING_STATE` |
+| `sandbox_samples` | 5 | `sandbox --sandbox-samples N` | `MU2EDAQ_DOTFILES_SANDBOX_SAMPLES` |
+| `sandbox_login_budget_ms` | 250 | `sandbox --sandbox-login-budget-ms MS` | `MU2EDAQ_DOTFILES_SANDBOX_LOGIN_BUDGET_MS` |
 
 ---------------------------------------------------------------------------------------------------------------
 

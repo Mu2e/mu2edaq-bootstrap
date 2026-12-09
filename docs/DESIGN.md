@@ -717,6 +717,12 @@ and adds g2gateway01/02.
 - **Pacing** (1.6): at most `connect_rate_per_host` new connections per host per `connect_rate_window_s`, over the
   whole run; a refusal by a host that accepted a connection earlier is `throttled` and retried after
   `throttle_backoff_s`, at most `throttle_retries` times (INTERFACES 14.4).
+- **Pacing across runs** (1.7): the window lives in a per-account state file (`pacing_state`) that every run of
+  either tool reads and claims its starts in under a lock, because a per-source limit counts every run from that
+  source; a session through a jump host counts on the jump host too unless a live ControlMaster carries the hop;
+  a connect timeout on a host (or its jump host) that accepted a connection within the window is `throttled` like
+  a refusal (a limit that drops). Direct sessions never use a ControlMaster (`-o ControlPath=none`): a master
+  client reports nothing when its master dies, which hid the reason of the S-07 failure (INTERFACES 14.3, 16).
 
 **Steps:**
 1. **Preflight.**
@@ -819,11 +825,24 @@ code and keeps only its own id form, OD-9):
 - `--dry-run`: no clone and no change; the staged tool runs `install --dry-run --json --yes --source <payload tree>
   --allow-unsigned-dev --no-network`.
 - `sandbox`:
-  - sha256 of the real home's managed paths; the transport into `$SBX/.mu2edaq/bootstrap`; `HOME=$SBX install --home
+  - sha256 of the real home's managed paths; then the **baseline** (1.7): the smoke commands below with an empty
+    throwaway home, so only the system rc files run (never the account's own or legacy rc files, whose Kerberos
+    code can destroy shared caches); the transport into `$SBX/.mu2edaq/bootstrap`; `HOME=$SBX install --home
     $SBX … --no-packages`, `verify --home $SBX`, then smoke-test logins with
     `env -i HOME=$SBX … KRB5CCNAME=FILE:$SBX/krb5cc MU2EDAQ_DOTFILES_NO_NETWORK=1`, 20 s each, running
-    `bash -l -i`, `sh -l`, `tcsh -l` (when tcsh is installed) and non-interactive `bash -c true`.
-  - Record the exit statuses, timings and stdout byte counts.
+    `bash -l -i`, `sh -l`, `tcsh -l` (when tcsh is installed; otherwise reported as not installed) and
+    non-interactive `bash -c true`, `sandbox_samples` (5) times each, with the same environment and bounds as the
+    baseline.
+  - Record the exit statuses, every sample's time, the byte counts of stdout and stderr, and the first 512 bytes of
+    both streams of the first sample (redacted on the operator side). The non-interactive `sh -l` and `bash -c true`
+    must print 0 bytes on both streams in the installed home.
+  - **Added login time** (gate G2): per command the median and p95 of the samples by nearest rank, the same of the
+    baseline, and `added_ms_p95 = p95(installed) - median(baseline)`. The baseline takes out what every login on
+    the host costs (the system rc files, `env`, `timeout`, the clock reads) so the difference is ours; the p95 of
+    the installed samples against the median of the baseline errs towards a larger "added" time. `bash -l -i` and
+    `tcsh -l` must stay under `sandbox_login_budget_ms` (250); over it the target is flagged `W_LOGIN_BUDGET`, a
+    warning, because a slow DAQ host on one run is not by itself a defect of the release. The empty home does not
+    read `/etc/bashrc` (the EL skeleton `.bashrc` does), so a stub that sources it carries that cost in "added".
   - Then `HOME=$SBX uninstall --yes`, and compare the sha256 of the real home's managed paths before and after
     (`real_home.unchanged`; a difference is `E_SANDBOX_LEAK`).
 - `canary`: install and verify, write `canary.json`, print the checklist (C.6), then read `go`, `no-go` or `rollback`
@@ -1008,7 +1027,7 @@ code and keeps only its own id form, OD-9):
 |---|---|
 | G0 | CI is green (H-01…H-23; the workflow's actions are pinned by full commit SHA, as the Mu2e organisation requires, INTERFACES §15), shellcheck and mandoc are clean, the runtime contract tests pass, including the integration login of B.14 item 14. Then the signed tag `v0.9.0` |
 | G1 | The baseline report (S-09) has been reviewed: domain map, root-needed targets, blockers (root-owned homes via Ansible `fix_home_ownership`), automation that commits as a group account, and legacy hand edits listed for adoption |
-| G2 | S-01…S-08 pass. Zero writes to real homes. p95 of the added interactive login time is under 250 ms. Zero bytes of output from non-interactive shells. tcsh works |
+| G2 | S-01…S-08 pass. Zero writes to real homes. p95 of the added interactive login time is under 250 ms (since 1.7: `added_ms_p95` = p95 of the installed samples minus the median of the empty-home baseline, for `bash -l -i` and `tcsh -l`; no `W_LOGIN_BUDGET`). Zero bytes of output from non-interactive shells. tcsh works where installed (none of the surveyed hosts has it) |
 | G3 | C-01…C-06 pass. **The user approves after the pause.** 24 h with no problems. Then shifter-tools v2.0.0, plus the trigger-cluster and batch-queues switches |
 | G4.n | After each wave: every reachable target is at V; no errors; any drift was already documented; no login complaints after 1 h |
 | G5 | Batch-queues switch merged; Ansible `--check` reports no changes; docs pushed; signed `v1.0.0`; tracker closed |
