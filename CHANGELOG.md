@@ -3,7 +3,14 @@
 All notable changes to mu2edaq-bootstrap. Versions are strict, annotated, GPG-signed tags `vX.Y.Z` whose `VERSION`
 file equals the tag (decisions D20, D21); see `docs/OPERATIONS.md` section 4 for cutting a release.
 
-## [Unreleased] - 0.9.1
+## [0.9.0] - 2026-12-09
+
+First release of the managed login environment, contract 1.6 (`docs/INTERFACES.md` section 16, including the
+decisions of section 17.1), tagged at gate G0 after CI on GitHub and the full hermetic suite on almalinux:9,
+almalinux:10 and macOS passed. It is the release candidate below (contract 1.5, prepared at 419df89) plus the three
+1.6 changes of the first live checks: connection pacing, the lock races, and the baseline report fixes.
+
+### Since the release candidate: contract 1.6
 
 Contract 1.6 (`docs/INTERFACES.md` sections 14 and 16, decision of 17.1 dated 2026-12-09). Fixes the defect of the
 first live report (2026-12-09 10:37 CST): `mu2edaq-dotfiles-report --hosts mu2e-mgr-01` (21 accounts, login mode,
@@ -83,11 +90,10 @@ Defects of the read-only baseline report (S-09, 2026-12-09).
 - **Guard:** deploy refuses a home domain whose hosts map to different ssh classes (`E_DOMAIN_MIXED_SSH_CLASS`, no
   session), and the report flags it (`W_DOMAIN_MIXED_SSH_CLASS`, warn; 50 codes).
 
-## [0.9.0] - 2026-12-09
+### The release candidate (contract 1.5, 419df89)
 
 First release candidate of the managed login environment, contract 1.5 (`docs/INTERFACES.md` section 16,
-including the decisions of section 17.1). `VERSION` is `0.9.0`; the signed tag `v0.9.0` is cut at gate G0, once CI
-is green on GitHub (`docs/OPERATIONS.md` section 4.1).
+including the decisions of section 17.1).
 
 ### Login runtime (DAQ accounts; POSIX sh, tcsh, one bash helper; no Python)
 
