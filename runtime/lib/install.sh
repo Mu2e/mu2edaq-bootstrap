@@ -1346,7 +1346,10 @@ df_backup_file() {
 }
 
 # _df_literal_value V: if V starts with a literal shell value, print it in dotenv form and
-# return 0 (quoted '...' or "..." without $ ` \ inside, or a bare word without them).
+# return 0 (quoted '...' or "..." without $ ` \ inside, or a bare word without them). The value
+# must be what sh would set: "#" starts a comment only at the start of a word (Pa#ss is one
+# word), a word ends at a blank or ";", and anything sh would expand or split differently (a
+# leading ~, a quoted part glued to more word characters) is not adopted.
 _df_literal_value() {
   _df_lv_v=$1
   case $_df_lv_v in
@@ -1366,14 +1369,14 @@ _df_literal_value() {
       _df_lv_out="\"$_df_lv_val\""
       ;;
     *)
-      _df_lv_val=${_df_lv_v%%[[:space:];#]*}
+      _df_lv_val=${_df_lv_v%%[[:space:];]*}
       _df_lv_rest=${_df_lv_v#"$_df_lv_val"}
-      case $_df_lv_val in *[\$\`\\\"\'\(\)\<\>\|\&]*) return 1 ;; esac
+      case $_df_lv_val in *[\$\`\\\"\'\(\)\<\>\|\&]* | '~'*) return 1 ;; esac
       _df_lv_out=$_df_lv_val
       ;;
   esac
   [ -n "$_df_lv_val" ] || return 1
-  case $_df_lv_rest in '' | [[:space:]]* | ';'* | '#'*) ;; *) return 1 ;; esac
+  case $_df_lv_rest in '' | [[:space:]]* | ';'*) ;; *) return 1 ;; esac
   printf '%s\n' "$_df_lv_out"
 }
 
