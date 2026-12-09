@@ -16,7 +16,8 @@ superproject's `dotfile-design.md`.
 The user confirmed every decision on 2026-12-08, except D22 and D23. Those two are defaults taken while the user was
 away; they are to be re-confirmed at the canary pause. The decisions the Phase-2 hand-offs left open are listed,
 each with a recommended default, in INTERFACES §17 (D22/D23 are OD-16 there); decisions taken since (the
-mu2edaq-kerberos v1.3.0 hold, SHA-pinned CI actions) are recorded in INTERFACES §16 under 1.3.
+mu2edaq-kerberos v1.3.0 hold, SHA-pinned CI actions) are recorded in INTERFACES §16 under 1.3, and the captain's
+decisions of 2026-12-09 in INTERFACES §17.1 (and B.15 below for the release-key expiry).
 
 | # | Decision |
 |---|---|
@@ -37,7 +38,7 @@ mu2edaq-kerberos v1.3.0 hold, SHA-pinned CI actions) are recorded in INTERFACES 
 | D15 | `.k5login`, keytabs and private keys are diagnosed, never written |
 | D16 | Push directly to main and bump the submodule pointers. Branches live in worktrees under `mu2edaq-main/wt/` and are fast-forwarded |
 | D17 | `functions.d` only defines functions. A person runs theirs by name (`ejc`) |
-| D18 | No kdestroy at logout. `doctor --clean-caches` |
+| D18 | No kdestroy at logout. `doctor --clean-caches`. *Scope (contract 1.4):* this is the group cache and every cache the login made; a person's own `mu2e-identity <user> --krb` TGT, bound to the terminal, is destroyed when the login shell of that terminal exits, because every later user of the account could read it (B.6, B.7) |
 | D19 | openbao kv-v2 mount `mu2edaq`: `kerberos/<identity>` and `secrets/<account>/<name>` |
 | D20 | Strict annotated `vX.Y.Z` tags, and `VERSION` must equal the tag. Excluded from `mu2edaq-tag-release.sh` |
 | D21 | Tags are GPG-signed (B94450DBD9531A10F22952440C158B13A02A4BF4). Verification uses a private GNUPGHOME and pinned fingerprints |
@@ -124,7 +125,7 @@ mu2edaq-kerberos v1.3.0 hold, SHA-pinned CI actions) are recorded in INTERFACES 
 | I5 | Releases are immutable. Activation is one atomic rename of `current`. Stub API 1 is frozen |
 | I6 | sh/bash fragments are isolated: a missing one is skipped and a failing one does not stop the next. `exit` and `logout` are neutralised in both flavours (bash: shadow functions; POSIX sh: aliases). `set -e`/`-u`/`-f` are off while fragments run, and a newly set `-e -u -f -x -v` is reverted. The working directory is restored. **tcsh cannot isolate**: an error unwinds the whole csh startup (B.12), so the csh files are written and tested not to fail and helper output is checked before it is evaluated |
 | I7 | One implementation. Code that changes the environment lives in POSIX-sh helpers that print `--sh` or `--csh` code to `eval`; one driver serves bash and sh (B.4) |
-| I8 | Person-bound state is bound to the tty (D23) |
+| I8 | Person-bound state is bound to the terminal: its tty and, where `/proc` tells it, its session (D23; 1.4) |
 
 ### B.2 Startup sequences
 
@@ -280,7 +281,7 @@ list):
 exec 3>&1 1>&2; trap '' HUP INT QUIT TSTP; umask 077   # stdout (fd 3) = code only, all of it printed by finish
 . "$RT/lib/common.sh"; . "$RT/lib/krb.sh"; . "$RT/lib/emit.sh"; df_load_config
 T=$(tty 2>/dev/null) || T=notty                         # then stdin is only /dev/null
-bind_identity                                           # IDENTITY_BIND=tty, also with KRB=off
+bind_identity                                           # IDENTITY_BIND=tty (tty + terminal session), also with KRB=off
 [ "$KRB" = off ] && finish                              # so is "no klist on PATH"
 uid=$(id -u) || { note "cannot determine the uid: Kerberos left unchanged"; finish; }
 cc=${KRB5CCNAME:-}; cls=$(df_cc_class "$cc" "$uid")
@@ -306,6 +307,23 @@ Every identity path (the capture above, `mu2e-identity <user>`, `--krb`) goes th
 the four `GIT_AUTHOR_*`/`GIT_COMMITTER_*` variables together, and every path that drops a person unsets all four
 (A3 R11): under `user.useConfigOnly` a partial identity fails every commit.
 
+**Binding by terminal session** (1.4, review krb-identity-secrets-1). Every tty marker (`MU2EDAQ_PERSON_TTY`,
+`MU2EDAQ_VAULT_TTY`, `MU2EDAQ_KRB_TTY`) is emitted together with `MU2EDAQ_TTY_SESSION=<sid>.<leader start time>`,
+read from `/proc` with builtins. devpts hands out the lowest free `/dev/pts` number, so a tmux pane, a screen window
+or a VNC xterm that inherits an old environment can get the same tty name as the terminal that set the identity;
+`bind_identity` treats a marker of another session as another terminal and drops the person, the token and
+`MU2EDAQ_KRB_PREV` (which can name a person's `--krb` TGT; it survives only when `MU2EDAQ_KRB_TTY` is this
+terminal). Without `/proc` (macOS) and for markers of a release of contract <= 1.3 the tty name alone decides until
+the next login.
+
+**Logout** (1.4, krb-identity-secrets-4; D18 keeps its meaning for every other cache). `init/bash_logout.sh` and
+`init/logout.csh`, only when `MU2EDAQ_IDENTITY_CC` is set, run `mu2edaq-identity --sh identity --logout $$` (no
+output): when that shell leads its terminal session, the `--krb` cache bound to the terminal is destroyed, as
+`mu2e-identity --clear` would; a nested shell's exit leaves it. The group cache is never destroyed. A `--krb` TGT
+made in an interactive non-login shell (a VNC xterm started without `-ls`) runs no logout file (an EXIT trap would
+override users' traps), so it outlives that shell; `status` counts a valid private cache that holds a person and that
+no live process names (`/proc/*/environ`) in `W_STALE_CACHES`, and `doctor --clean-caches` removes it.
+
 **`vault_spnego_login`:**
 - Command: `curl -sS --fail --negotiate -u : --delegation none --connect-timeout 1 --max-time $VAULT_TIMEOUT -X POST $VAULT_ADDR/v1/$VAULT_AUTH_PATH`, using the person's cache.
 - `client_token` is parsed out of the response with shell builtins, without a fork (A3 `df_vault_spnego`). The
@@ -315,17 +333,24 @@ the four `GIT_AUTHOR_*`/`GIT_COMMITTER_*` variables together, and every path tha
 
 **Changes to Kerberos behaviour.** These are documented, and every one can be reversed with a knob.
 - Login shells put the group ticket in a private FILE cache, which survives ssh logout for tmux and nohup.
+- A person's own `--krb` TGT does not survive the login shell of its terminal (above).
 - Non-interactive shells never touch Kerberos.
 - The uid is never hard-coded.
 
 ### B.7 Identity and credential commands
-- **`mu2e-identity <user> [--krb]`** sets the person's git identity and ssh key for this shell only, bound to this tty.
-  With `--krb` it also runs `kinit <user>@FNAL.GOV` into a new private cache, reading the password from `/dev/tty`.
+- **`mu2e-identity <user> [--krb]`** sets the person's git identity and ssh key for this shell only, bound to this
+  terminal (tty and session, B.6). With `--krb` it also runs `kinit <user>@FNAL.GOV` into a new private cache, reading
+  the password from `/dev/tty`; that TGT is destroyed when the login shell of the terminal exits (B.6, Logout).
+  Switching to another person drops a Vault token this machinery obtained (`MU2EDAQ_VAULT_TTY` set): a token belongs
+  to the person it was obtained for (1.4); an unmarked token the user exported stays.
 - **`mu2e-identity --clear`** undoes it. If `--krb` created a cache, that cache is destroyed and `MU2EDAQ_KRB_PREV`
-  is restored. With no argument the command behaves like `mu2e-whoami`.
+  is restored; a marked Vault token is dropped. With no argument the command behaves like `mu2e-whoami`.
 - **`mu2e-krb <identity>|--group|--back|--list`**, for service identities. It calls mu2edaq-kerberos as
   `get-kerberos-ticket <id> --addr $VAULT_ADDR --kv-mount mu2edaq --base-path kerberos --no-auto-login --cache FILE:/tmp/krb5cc_<uid>_mu2e_<rand>`,
   then switches this shell to that cache. `--no-auto-login` stops vault_client from writing the shared `~/.vault-token`.
+  `mu2e-krb --back` refuses, changing nothing, when `MU2EDAQ_KRB_PREV` belongs to another terminal
+  (`MU2EDAQ_KRB_TTY`) or holds a person's ticket that is not this shell's bound identity (1.4: it may be another
+  shifter's `--krb` TGT).
   It needs a Vault token and `get-kerberos-ticket` >= 1.3.0: 1.2.0's `--no-auto-login` does not stop the Kerberos
   auto-login and 1.2.0 ignores `BAO_TOKEN`. **mu2edaq-kerberos v1.3.0 is held** (C.3; INTERFACES §16), so until it is
   released `mu2e-krb` refuses with one line and changes nothing; nothing else depends on it.
@@ -438,6 +463,8 @@ from stdin; every external call is bounded; no lock is taken; the exit status is
 | clone missing | n/a | login unaffected; the update notice becomes "the clone ~/.mu2edaq/bootstrap is missing: run mu2edaq-dotfiles repair" |
 | GitHub unreachable | n/a | the check fails silently, retries every 4 h, and doctor reports it |
 | KDC down / keytab missing | n/a | kinit bounded at 5 s, one warning, the private cache stays empty |
+| sssd-kcm hung | n/a | cache- and keytab-only calls bounded by `min(KRB_TIMEOUT, 2)` s: about 2 s per login in the default configuration (one bounded `kdestroy`); a cache whose principal cannot be read in time is not destroyed (1.4) |
+| `set -e`/`-u` or `${VAR?}` inside a local drop-in (sh/bash) | a failure inside that file is **not contained**: it can end the command list of a script that sources `~/.bashrc`/`~/.profile` (nounset in bash; errexit in dash and bash 3.2) | the same; doctor names such files (INTERFACES 4, 1.4) |
 | Vault down or not configured | n/a | no token (one line if login is enabled); secrets fall back to `secrets.env` |
 | `mu2edaq-session` crashes or times out | n/a | environment unchanged (sh: its code is evaluated only on exit 0; csh: `lib/evalcode.csh` refuses a truncated output); the person's TGT stays in sshd's cache (as with no dotfiles); the banner says so |
 | a helper prints something that is not csh code | n/a | nothing of it is evaluated; one line "`<helper>` printed something that is not csh code; ignored"; the startup continues |
@@ -449,7 +476,12 @@ from stdin; every external call is bounded; no lock is taken; the exit status is
 1. `ssh -t acct@host 'exec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 bash -l'` (works from every login shell; the
    older `'MU2EDAQ_DOTFILES_DISABLE=1 exec bash -l'` is `Command not found` in tcsh; C-3)
 2. `touch ~/.mu2edaq/disable`, or `mu2edaq-dotfiles rollback`
-3. `~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles repair`
+3. `~/.mu2edaq/current/bin/mu2edaq-dotfiles repair`, or, when `current` is missing or dangling, the same tool of an
+   installed release, `~/.mu2edaq/releases/<id>/bin/mu2edaq-dotfiles repair`. Never the clone's
+   `~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles`: the clone's work tree is not verified code, whereas a release
+   is `git archive` of a verified commit, integrity-checked at every login (1.4, installer-trust-5). A clone that
+   repair re-creates is checked out only at the installed commit, after the installed verifier accepted the
+   installed tag; otherwise it is left without a checkout (exit 6, or 4 for an environment failure).
 
 ### B.12 csh/tcsh and AlmaLinux 10
 **tcsh**, as verified with tcsh 6.21, 6.22 and 6.24 (A2 `test_A2_tcsh_facts.py` pins each fact):
@@ -518,11 +550,42 @@ from stdin; every external call is bounded; no lock is taken; the exit status is
 - Interactive fragments: 3–6 ms.
 - Session helper: 25–60 ms, dominated by the KDC.
 - Tail (sha256 of about 60 files over NFS): 10–25 ms. **Measured** in the alma9 container with a 26-line MANIFEST
-  (local disk): `mu2edaq-integrity` 9 ms, tail 22 ms non-login and 32 ms for a login with banner (A5 §1.5); the
-  banner's `klist` is bounded to 2 s, so a hung KCM daemon can cost up to 2 s per login.
+  (local disk): `mu2edaq-integrity` 9 ms, tail 22 ms non-login and 32 ms for a login with banner (A5 §1.5).
+- **A hung sssd-kcm costs about 2 s** per interactive login in the default configuration (1.4,
+  performance-failure-modes-1): the calls that only touch a cache or a keytab (`klist`, `klist -k`, `kdestroy`, the
+  banner's `klist`) are bounded by `min(KRB_TIMEOUT, 2)` s, the `klist` is skipped where its answer is unused (a
+  shared cache with `KRB_PURGE_SHARED` other than `person`), and a cache whose principal cannot be read in time is
+  not destroyed, so one bounded `kdestroy` remains. Before 1.4 it cost `2 x KRB_TIMEOUT` (10 s). The 2 s bound needs
+  GNU `timeout(1)` (EL); macOS's fallback timer cannot end a child that keeps the pipe open.
 - Vault login adds 30–150 ms, which is why it ships off.
 - Measure with `doctor --timing`, which runs a per-fragment trace using `$EPOCHREALTIME` (bash 5; other shells and
-  csh print the labels without times).
+  csh print the labels without times), and end to end with `tests/fixtures/X/measure_login.py`.
+
+**Measured end to end** (stream X, then R-FIX; contract 1.4). `python3 tests/fixtures/X/measure_login.py --runs 21
+--json` inside the test images (`docker run --rm --init --network none`, user `dfbuild`): a REAL dev install of the
+tree with the real helpers, the Kerberos calls answered by the shims (no KDC), a one-line `secrets.env` (as the live
+accounts have, so `70-secrets` runs). "Added" = managed minus a home whose only login file is a `.bashrc` that
+sources `/etc/bashrc`; median of 21, total in brackets; aarch64 containers on Apple silicon (the DAQ hosts are
+x86_64). "Before" = `a1c4f9e` (X), "after" = `1c2fb33` (R-FIX):
+
+| Invocation | alma9 before | alma9 after | alma10 before | alma10 after |
+|---|---|---|---|---|
+| bash login, interactive (pty) | +105.1 ms (121.7) | **+82.6 ms** (98.8) | +108.1 ms (124.3) | **+81.5 ms** (97.9) |
+| bash non-login, interactive | +81.0 (93.7) | **+54.5** (67.1) | +82.6 (95.6) | **+53.7** (66.7) |
+| tcsh login, interactive | +125.3 (147.0) | **+99.7** (121.3) | +132.0 (156.3) | **+99.0** (123.6) |
+| tcsh non-login, interactive | +94.9 (115.0) | **+64.4** (84.4) | +97.3 (118.9) | **+65.9** (87.6) |
+| `bash -c true` as sshd starts it | +2.3 | +2.2 | +2.8 | +2.5 |
+| `bash -l -c true` | +2.2 | +1.8 | +2.5 | +2.6 |
+| `sh -l -c true` | +3.5 | +2.8 | +2.2 | +2.4 |
+| `tcsh -c true` | +4.8 | +5.1 | +4.9 | +5.6 |
+
+The R-FIX savings (fewer forks in the session helper and the tail: no `df_timeout` around `id -u`, `id -un` only
+for the group kinit, `/proc/uptime` instead of a `$(df_now)` fork in `df_timeout`, no `$(df_rt)` when `DF_RT` is
+set, the tail's `printf '%(%s)T'` and in-place banner fields, a linear MANIFEST check) make interactive shells 22-33
+ms cheaper; non-interactive shells are unchanged within the run-to-run spread (5-8 ms). With a real KDC (25-60 ms
+for the group kinit of a login shell) a bash login lands at about 110-145 ms and a tcsh login at about 125-160 ms:
+inside the 150 ms target except tcsh with a slow KDC; gate G2's limit is 250 ms at p95. The session helper and the
+tail's integrity hashing remain the largest costs; the fragments themselves cost about 5 ms.
 
 ### B.14 Runtime tests
 1. **Zero output.** Every non-interactive invocation (bash, sh, `bash --posix`, dash, tcsh; plain and `-l`; through
@@ -551,16 +614,16 @@ from stdin; every external call is bounded; no lock is taken; the exit status is
 | Risk | Mitigation |
 |---|---|
 | A broken non-interactive path takes out scp, sftp, otsdaq and every `ssh cmd`, which locks people out | ENV path uses builtins only; tests 1–3; install-time smoke test on the target host; canaries; frozen stubs; out-of-band disable; root `disable` path |
-| An interactive error, or `exit` or `set -e` in a local file, logs people out | Fragment isolation (sh/bash) and safe mode. tcsh cannot isolate, but an error there only ends the csh startup and `exit` only ends the sourced file, so the shell stays usable (B.12) |
+| An interactive error, or `exit` or `set -e` in a local file, logs people out | Fragment isolation (sh/bash) and safe mode. tcsh cannot isolate, but an error there only ends the csh startup and `exit` only ends the sourced file, so the shell stays usable (B.12). Limit (1.4): the guards revert `set -e`/`-u` only after the file returns, so a failure inside a local file that turned them on (or uses `${VAR?}`) is not contained; no in-process form contains it, scanning local files at every start would change their meaning, so doctor names such files instead (INTERFACES 4) |
 | Logins hang (KDC, Vault, NFS, locks) | Timeouts everywhere; the update check is detached; login never takes a lock |
 | Concurrent or interrupted installs on an NFS home | mkdir lock with lost-reply handling; immutable releases; atomic `current`; `repair` |
 | Stub and runtime out of step on another host's NFS cache | Stub API frozen; old releases kept at least 7 days |
 | Kerberos behaviour changes | Documented, with reversing knobs; doctor reports cache counts |
-| Identity misattributed through inherited environment | tty binding; the identity's source shown in the banner and in `mu2e-whoami` |
+| Identity misattributed through inherited environment | Binding to the terminal: the tty and its session (`MU2EDAQ_TTY_SESSION`, 1.4), so a tmux pane, screen window or VNC xterm on a reused `/dev/pts` number drops it; `mu2e-krb --back` refuses another terminal's or another person's cache; the identity's source shown in the banner and in `mu2e-whoami` |
 | Shared credential stores (gh `hosts.yml`, `~/.vault-token`, agents) | Doctor warnings; no `ssh-add`; `--no-auto-login` |
-| Supply chain (public repo, login prompt) | Human confirmation; GPG with pinned fingerprints; tag-name and VERSION checks; isolated git config (`df_git`); the release is built from `git archive` of the verified commit, never from the clone's work tree. Open: which installer verifies a deploy's candidate (INTERFACES §17 OD-2) and the `--source` trust fallback (OD-1) |
+| Supply chain (public repo, login prompt) | Human confirmation; GPG with pinned fingerprints; tag-name and VERSION checks; isolated git config (`df_git`); the release is built from `git archive` of exactly the commit the verifier named, never from the clone's work tree, and a tag that moved during the verification installs nothing (1.4). Decided (INTERFACES §17.1): where a release is installed, deploy runs the installed release's tool against the candidate and a first install refuses a dirty clone (OD-2); the pinned list is `trust-pinned` ∪ `--trust-fingerprint`, never the candidate clone's list (OD-1). Recovery runs from an installed release, never from the clone (B.11) |
 | Suite tagger adds `v` tags | Unsigned tags are rejected; VERSION mismatch is rejected; repo excluded from `mu2edaq-tag-release.sh` |
-| Pinned key expires | Releases ship the refreshed public key; doctor warns 30 days ahead; out-of-band `--trust-fingerprint` |
+| Pinned key expires | Releases ship the refreshed public key (extend the expiry, or rotate through a release that adds the new key, OPERATIONS 4.2); `mu2edaq-dotfiles doctor` notes a pinned key (primary or signing subkey) that expires within 30 days or has expired, read with `gpg --show-keys` in a throwaway GnuPG home (1.4, installer-trust-9); out-of-band `--trust-fingerprint` for an account that missed it. **Captain's decision (2026-12-09):** the expiry warning is a **doctor note only**: no C.2 issue code (no `W_TRUST_KEY_EXPIRING`), nothing at login and nothing in the report, and no change to the schemas or the rules table. An expired key that is still pinned stays a **trust rejection** (`rejected:expired-key`, the SECURITY notice at login, `E_TRUST`), not a maintenance error: the signature time is chosen by the signer, so after the expiry a signature by that key cannot be told from a backdated one; the expiry is a security boundary, and the verifier's rules (INTERFACES 11 rule 4) do not weaken with age. The key expires on 2030-04-09; the refreshed key ships well before |
 | `user.useConfigOnly` breaks automation that commits as a group account | Audit at gate G1. An exception in `account.d` cannot help: `account.d` runs in the INTERACTIVE phase, which cron, `ssh host cmd` and otsdaq never reach. The options are a `[user]` in that account's `~/.gitconfig.local`, or `GIT_AUTHOR_*`/`GIT_COMMITTER_*` set by the automation itself; the `c` alias refuses without the variables either way (A6-C6; decision open: INTERFACES §17 OD-8) |
 | Tools rewriting managed files (`gh auth setup-git`, the uv installer) | `.gitconfig.local` include; `UV_NO_MODIFY_PATH=1` and `INSTALLER_NO_MODIFY_PATH=1`; doctor flags legacy `~/bin/get_krb_*` and `set_git_env.sh` |
 
@@ -594,7 +657,10 @@ deploy-local codes, settings, run directory, journal) is INTERFACES §14.4.
 
 **Options:**
 - Target selection: `--hosts`, `--groups`, `--host-class`, `--accounts` / `--all-accounts`, `--targets acct@host`,
-  `--exclude-hosts` / `--exclude-accounts`, `--local`, `--local-accounts` (as root on this host).
+  `--exclude-hosts` / `--exclude-accounts`, `--local`, `--local-accounts` (as root on this host). `--local` accepts
+  only an account of `config/accounts.yaml`, never root (exit 64). A local run records its host and uid; `rollback`,
+  `--resume` and `ingest` of it refuse (exit 3) on another host, or for `--local` as another uid, unless
+  `--allow-other-host` (a home both hosts share) (1.4, fleet-tools-4/-6).
 - Access: `--access auto|login|root`, `--jump-user`, `--connect-timeout`, `--command-timeout`.
 - Concurrency: `--parallel 12`, `--per-jump 4` (refused above 8), `--per-host 2`.
 - Release: `--version`, `--transport auto|git|bundle`, `--on-drift abort`.
@@ -643,6 +709,12 @@ and adds g2gateway01/02.
    - A target is in scope only if its account exists and its home exists. A missing account or home is `absent`
      (info), or `skipped` (run exit 1) when `expected_on` covers that host's class; the report keeps
      `I_ACCOUNT_ABSENT` at info there (INTERFACES §17 OD-12).
+   - **Probe trust** (1.4, fleet-tools-5). For an account that `expected_on` covers on the host's class, absence is
+     trusted only from its own view or the root path: a probe account's login session that says it is absent does
+     not take it out of scope (blocked `E_UNREACHABLE`, so a probe account cannot hide an expected account from a
+     wave). Home path, inode and filesystem of other accounts still come from the probe's view in login mode; member
+     verification after an install catches a wrong grouping, and a forged view can at worst make deploy install on
+     another member of the same account's home.
    - A target is blocked when: the home is not owned by the account or not writable, the shell is `nologin`, git is
      missing, there is no access path, the installed version is newer than the target (`E_DOWNGRADE`: use rollback),
      the lock is stale (`E_LOCK_STALE`: deploy never breaks a lock, an operator looks first), or the lock stays held
@@ -657,9 +729,14 @@ and adds g2gateway01/02.
        require that HEAD equals the expected commit (else `E_TAG_MISMATCH`). A `bootstrap` that is not a work tree is
        moved aside to `bootstrap.broken.<UTC>`, never deleted.
      - Bundle transport: build the clone from the shipped bundle, then point origin back at GitHub.
-     - Then `~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles install --version V --yes --json --on-drift P --deploy-run ID [--host-class C] [--allow-downgrade] --trust-fingerprint <pinned>…`.
-       Whether the installed release's tool should run instead, so that an already verified verifier checks the
-       candidate, is open (A4 R7; INTERFACES §17 OD-2).
+     - Then, where the home holds a complete release (`current`, else the newest complete release), **that
+       release's** `bin/mu2edaq-dotfiles install --source ~/.mu2edaq/bootstrap --version V --yes --json --on-drift P
+       --deploy-run ID [--host-class C] [--allow-downgrade]`: an already verified verifier checks the candidate
+       against `state/trust-pinned` (`--trust-fingerprint <pinned>…` only for an account without a pinned list).
+       Without any release (first install), the clone's own
+       `~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles install ... --trust-fingerprint <pinned>…`, and only from a
+       clean work tree (else exit 4, `E_CLONE_BROKEN`). Decided as OD-2 (INTERFACES §17.1); the session JSON names
+       the `installer` (`installed`/`candidate`).
    - (c) Verify the primary: the same session returns the post-state status and the installed `verify --json`.
    - (d) Verify every other member host of the domain (`verify.sh`): the staged `status`, the same `home-id` and
      `release_id` as the primary, and the non-interactive shells as sshd and scp start them (`bash -c true` with
@@ -667,14 +744,25 @@ and adds g2gateway01/02.
      (`E_RC_SYNTAX`). A member that does not see the marker is split into its own domain and installed, at most 3
      rounds, then `W_HOME_ID_CONFLICT`.
    - (e) Every step goes to the journal.
+   - **Session outcome** (1.4, fleet-tools-2). A session that ended without its frame counts as never started
+     (`blocked`) only when ssh never got there: reach `auth_denied`, `dns`, `refused`, `unreachable`, `jump_down`, or
+     a connect or banner timeout. Any other loss (a local timeout, an ssh error after the payload was sent) may have
+     run the account script: the target is `failed`, and for install, uninstall and rollback the code is
+     `E_OUTCOME_UNKNOWN`; its pre-state is journaled and `rollback --run` undoes such an install. Deploy does not run
+     an extra status round to learn the state (`deploy verify` shows it). The remote account script is bounded by
+     `account_timeout = kind_timeout - (10 + 2 x connect_timeout + 30)`, at least 10 s, so it ends before the local
+     limit.
 5. **Post-run.** `runs/<id>/result.json` (`mu2edaq-bootstrap/deploy-result/1`, also the `--json` output); the run
    writes no `report.{json,txt,html}` (this section used to say it did): a fleet report comes from
    `mu2edaq-dotfiles-report`. Writing `report-raw/1` records into the run directory, so that `--from-dir runs/<id>`
    aggregates a deploy run, is an option (D-6 b; INTERFACES §17 OD-9). Exit codes: 0 all at the target version, 1
    some blocked or skipped, 2 failures, 3 precondition failed, 4 aborted, **5 waiting for the operator**
-   (`--print-commands`, a paused `canary`), 64 usage.
+   (`--print-commands`, a paused `canary`), 64 usage. An error that ends the tool (a run directory that cannot be
+   created or read: `E_PRECONDITION`; any internal error: `E_INTERNAL`) is exit 3 with one line, never 1 (1.4,
+   fleet-tools-9).
 
-**Home domains** (as deploy implements them, C §2.9; the report keys differently: INTERFACES §17 OD-9):
+**Home domains** (deploy's `domains.build_domains`, C §2.9; since 1.4 the report computes its domains with the same
+code and keeps only its own id form, OD-9):
 - **Key:** `marker:<uuid>` when the `home-id` is valid (its inode and path match), and
   `fs:<owner>:<inode>:<basename of the home>`, where the owner is the NFS server (resolved to its inventory FQDN)
   or the host itself for a local home. All keys of a target unify; two different valid markers never merge; a
@@ -704,12 +792,16 @@ and adds g2gateway01/02.
   on a tty, or exit **5** (`paused`); with failures it exits 2 at once, still paused, so `rollback` stays possible.
   `canary --resume ID --decision go|no-go|rollback` continues (exit 0, 4, or the rollback's).
 - `--print-commands`: every round becomes `runs/<id>/commands.sh` (sessions through one jump host under one
-  `xargs -P <per_jump>`, direct ones under the rest of the total cap, `mkdir` slots for `per_host`, a watchdog per
-  session) and one `! bash …` line is printed (exit 5). `ingest RUN_DIR` re-runs the deploy logic from the start,
+  `xargs -P <per_jump>`, direct ones under the rest of the total cap, `mkdir` slots for `per_host` and, since 1.4,
+  one of `total` round-wide slot directories per session, so the groups side by side never exceed the total cap; a
+  watchdog per session) and one `! bash …` line is printed (exit 5). `ingest RUN_DIR` re-runs the deploy logic from the start,
   answering the recorded rounds from their outputs, so its decisions equal direct mode's (H-14).
 
 **Rollback and emergencies:**
-- `rollback --run ID` walks the journal in reverse (only `step=install, outcome=installed` records, newest first).
+- `rollback --run ID` walks the journal in reverse (only `step=install, outcome=installed` records, and since 1.4
+  `E_OUTCOME_UNKNOWN` install steps, newest first). It acts with the source run's settings snapshot (`meta.json`;
+  only options given on its own command line, and `runs_dir`, override it) and gives each target the transport its
+  install used (the source run's `tasks.json`); an explicit `--transport` wins (1.4, fleet-tools-3).
   For each target, in the access mode the install used: `install --version <before> --allow-downgrade --on-drift
   backup` when the target had a release tag before; else `uninstall --restore <the backup set this run's install
   wrote>`, or `--restore latest` when legacy files were displaced but the set id is unknown; a dev-tree install
@@ -745,12 +837,19 @@ and adds g2gateway01/02.
   Results are bit-for-bit read-only. Status always runs `--no-network` (one GitHub and Vault check per account
   would be about 1500 requests per fleet run); with the `network` check, one account per host probes Vault health
   (the staged tree's address only) and GitHub. Login mode first runs one probe session as a `probe_accounts`
-  account, which also lists which other accounts exist, so absent accounts cost no failed login. The account
-  script, the raw records and the run file are INTERFACES §14.5 (D-10).
+  account, which also lists which other accounts exist, so absent accounts cost no failed login. **An absence
+  vouched for only by a probe account is not trusted for an account that `config/accounts.yaml` expects on the
+  host's class** (1.4, fleet-tools-5): the report logs in as that account anyway and reports what its own session
+  sees (deploy applies the same rule, C.1 step 3). A session to a host that is a jump host of the selection counts
+  against that host's `per_jump` cap, as in deploy (fleet-tools-8). The account script, the raw records and the
+  run file are INTERFACES §14.5 (D-10).
 - **JSON:** `mu2edaq-dotfiles/fleet-report/1`.
   - Top level: `schema run repo inventory hosts domains targets summary`.
   - Host records: identity, reach, os, tools, krb5, vault health, github reachability, accounts seen.
   - Domain records: id, kind, server, home_path, inode, account, primary, members, home_id, versions, consistent.
+    The grouping and the primary are deploy's `domains.build_domains` (marker, else NFS server or host, inode and
+    the home's last path component; the class order of INTERFACES §13), so the report shows the domains deploy will
+    act on; ids keep the report's form `marker:<uuid>`, `nfs|local:<owner>:<inode>`, `unknown:<target>` (1.4, OD-9).
   - Target records:
     - ids, access attempts, account, home;
     - dotfiles: installed version, clone, latest, update_available, manifest, drift list, legacy, backups, lock, disabled, update_check;
