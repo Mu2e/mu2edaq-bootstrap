@@ -67,25 +67,26 @@ request into `docs/rollout/handoff/<stream>.md`; the merge captain applies or de
 |---|---|---|---|
 | `H/.bashrc .bash_profile .bash_logout .profile .cshrc .login .logout` | 0644 | yes (MANIFEST) | stub API 1 (§3), real files |
 | `H/.gitconfig` | 0644 | yes | rendered from `home/gitconfig.in`; includes `~/.gitconfig.local` |
-| `H/.ssh/config` | 0600 | yes | rendered from `home/ssh_config.in`; `H/.ssh` must be 0700 |
+| `H/.ssh/config` | 0600 | yes | rendered from `home/ssh_config.in`; install forces `H/.ssh` to 0700 |
 | `H/.gitconfig.local`, `H/.ssh/config.local` | user | no | created empty, mode 0644 / 0600, only if absent |
 | `H/.mu2edaq/` | 0750 | dir | the same directory shifter-tools already uses; existing content is preserved |
 | `H/.mu2edaq/bootstrap/` | — | no | git clone, detached at the installed tag; **never read at login** |
-| `H/.mu2edaq/current` | symlink | — | points to `releases/<release-id>`; atomic swap with `ln -s` + `mv -T` (GNU) |
-| `H/.mu2edaq/releases/<release-id>/` | 0755 | yes | immutable once activated; see the next table |
-| `H/.mu2edaq/state/` | 0750 | no | `install.lock/`, `check.lock/`, `latest`, `update-snooze`, `history.log`, `trust-pinned/`, `home-id` |
-| `H/.mu2edaq/gnupg/` | 0700 | no | private GNUPGHOME; only install and update-check use it |
-| `H/.mu2edaq/backups/<UTC>/` | 0700 | no | files that installs displaced, with their relative paths preserved |
+| `H/.mu2edaq/current` | symlink | — | points to `releases/<release-id>`; atomic swap: `ln -s` to a temporary name, then GNU `mv -T` or BSD `mv -h` (one rename(2)); install refuses to start (exit 4) where neither works |
+| `H/.mu2edaq/releases/<release-id>/` | 0755 | yes | immutable once activated; see the next table. `releases/<id>.tmp` is a staging directory; an interrupted install leaves it, and the next install's GC removes it |
+| `H/.mu2edaq/state/` | 0750 | no | `install.lock/`, `check.lock/`, `latest`, `update-snooze`, `history.log`, `trust-pinned/`, `home-id`, `tty/` (§9.3) |
+| `H/.mu2edaq/gnupg/` | 0700 | no | private GNUPGHOME (`gpg.conf`, `common.conf`, keyrings, `trustdb.gpg`; §11); used by install, update-check and `mu2edaq-verify-tag`, never at login |
+| `H/.mu2edaq/backups/<UTC>/` | 0700 | no | files that installs displaced, with their relative paths preserved, and the index `.mu2edaq-backup` (§9.3), which is never restored. Never pruned automatically (`W_BACKUPS_LARGE` above 256 MiB or 30 sets) |
 | `H/.mu2edaq/local/` | 0750 | no | user drop-ins: `env.sh env.csh interactive.sh interactive.csh logout.sh logout.csh functions.d/` |
 | `H/.mu2edaq/dotfiles.env` | 0640 | no | `MU2EDAQ_DOTFILES_*` overrides (§9.6) |
 | `H/.mu2edaq/secrets.env` | 0600 | no | dotenv secrets (§9.7); never in MANIFEST or backups listings |
 | `H/.mu2edaq/disable`, `H/.mu2edaq/disable.<shorthost>` | — | no | kill switches (§3) |
-| `H/.mu2edaq/packages/<name>/` | — | no | supporting-package checkouts (§12) |
+| `H/.mu2edaq/packages/<name>/`, `packages/<name>.installed` | — | no | supporting-package checkouts and their install records (§12) |
 | `H/.mu2edaq/manifests/<name>.manifest` | — | no | written by each supporting package's own installer |
 | `H/.mu2edaq/env` | — | no | **owned by mu2edaq-shifter-tools** (MU2EDAQ_ROOT, …); mu2edaq-bootstrap never writes it |
 
 **Release id:** `<tag>-<UTCcompact>`, for example `v0.9.0-20261208T150405Z`. For a development install from a
-working tree it is `dev-<sha7>-<UTCcompact>`.
+working tree it is `dev-<sha7>-<UTCcompact>`: `<sha7>` is HEAD of a git tree, else the first 7 hex of a hash of
+the tree's file list and contents (a plain tree; A4 §3.11).
 
 **Contents of a release directory:**
 `init/ lib/ sh.d/ csh.d/ functions.d/ host.d/ account.d/ libexec/ bin/ generated/ ssh/ home/`, plus `MANIFEST`,
@@ -95,7 +96,9 @@ working tree it is `dev-<sha7>-<UTCcompact>`.
 - `ssh/config` is the concatenation of the fragments selected for this host's ssh class (§13).
 
 **Retention:** keep `current`, the two previous releases, and any release younger than 7 days. Never delete the
-release that `current` points to.
+release that `current` points to. As implemented (A4 §3.9): "previous" = the two most recent other releases by the
+UTC in their id; GC also removes `*.tmp` staging directories and stray symlinks and never removes an id without a
+UTC suffix.
 
 ## 3. Stub API 1 (frozen for 1.x)
 
@@ -439,17 +442,24 @@ is bash), `--shell=sh` in the sh flavour, `--shell=csh` from `init/login.csh` (`
 mu2edaq-dotfiles install  [--version vX.Y.Z] [--source DIR] [--home DIR] [--host-class C] [--yes] [--dry-run] [--json]
                           [--no-network] [--on-drift abort|backup|keep] [--no-packages|--packages-only]
                           [--trust-fingerprint FPR]... [--allow-downgrade] [--deploy-run ID] [--skip-smoke]
-mu2edaq-dotfiles update   [--to vX.Y.Z] [--check] [--from-prompt] [--yes] [--json]
+                          [--allow-unsigned-dev]
+mu2edaq-dotfiles update   [--to vX.Y.Z] [--check] [--from-prompt] [--yes] [--json] [--home DIR]
+                          [--on-drift abort|backup|keep] [--no-packages]
 mu2edaq-dotfiles status   [--json] [--home DIR] [--source DIR] [--no-network] [--operator-principal P]   (read-only, §9.4)
-mu2edaq-dotfiles verify   [--home DIR] [--json]                                               (integrity; exit 1 on drift)
-mu2edaq-dotfiles diff     [PATH]
-mu2edaq-dotfiles repair   [--yes]          restores managed files from current/home and current/; drifted files are backed up first
-mu2edaq-dotfiles rollback [--to RELEASE-ID] [--yes]
-mu2edaq-dotfiles uninstall [--restore latest|<UTC>] [--yes]
-mu2edaq-dotfiles disable  [--host]   |  enable [--host]
-mu2edaq-dotfiles doctor   [--json] [--clean-caches] [--timing] [--vault]
+mu2edaq-dotfiles verify   [--home DIR] [--json]                                (integrity; exit 1 on drift, 4 not installed)
+mu2edaq-dotfiles diff     [PATH] [--home DIR]
+mu2edaq-dotfiles repair   [--yes] [--home DIR] [--json] [--no-network]
+mu2edaq-dotfiles rollback [--to RELEASE-ID] [--yes] [--home DIR] [--json]
+mu2edaq-dotfiles uninstall [--restore latest|<UTC>] [--yes] [--home DIR] [--json]
+mu2edaq-dotfiles disable  [--host] [--home DIR]   |  enable [--host] [--home DIR]
+mu2edaq-dotfiles doctor   [--json] [--clean-caches] [--timing] [--vault] [--home DIR] [--no-network]
 mu2edaq-dotfiles version
 ```
+Every command also accepts `--home DIR`, `--json` (where it has a document) and `-v`/`--verbose` (A4 R2).
+`--home DIR` sets `HOME` for the whole process and, when DIR differs from the real home, unsets `XDG_*`,
+`GNUPGHOME`, `PYTHONUSERBASE`, `UV_*`, `CARGO_HOME`, `GH_CONFIG_DIR` and the like, so git, the verifier, the smoke
+shells and the package installers all stay inside DIR. For commands other than `install`, `--version` prints the
+tool's version.
 
 **Exit codes:**
 
@@ -464,36 +474,121 @@ mu2edaq-dotfiles version
 | 6 | trust/verification failed |
 | 7 | smoke test failed (nothing was activated) |
 
-`--source DIR` installs from a tree, such as a deploy payload or a working tree, instead of the clone. A dev
-install from a tree with no verified tag requires `--trust-fingerprint` to be absent **and** an explicit
-`--allow-unsigned-dev`, and is refused when `--home` is the real `$HOME` unless `--yes` is also given.
+Per command (A4 §5): `status` exits 0 without warn/error issues, 1 with them, 2 usage, 4 when the home is
+unusable; `verify` 0 clean, 1 drift, 4 not installed; `install --on-drift abort` with drift exits 1 with
+`aborted:"drift"` and changes nothing; a downgrade without `--allow-downgrade` is 4 (use `rollback`); an unsigned
+dev install into the real `$HOME` without `--yes` is **2** (usage); `repair` exits 5 when it must re-clone and
+cannot.
 
-**`--json`** output for install, update, verify and status is a single JSON object on stdout. Logs go to stderr.
+`--source DIR` takes the release from DIR instead of the clone: **with `--version`**, DIR is a git clone in which
+the tag is fetched if needed and verified (§11), and the release content still comes from `git archive` of the
+verified commit; **without `--version`**, DIR is a plain tree (a deploy payload or a working tree): an unsigned dev
+install, which requires `--trust-fingerprint` to be absent **and** an explicit `--allow-unsigned-dev`, and is
+refused when `--home` is the real `$HOME` unless `--yes` is also given. A dry run of a plain tree needs no
+`--allow-unsigned-dev`. `--on-drift` defaults to **`backup`** (deploy always passes it explicitly).
 
-**Install sequence** (abort before step 8 leaves the account unchanged):
-1. Take the lock.
-2. Resolve and verify the tag (§11).
-3. Stage `releases/<id>.tmp`.
-4. Render `@RT@` and `@HOME@`; select the ssh fragments.
-5. Write `MANIFEST` and `INSTALLED.*`.
-6. **Smoke tests on this host**: `bash -n`, `sh -n`, `tcsh -n` if tcsh is present; zero-output non-interactive runs of bash, sh and tcsh against the staged tree; `ssh -G -F <staged ssh config> <expectation hosts>` with empty stderr.
-7. Rename `.tmp` to the release id. Back up drifted and legacy files to `backups/<UTC>/`. Adopt legacy material (§12.3).
-8. Write the stubs, `.gitconfig` and `.ssh/config` atomically.
-9. Swap `current`.
-10. Pin the trust list. Append to `history.log`. Write `state/home-id` if absent. Run GC. Run the packages step (§12) unless `--no-packages`.
+**`--json`** output is a single JSON object on stdout; logs go to stderr. Schemas:
+- `install`, `update`: `mu2edaq-dotfiles/install/1` with the keys `schema command ok exit_code error aborted changed
+  dry_run home account host version commit release_id previous_release verified signer_fpr pinned_from
+  trust_pinned_updated host_class ssh_class ssh_fragments on_drift drift kept backup backed_up[{path,reason,class}]
+  legacy[{path,class}] review adopted{secrets,secrets_not_adopted,secrets_already_present,controlroom_block,
+  safe_directory,gitconfig_review} smoke{ran,ok,checks,failures[{check,detail}]} gc_removed
+  packages{ran,ok,tools,packages}|null deploy_run warnings notes` (A4 §2.1). `changed` is what Ansible's
+  `changed_when` uses; `backup` is the `backups/<UTC>` set this run wrote (null if none), which `rollback --run`
+  of the deploy tool passes to `uninstall --restore` (C-4). Secrets appear by NAME only; `gitconfig_review` lists
+  git config key NAMES with URL credentials stripped.
+- `update --check`: `mu2edaq-dotfiles/update-check/1` (`ok exit_code error installed candidate available verified
+  signer_fpr`).
+- `verify`: `mu2edaq-dotfiles/verify/1` (`home release_id state clean modified missing unexpected exit_code`;
+  `state` is `ok not-installed manifest-missing manifest-corrupt`).
+- `repair`, `rollback`, `uninstall`, `disable`, `enable`: `mu2edaq-dotfiles/<command>/1` (`ok exit_code error home
+  release_id previous_release backup restored restored_from removed warnings`).
+- `status`: `mu2edaq-dotfiles/status/1` (§9.4). `doctor`: `mu2edaq-dotfiles/doctor/1`.
+
+**Idempotence:** the same version, commit and host class, with `current` intact, is a no-op (`changed:false`, no
+release, no backup, no `history.log` line); the packages step still runs (itself idempotent).
+
+**Install sequence** (abort before step 8 leaves the account unchanged; checkpoint names of A4 §1 in brackets):
+1. Take the lock, `df_lock_acquire install 0` (busy: exit 3) [`lock`].
+2. Resolve and verify the tag (§11); the release content is taken from `git archive <verified commit>` (`runtime home
+   ssh keys config VERSION`), never from the clone's work tree, and `VERSION` must equal the tag again [`verify`].
+3. Stage `releases/<id>.tmp`: one tar pipeline; files 0644/0755, directories 0755; editor debris skipped; a
+   symlink or a path outside the §0 charset stops the install (exit 4) [`stage`].
+4. Render `@RT@` (the final `releases/<id>` path) and `@HOME@` in `init/*.in` and every `home/` stub; select the
+   ssh fragments (§13): the release's `ssh/config` is `chmod 0644` whatever the umask; a missing `ssh-classes.tsv`
+   table or row installs no fragments and warns (exit 1) [`render`].
+5. Write `INSTALLED.sh`, `INSTALLED.csh`, then `MANIFEST`, then `INSTALLED.json` with `manifest_sha256` [`manifest`].
+6. **Smoke tests on this host** [`smoke`], in a scratch HOME whose `.mu2edaq/current` points at the staged release
+   (empty `local/`; `@RT@` resolved through a temporary `releases/<id>` symlink). Each must exit 0 with no output:
+   - the drivers sourced directly, non-interactively: `bash -c '. ~/.mu2edaq/current/init/bash.sh'`, the same with
+     `sh`/`dash` and `init/sh.sh`, `tcsh -f -c 'source $home/.mu2edaq/current/init/csh.csh'`;
+   - through the stubs: `. ~/.bashrc`, `. ~/.bash_profile`, `. ~/.profile` under sh, dash and `bash --posix`,
+     `source ~/.cshrc`; and `printf X | bash -c '. ~/.bashrc; cat'` must print `X` (stdin survives);
+   - syntax: `bash -n` (and `sh -n` where `/bin/sh` is not bash), `dash -n` when installed, for `*.sh`, the sh
+     stubs, `generated/*.sh`, `INSTALLED.sh` and the `#!/bin/sh` scripts of `bin/` and `libexec/`; `bash -n` for
+     `*.bash` and `libexec/mu2edaq-tail`; `tcsh -f -n` for `*.csh` and the csh stubs (when tcsh is installed);
+   - ssh: §13, against the configuration ssh would read (the rendered `ssh_config` without its `Include` lines,
+     then the staged release's `ssh/config`; never `~/.ssh/config`, whose `current` is still the old release).
+   A failure is exit 7 and activates nothing; it is reported as `smoke.failures[{check, detail}]`.
+7. Rename `.tmp` to the release id [`rename`]. Back up drifted and legacy files to `backups/<UTC>/` [`backup`]. Adopt
+   legacy material (§12, adoption) [`adopt`].
+8. Write the stubs, `.gitconfig` and `.ssh/config` with `df_atomic_write` [`stubs`]; force `~/.ssh` to 0700; create
+   `.gitconfig.local` / `.ssh/config.local` empty if absent.
+9. Swap `current` (§2) [`swap`]. Steps 7–9 ignore HUP, INT, QUIT and TERM, so a dropped ssh session cannot leave
+   half the stubs written.
+10. Pin the trust list (§11) [`trust`]. Append to `history.log` [`history`]. Write `state/home-id` if absent
+    [`homeid`]. Run GC (§2) [`gc`]. Run the packages step (§12) unless `--no-packages` [`packages`].
+
+**Lifecycle commands** (A4 §3.2, §3.5–§3.8; recorded as implemented):
+- **Drift vs legacy.** `--on-drift` applies to managed files changed after an install. Files that were never managed
+  (legacy) are always backed up, replaced and adopted. A symlink at a managed path is replaced by a real file (the
+  backup keeps the symlink).
+- **`uninstall`** removes the managed files (drifted ones backed up first), `current` and `releases/`; it keeps
+  `local/`, `secrets.env`, `state/` (trust, history), `backups/`, `bootstrap/`, `packages/` and the `*.local`
+  companions. A file at a managed path that is neither in the MANIFEST nor a stub is left. `--restore <UTC>`
+  restores that backup set; **`--restore latest`** restores the legacy files over **all** backup sets (newest copy
+  of each path wins), so an interrupted first install followed by a rerun still restores everything; without legacy
+  entries it falls back to the newest set. The restore is checked before anything changes (exit 4); files a restore
+  would overwrite are backed up first. Without `--json` the result is text on stdout.
+- **`repair`** re-points a dangling `current` to the newest complete release; restores the stubs from `current/home`
+  (drifted ones backed up); moves unexpected files out of the release into the backup; rebuilds a damaged release
+  by reinstalling its version from the clone as a new release; re-clones a missing clone from `UPDATE_REMOTE` at the
+  installed tag (exit 5 if that fails). It does not remove `releases/*.tmp` (the next install's GC does).
+- **`rollback`** without `--to` switches to the release the current one replaced (`history.log`), else the newest
+  other complete release, and restores that release's stubs (drifted ones backed up). It never changes
+  `trust-pinned`.
+- A **legacy `~/.gitconfig`** carry-over (§12) also runs when a drifted managed `~/.gitconfig` is replaced
+  (`install`/`update --on-drift backup`, `repair`, `rollback`), because `git config --global --add safe.directory`
+  edits the managed file.
 
 ## 9. Formats
 
 ### 9.1 MANIFEST
-Each line is `<sha256 hex>  <path relative to $HOME>` (two spaces), **sorted by path** in byte order (`LC_ALL=C`),
-using only the §0 charset.
+Each line is `<sha256 hex>  <path relative to $HOME>` (64 lower-case hex, two spaces), **sorted by path** in byte
+order (`LC_ALL=C`), using only the §0 charset; a path is relative, with no empty, `.` or `..` component. Release
+files are named through the **physical release directory**, `.mu2edaq/releases/<release-id>/<path>`, never through
+`.mu2edaq/current/` (A5 R11): the `unexpected` scan lists physical release paths, so `current/` names would report
+every release file as unexpected at every interactive start. One malformed line makes the whole MANIFEST corrupt.
 - **Covered:** every stub, `.gitconfig`, `.ssh/config`, and every regular file in the release directory except
   `MANIFEST` itself and `INSTALLED.json` (so `INSTALLED.sh` and `INSTALLED.csh`, which are sourced, are covered).
-- **Integrity reports:**
-  - `missing`: the file is absent or unreadable;
+- **Integrity reports** (lines sorted by path, then status):
+  - `missing`: the file is absent or unreadable. `mu2edaq-integrity` also counts any file that is not a regular
+    file as missing and never opens it (a FIFO in place of a stub cannot hang a login); A4's scan hashes every
+    listed path (§17 OD-3);
   - `modified`: the hash differs;
-  - `unexpected`: a file in the release's `sh.d`, `csh.d`, `functions.d`, `host.d`, `account.d`, `init`, `lib`, `libexec` or `bin` that is not in the MANIFEST, **or** a `H/.tcshrc` (it shadows `.cshrc`).
-- **Never scanned:** `local/`, `secrets.env`, `dotfiles.env`, `state/`, `gnupg/`, `backups/`, `packages/`, `*.local`.
+  - `unexpected`: a file in the release's `sh.d`, `csh.d`, `functions.d`, `host.d`, `account.d`, `init`, `lib`,
+    `libexec` or `bin` that is not in the MANIFEST, **or** a `H/.tcshrc` (it shadows `.cshrc`; reported once).
+    `mu2edaq-integrity` lists every non-directory there (symlinks not followed); A4's scan lists regular files only
+    (§17 OD-3).
+- **Manifest state:** `manifest-missing`; `manifest-corrupt` for a malformed line, and in A4's scan also when the
+  sha256 of MANIFEST differs from `INSTALLED.json` `manifest_sha256` (`mu2edaq-integrity` does not compare it; §17
+  OD-3). `mu2edaq-integrity` maps its `--json` status to the status document's `integrity.status` as: `clean`,
+  `drift`, `manifest-missing`, `manifest-corrupt` to themselves; `no-release` to `not-installed` when `current` is
+  absent (a dangling `current` is `E_INSTALL_FAILED`; `error`); `outside-home`, `no-hash-tool`, `no-home`, a timeout
+  or another exit status to `error`. `skipped` (`INTEGRITY=off`, or `install.lock` held) is the status command's
+  own value (A5 §2).
+- **Never scanned:** `local/`, `secrets.env`, `dotfiles.env`, `state/`, `gnupg/`, `backups/`, `packages/`, `*.local`;
+  a MANIFEST line naming one of them is ignored unread.
 
 ### 9.2 INSTALLED.sh / INSTALLED.csh / INSTALLED.json
 The `.sh` file uses single-quoted shell assignments with the `MU2EDAQ_DF_` prefix; the `.csh` file uses `set`; the
@@ -501,19 +596,45 @@ The `.sh` file uses single-quoted shell assignments with the `MU2EDAQ_DF_` prefi
 `VERSION COMMIT RELEASE_ID INSTALLED_AT INSTALLED_BY ACCOUNT HOST_CLASS STUB_API SIGNER_FPR DEPLOY_RUN`.
 JSON also carries `"schema":"mu2edaq-dotfiles/installed/1"` and `"manifest_sha256"`: the sha256 of the complete
 `MANIFEST` file (no circularity: `INSTALLED.json` is not covered by MANIFEST, and the `.sh`/`.csh` files carry no hash).
-Values: `VERSION` is the tag (`v0.9.0`) or `dev-<sha7>`; `INSTALLED_AT` is ISO-8601 UTC (`2026-12-08T15:04:05Z`);
-`INSTALLED_BY` is `<person|unknown>@<shorthost>`; empty `SIGNER_FPR`/`DEPLOY_RUN` are `''` (JSON `null`).
+Values: `VERSION` is the tag (`v0.9.0`) or `dev-<sha7>`; `INSTALLED_AT` is ISO-8601 UTC (`2026-12-08T15:04:05Z`), the
+same instant as the UTC stamp of the release id; `INSTALLED_BY` is `<person|unknown>@<shorthost>`; empty
+`SIGNER_FPR`/`DEPLOY_RUN` are `''` (JSON `null`). `COMMIT` is empty only for a dev install from a plain tree (no
+git, so no commit): `''` in `INSTALLED.sh`, `null` in `INSTALLED.json` (A4 §3.14); `share/schema/installed-v1.json`
+does not accept that `null` yet (§17 OD-7).
 The release's `home/` holds the rendered stubs under the repo names without `.in` (`bashrc`, …, `gitconfig`,
 `ssh_config`); `init/*.in` are rendered to `init/*` and the `.in` files are not kept.
 
 ### 9.3 state files
-- **`latest`:** one line, `<status> <tag|-> <tagobj|-> <commit|-> <checked-epoch> <checking-shorthost>`.
-  `status` is one of `none` (nothing newer), `ok-verified`, `ok-unverified`, `rejected:<reason>`, `error:<reason>`.
-- **`update-snooze`:** `<tag> <until-epoch> <who>@<shorthost>`.
-- **`history.log`** (append-only): `<ISO-UTC> <action> <from-id|-> <to-id|-> <who>@<shorthost> <deploy-run|->`.
-  `action` is one of `install`, `update`, `rollback`, `repair`, `uninstall`, `disable`, `enable`.
-- **`home-id`:** the key=value lines `uuid= host= path= inode= created=`.
+- **`latest`:** one line, `<status> <tag|-> <tagobj|-> <commit|-> <checked-epoch> <checking-shorthost>`, written
+  atomically (mode 0644) by `mu2edaq-update-check` (A5 R3).
+  - `status` is one of `none` (nothing newer; `none - - - <epoch> <host>`), `ok-verified` (tag fields are the
+    fetched objects), `ok-unverified` (the newest candidate, recorded when `install.lock` was busy),
+    `rejected:<reason>` (the newest rejected tag; reasons: the trust reasons of §11), `error:<reason>`.
+  - `error:` reasons: `bad-remote` (empty after resolution, starting with `-`, or containing blanks), `no-git`,
+    `ls-remote`, `timeout`, `fetch`, `no-clone`, `no-pinned`, `state`, `verify`, and the environment reasons of §11.
+    `bad-remote`, `no-git`, `ls-remote` and a `timeout` of ls-remote carry `- - -`; every later error carries tag
+    fields: `no-clone`, `no-pinned` and `state` those of the newest candidate, the others those of the candidate
+    being fetched or verified.
+  - A check is due when the file is absent or malformed, when `checked-epoch` is at least `UPDATE_RETRY_H` hours old
+    after an `error:*` result or `UPDATE_INTERVAL_H` hours old after any other, or when it lies more than 300 s in the
+    future (clock skew between NFS clients). Epochs come from the content, never from mtimes.
+- **`update-snooze`:** `<tag> <until-epoch> <who>@<shorthost>` (`<who>` = `MU2EDAQ_PERSON`, else `USER`). It covers
+  its tag **and older ones**; a newer candidate ignores it (A5 R3).
+- **`history.log`** (append-only): `<ISO-UTC> <action> <from-id|-> <to-id|-> <who>@<shorthost> <deploy-run|->`
+  (`<who>` = `MU2EDAQ_PERSON`, else `unknown`). `action` is one of `install`, `update`, `rollback`, `repair`,
+  `uninstall`, `disable`, `enable`; the deploy tool's root-path switch also appends `disable`/`enable` lines when
+  `state/` exists (C §2.14).
+- **`home-id`:** the key=value lines `uuid= host= path= inode= created=` (`host` the FQDN, `inode` from `stat`,
+  `created` ISO-8601 UTC with `Z`; A4 R3). Written once, at the first install.
 - **`trust-pinned/signers.fpr`:** the same format as `config/release-signers.fpr`. Also `trust-pinned/release-signers.asc`.
+- **`tty/<shorthost>.<tty>`** (A5 R4): one line, the id of the terminal session that already saw the full integrity
+  list (`<tty>` is the `tty` name without `/dev/`, other characters mapped to `-`). One small file per terminal
+  name, rewritten in place, written only when drift is shown; the session id comes from `/proc` (elsewhere every
+  login shell shows the full list).
+- **`backups/<UTC>/.mu2edaq-backup`** (A4 R3): the index of a backup set, lines `created=`, `action=`, `release=`
+  and one `file=<reason> <class> <path>` per file; never restored.
+- **`packages/<name>.installed`** (A4 R3): `name= ref= commit= installed_at=`, written when `install_cmd` succeeded
+  (§12).
 
 ### 9.4 `status --json` (schema `mu2edaq-dotfiles/status/1`)
 
@@ -528,8 +649,21 @@ packages shells kerberos ssh git vault secrets_scan issues exit_code`.
 - `kerberos.keytab` lists group service principals only.
 
 Every issue has the form `{"code","severity":"error|warn|info","detail","hint"}`, and its code comes from the list in DESIGN §C.2.
+There is **one issue per code**: the details of a repeated code are joined with `"; "` (at most 1000 characters)
+(A4 R14). The status command derives its own issues with the rules it shares with the report (DESIGN C.2), so the
+local command and the report agree, apart from A4's deliberate differences (§17 OD-11); the codes that need the
+fleet view (`E_UNREACHABLE E_AUTH_DENIED
+E_HOME_MISSING E_TAG_MISMATCH W_KEYTAB_KINIT_FAILED I_ACCOUNT_ABSENT I_NO_HOME I_ROOT_PATH_USED I_SHARED_HOME
+I_ACTIVE_SESSIONS`) are never emitted locally.
+- `exit_code` is the status command's own exit status (§8).
+- `safe_mode.reason` is the first matching switch of §3 that can be seen from outside a login: `env`, `file`,
+  `host-file`, `no-runtime` (`cmdline` and `no-bashrc` are never reported).
+- Status is read-only (it writes, locks and creates nothing in the home), prints nothing but the document on
+  stdout, and never prints a principal other than a group service principal or a secret value.
+
 The authoritative machine-readable form is `share/schema/status-v1.json` (stream D; interpretations in
-`docs/rollout/handoff/D.md` §2); INSTALLED.json is described by `share/schema/installed-v1.json`.
+`docs/rollout/handoff/D.md` §2; how A4 fills each field: `docs/rollout/handoff/A4.md` §2.4); INSTALLED.json is
+described by `share/schema/installed-v1.json`.
 
 ### 9.5 Locks
 - **Acquire:** `mkdir state/<name>.lock`, then write `state/<name>.lock/owner.<shorthost>.<pid>` containing the
@@ -540,22 +674,44 @@ The authoritative machine-readable form is `share/schema/status-v1.json` (stream
 - **Break a stale lock:** move its **owner file(s)** (not the directory) to `state/<name>.lock.stale.<host>.<pid>`,
   `rm -rf` that, `rmdir` the lock directory, then retry once; after claiming, the new owner checks that its owner
   file is the only one. (Moving the directory lets two breakers delete a lock a third process has just taken.)
-- **Login code never takes a lock**; it only reads lock state.
+- **Login code never takes a lock**; it only reads lock state. The TAIL shows a held `install` lock as
+  `install in progress by <who>@<host>` and skips the integrity check and the prompt; a lock whose owner file says
+  `cmd=mu2edaq-update-check` only blocks the prompt (A5 §1.4).
+- **The update check holds `install.lock`** while it pre-verifies candidates (at most about 3 × (30 s fetch + 20 s
+  per git/gpg step), normally seconds); an `install` started meanwhile exits 3.
+- **The deploy tool never breaks a lock** (C §2.10, open issue 4): a held lock is re-checked `lock_retries` times
+  `lock_retry_delay` apart, then blocks the target (`E_LOCK_HELD`); a stale lock blocks it at plan time
+  (`E_LOCK_STALE`), so an operator looks at it first.
 
 ### 9.6 dotfiles.env
-- Lines of the form `MU2EDAQ_DOTFILES_<KNOB>=<value>`.
+The grammar (A0 §1.5; `lib/core.sh`, `mu2edaq-dotenv --csh` and `doctor` implement the same):
+- A line counts only if it starts in column 1 with `MU2EDAQ_DOTFILES_<KNOB>=`, `<KNOB>` matching `[A-Z0-9_]+`.
+  Comments, blank lines, `export X=...` and indented lines are ignored, and `doctor` reports them.
+- In the value, `#` starts a comment; then leading and trailing white space (a CRLF's CR included) is removed.
+- The value must then match `[A-Za-z0-9 _./:@%+=,~-]*`, or the line is ignored.
 - No quotes and no expansion, except that a leading `~/` becomes `$HOME/`.
-- `#` starts a comment. Any other line is ignored, and `doctor` reports it.
-- Allowed value characters: `[A-Za-z0-9 _./:@%+=,~-]`.
+- `MU2EDAQ_DOTFILES_DISABLE` is ignored (environment only).
+- For a repeated knob the last valid line wins. An empty value counts as unset. A knob that is already non-empty
+  (the environment, or an earlier load in the same shell) wins, so after editing the file a new shell is needed.
+- A non-interactive csh never reads the file (§5).
 
 ### 9.7 secrets.env and the Vault secret map
-- **secrets.env** is dotenv: `[export ]KEY=VALUE`, where KEY matches `[A-Za-z_][A-Za-z0-9_]*`.
-  - VALUE may be wrapped in `'…'` or `"…"`, which are stripped; there is no expansion and no escape processing.
-  - Mode 0600 is expected; anything wider produces a warning, and the file is still read.
+- **secrets.env** is dotenv: `[export ]KEY=VALUE`, where KEY matches `[A-Za-z_][A-Za-z0-9_]*` (A3 §1.4, §1.5).
+  - Leading blanks are allowed; `#` starts a comment only as a whole line.
+  - VALUE may be wrapped in one pair of `'…'` or `"…"`, which is stripped; there is no expansion and no escape
+    processing. For a repeated key the last line wins; a non-empty environment variable wins over the file.
+  - Invalid lines are noted by line number only; the reserved internal names `_x_* _dv_* _df_* df_*` are ignored.
+  - The file is parsed by `mu2edaq-dotenv`'s parser, never sourced. Mode 0600 is expected; any group or other bit
+    produces one warning, and the file is still read.
 - **Vault map:** the source is `config/secrets.yaml`, rendered to `generated/secrets.tsv` with the tab-separated
-  columns `ENV name field accounts` (`accounts` comma-separated, `-` = every account). Each entry is read with `timeout VAULT_TIMEOUT bao kv get -mount=$VAULT_KV_MOUNT
-  -field=<field> secrets/<account>/<name>`; without bao, curl is used with the token on stdin through `-K -`.
-  The token is never placed in argv.
+  columns `ENV name field accounts` (`accounts` comma-separated, `-` = every account). Only the rows whose
+  `accounts` column holds `id -un` or `-` are read, each with `timeout VAULT_TIMEOUT bao kv get
+  -mount=$VAULT_KV_MOUNT -field=<field> secrets/<account>/<name>` (`BAO_ADDR`/`BAO_TOKEN` in bao's environment);
+  without bao, `curl -q -s --fail -K -` with the header `X-Vault-Token: …` on stdin (the JSON escapes `\" \\ \/`
+  are decoded, any other escape refuses the value with a note). The token is never placed in argv. A Vault that
+  times out is not asked again in the same run.
+- **csh:** a value that csh cannot carry (`lib/emit.sh`) is dropped with a note naming the variable; a dropped
+  Vault value is not replaced by the file's.
 
 ## 10. Kerberos, identity and Vault (`mu2edaq-session`; D13, D22, D23)
 
@@ -639,24 +795,67 @@ can be had, nothing is destroyed or emitted.
 A release tag is accepted only if **all** of the following hold:
 1. The ref name matches `^v[0-9]+\.[0-9]+\.[0-9]+$`.
 2. The tag is annotated (`git cat-file -t` returns `tag`), and the tag object's `tag` header equals the ref name.
-3. The tagged commit's `VERSION` file equals the tag without its `v`.
+3. The tagged commit's `VERSION` file equals the tag without its `v`. Trailing newlines are tolerated, nothing else
+   (no blanks, no CR) (A5 R6). Every other check of VERSION must apply the same rule; CI's `tag-version` job strips
+   all white space and is therefore weaker (open for E, §16).
 4. `git verify-tag --raw` succeeds with `GNUPGHOME=H/.mu2edaq/gnupg`, and its status lines include `VALIDSIG`. It is
-   rejected on any of `EXPKEYSIG`, `REVKEYSIG`, `EXPSIG`, `BADSIG`, `ERRSIG` or `NO_PUBKEY`.
-5. The **primary-key fingerprint** (the last field of `VALIDSIG`) is in the **pinned** list.
+   rejected on any of `EXPKEYSIG`, `REVKEYSIG`, `EXPSIG`, `BADSIG`, `ERRSIG` or `NO_PUBKEY`, and when the tag carries
+   no OpenPGP signature (none, SSH or X.509). verify-tag runs with `-c gpg.format=openpgp -c gpg.program=gpg
+   -c gpg.openpgp.program=gpg -c gpg.minTrustLevel=undefined`, so no git configuration can substitute gpg.
+5. The **primary-key fingerprint** (the last field of `VALIDSIG`) is in the **pinned** list; with several
+   `VALIDSIG` lines, every one must be pinned.
 
-**Which list is pinned:**
-- For an existing install, it is `state/trust-pinned/signers.fpr`. A pinned list taken from the candidate release is never used.
-- For a first install, the list comes from `--trust-fingerprint` (repeatable), or from the deploy checkout's `config/release-signers.fpr` passed through the payload.
+**Reject reasons** (`reject <reason>`; checked in this order, the first failure wins; A5 §1.1, R2):
+`not-strict-tag`; the environment: `no-clone no-git no-gpg no-pinned` (pinned list unreadable or without a
+fingerprint); rule 2: `no-tag lightweight bad-tag-object` (unreadable or larger than 9 999 999 bytes)
+`name-mismatch not-a-commit`; rule 3: `no-commit` (the tagged commit is not in the clone) `no-version
+version-mismatch`; rule 4: `unsigned gnupg-init revoked-key expired-key expired-sig bad-sig no-pubkey err-sig
+verify-failed` (git verify-tag failed without one of those) `no-validsig`; rule 5: `unpinned`; and `timeout` from
+any step. **Environment reasons** (`df_trust_reason_is_env`): `timeout no-clone no-git no-gpg no-pinned no-tag
+no-commit gnupg-init`; the update check records them as `error:<reason>`, every other reason as
+`rejected:<reason>` (§9.3).
 
-**Keys:** before verifying, the armored public keys from both the installed `trust/` and the candidate's
-`keys/release-signers.asc` are imported into the private keyring. Only key material is imported; trust still
-comes from the pinned list.
+**git isolation** (`df_git`, used by the verifier and the update check): `GIT_CONFIG_GLOBAL=/dev/null
+GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false SSH_ASKPASS=/bin/false GIT_OPTIONAL_LOCKS=0
+LC_ALL=C`; `DISPLAY`, `GIT_SSH_COMMAND`, `GIT_DIR`, `GIT_CONFIG_COUNT`/`GIT_CONFIG_PARAMETERS` and the other
+repository-redirecting variables unset; `-c core.hooksPath=/dev/null -c core.fsmonitor=false
+-c protocol.ext.allow=never -c gc.auto=0 -c maintenance.auto=false -c credential.helper=
+-c core.sshCommand="ssh -o BatchMode=yes"`; stdin `/dev/null`; each call bounded (`DF_TRUST_TIMEOUT`,
+`DF_NET_TIMEOUT`).
+
+**Which list is pinned** (the installer builds a temporary `--pinned` file; A4 §2.2):
+- For an existing install, it is `state/trust-pinned/signers.fpr` **plus every `--trust-fingerprint`** given on
+  the command line (A4 §3.1; **open decision §17 OD-1**). A pinned list taken from the candidate release is never
+  used.
+- For a first install, the list comes from `--trust-fingerprint` (repeatable), or from the deploy checkout's
+  `config/release-signers.fpr` passed through the payload. As implemented, a first install without either takes
+  `DIR/config/release-signers.fpr` of `--source DIR`; with `--version`, DIR is the candidate clone, which this
+  section forbids (§17 OD-1). Deploy always passes `--trust-fingerprint` and never reaches that path.
+
+**Keys:** before verifying, the armored public keys of every `--keys FILE` (missing ones are skipped; the installer
+passes `current/trust/release-signers.asc` and `state/trust-pinned/release-signers.asc`) and the candidate's
+`keys/release-signers.asc`, **read from the tagged commit, never from the work tree**, are imported into the private
+keyring. Only key material is imported; trust still comes from the pinned list. The verifier never reads the
+candidate's `config/release-signers.fpr`.
+
+**The installer's call** (A4 §2.2): `/bin/sh "$RT/libexec/mu2edaq-verify-tag" CLONE TAG --pinned FILE [--keys
+FILE]...`, `RT` = the runtime of the running `mu2edaq-dotfiles`, `HOME` = the target home (a dry run uses a
+temporary HOME, so nothing is written), stdin `/dev/null`, bounded to 180 s by `df_timeout`. Accepted only on exit 0
+with a first line `ok <40 hex>` whose fingerprint is in the pinned file; `reject <reason>` and any other outcome are
+exit 6 (§17 OD-4); a missing verifier or a missing gpg is exit 4. Which runtime runs the verifier during a deploy
+is §17 OD-2.
 
 **After activation:** `trust-pinned` is replaced with the candidate's `config/release-signers.fpr` only if the
-candidate was signed by a key that is currently pinned. `rollback` never changes `trust-pinned`.
+candidate was signed by a key that is currently pinned (a verified tag always was). Dev installs and `rollback`
+never change `trust-pinned`. Without `trust-pinned`, every update check ends as `error:no-pinned` and no prompt
+appears.
 
-**`gnupg/gpg.conf`:** `batch`, `no-tty`, `no-autostart`, `no-auto-key-retrieve`, `trust-model always`.
-No keyboxd. gpg never runs at login.
+**`gnupg/`** (A5 R6): directory 0700. `gpg.conf` holds exactly `batch`, `no-tty`, `no-autostart`,
+`no-auto-key-retrieve`, `trust-model always` (plus a comment line); `common.conf` holds only a comment, so keyboxd
+stays off on GnuPG 2.4 (EL10); both are rewritten only when they differ. `trustdb.gpg` is created once with
+`gpg --trust-model pgp --list-keys`: with `trust-model always` gpg never creates it, and importing a revocation
+certificate then fails ("Fatal: can't open trustdb.gpg") and skips the rest of the key file. `no-autostart` holds:
+no agent, dirmngr or keyboxd socket appears. GnuPG's own dotlocks stay on (§17 OD-6). gpg never runs at login.
 
 ## 12. Supporting packages (D8)
 
@@ -665,8 +864,12 @@ No keyboxd. gpg never runs at login.
 - **Tools** (`generated/tools.tsv`: `name required min_version method version url sha256 bin_relpath`; `required` is
   `1`/`0`; `-` marks an empty or TBD field), installed by the `method` column:
   - `none`: report only;
-  - `tarball`: download, verify sha256, extract to `~/.local/opt/<name>-<ver>/`, symlink into `~/.local/bin`.
-  - A system copy that meets `min_version` always wins.
+  - `tarball`: download (https only: `curl --proto =https`), verify sha256, extract to `~/.local/opt/<name>-<ver>/`,
+    symlink into `~/.local/bin`. The pinned tarballs are for `DF_PLATFORM` (default from `uname`) `linux-x86_64`.
+  - A system copy that meets `min_version` always wins. A file in `~/.local/bin` that is not our symlink into
+    `~/.local/opt` (uv's own install, say) is never replaced.
+  - Pins (A4 §1; each sha256 from the project's official checksum file): gh 2.104.0 (= `/usr/bin/gh` on mgr-01),
+    bao 2.6.6 (= the openbao server), uv 0.13.13.
 - **Packages** (`generated/packages.tsv`: `name repo ref install_cmd post_install status_cmd`; a `ref` of `-` means
   not released yet: skip the package): clone or fetch into `~/.mu2edaq/packages/<name>`, check out `ref` (the
   package's own tag scheme: shifter-tools and cluster-tools use `tMM.mm.pp`), run `install_cmd`, then `post_install`,
@@ -677,15 +880,35 @@ No keyboxd. gpg never runs at login.
     `mu2edaq-shifter-tools/install-commands-status/1`. Its manifest `~/.mu2edaq/manifests/mu2edaq-shifter-tools.manifest`
     uses the §9.1 line format preceded by `# key=value` header lines: readers skip lines starting with `#`.
   - mu2edaq-cluster-tools is pinned at `t01.01.01` (MC1 gateways, `proxy_user: mu2eshift` on Farm MC1).
+  - Each successful `install_cmd` is recorded in `packages/<name>.installed` (§9.3); a package whose checkout is at
+    that commit is skipped. `install_cmd` and `post_install` run with stdin `/dev/null`, output to stderr,
+    `UV_NO_MODIFY_PATH=1 INSTALLER_NO_MODIFY_PATH=1`, bounded to 900 s and 300 s (A4 §3.12). Package tags are
+    pinned but not signature-verified (no signer list exists for those repositories).
+  - Package states (status, A4 §2.4): `not-released` (ref `-`), `not-installed` (no checkout, or no
+    `<name>.installed`), `unknown` (no git), `error` (`status_cmd` failed), `clean` (HEAD = ref = installed commit),
+    else `drift`.
 - The packages step **never runs at login**. If one package fails, the install still succeeds with a warning (exit 1).
 - **Legacy classification** (T-2): `share/legacy-fingerprints.json` is rendered to `generated/legacy-fingerprints.tsv`
   (`sha256 installed_as source path commit date`, sorted, `LC_ALL=C`). A replaced `.bashrc`, `.bash_profile`,
   `.bash_logout`, `.aliases` or `.profile` is **pristine legacy** if its sha256 is in the table with a matching
-  `installed_as`, else **hand-edited** (listed for manual review). Both are backed up. `status`/report expose this as
-  `legacy.files`.
-- **Adoption of legacy material** (install step 7):
-  - `export` lines in a replaced `.profile`, `.bashrc` or `.bash_profile` whose name matches `*KEY*`, `*TOKEN*`, `*SECRET*` or `*PASSWORD*` are appended to `secrets.env` (0600). They are reported by name only.
-  - The `# >>> mu2edaq-controlroom >>>` block is moved to `local/env.sh`.
+  `installed_as`, else **hand-edited** (listed for manual review; also when the table or a hash tool is missing).
+  Both are backed up. `status`/report expose this as `legacy.files`. The retired `~/.aliases` is backed up on a first
+  install and **left in place**; `status` then reports it in `W_LEGACY_FILES` (A4 §3.3; DESIGN B.5).
+- **Adoption of legacy material** (install step 7; A4 §3.4, A6 §1.2 items 6–7):
+  - `export NAME=VALUE` lines (optionally indented) in a replaced `.profile`, `.bashrc` or `.bash_profile` whose NAME
+    matches `*KEY*`, `*TOKEN*`, `*SECRET*` or `*PASSWORD*` (case-sensitive) and whose VALUE is a literal (`'…'`,
+    `"…"` without `$`, backquote or `\`, or a bare word) are appended to `secrets.env` (0600) unless the name is
+    already there. Non-literal values (e.g. `$(cat …)`) are only reported (`secrets_not_adopted`). All of them are
+    reported by name only.
+  - The `# >>> mu2edaq-controlroom >>>` block is moved to `local/env.sh` (only with its end marker).
+  - A legacy `~/.gitconfig`: every `safe.directory` value is appended to `~/.gitconfig.local` with
+    `git config --file ~/.gitconfig.local --add safe.directory <value>` (each value once; the file's mode kept,
+    0644 when new). Dropped: `user.name`/`user.email` (D5), `credential.*helper`, `core.pager`, `push.default`,
+    `include.path`, `user.useConfigOnly` and the aliases `co b s f c` (the managed file has the equivalents). Any
+    other key is listed by NAME for review (`gitconfig_review`; `user:pass@` stripped from URL key names). The same
+    carry-over runs when a drifted managed `~/.gitconfig` is replaced (§8).
+  - A legacy `~/.ssh/config` is backed up and listed for review; the managed one reproduces every live mgr-01
+    option (§13), and other hand edits belong in `~/.ssh/config.local`.
   - Any other hand-edited legacy content is backed up only; the install report lists it for manual review in `local/`.
 
 ## 13. ssh configuration (A6)
@@ -713,15 +936,37 @@ rendered from an `ssh_fragments: {<sshclass>: [<fragment>, ...]}` map in `config
 - `mu2e-mc1-worker-*` through `g2gateway01.fnal.gov` as `mu2eshift`, from non-MC-1 classes only (the cluster-tools
   inventory now says the same: Farm MC1 `proxy_user: mu2eshift`);
 - `mu2e-mc1-cr-*`: the surveyed laptop route is via `mu2egateway01` as mu2eshift (VNC-Connection-Guide §6.4); from
-  inside MC-2 the route is **unverified** — A6 picks direct-or-gateway with a comment, and S-01/S-04 confirm it live;
+  inside MC-2 A6 chose **direct**, as the live mgr-01 configuration does today; this is **unverified** and S-01/S-04
+  confirm it live (if only the gateway works, a new mc2 fragment adds `Host mu2e-mc1-cr-*` /
+  `ProxyJump mu2egateway01.fnal.gov`). From the consoles the workers are reached directly; if that fails live,
+  `mc1-console` needs its own ssh class (A6 §4 items 1–2);
 - IERC test stands through `mu2edaq-gateway.fnal.gov`.
+
+`~/.ssh/config.local` is read first and wins, but it cannot extend `IgnoreUnknown` (ssh keeps the first one it reads):
+additions to that list go into the managed line. A missing `config.local` or a dangling `current` is silent (ssh
+falls back to its defaults). The managed files carry no `@RT@`/`@HOME@` tokens (OpenSSH expands the `~` of an
+`Include` from `$HOME`).
 
 `config/ssh-expectations.yaml` has a top-level `expectations:` list of `{class, dest, expect:{...}}`; `class` is the
 **ssh class**; the keywords are `user hostname port proxyjump gssapiauthentication gssapidelegatecredentials
-gssapikeyexchange pubkeyauthentication warnweakcrypto`; `proxyjump: none` means direct. Evaluation is
-`ssh -G -F <cfg> <dest> true` with exit 0 and empty stderr (comparison rules: `docs/rollout/handoff/A6.md` §1.2). It is
-rendered to `generated/ssh-expectations.tsv` (`sshclass dest keyword value`) for the POSIX installer smoke test and
-`status` (D24).
+gssapikeyexchange pubkeyauthentication warnweakcrypto`; `proxyjump: none` means direct. It is rendered to
+`generated/ssh-expectations.tsv` (`sshclass dest keyword value`; a dest starts with a letter or digit) for the POSIX
+installer smoke test and `status` (D24).
+
+**Evaluation** (A4 R1, A6 §1.2 item 3): `ssh -G -T -F <cfg> <dest> true </dev/null`, once per dest of the ssh class
+(the rows of one class and dest are adjacent). The trailing command and `-T` are required: without them OpenSSH
+9.9 and later print `Pseudo-terminal will not be allocated because stdin is not a terminal.` whenever stdin is not
+a terminal, and stderr is never empty. A dest passes with exit 0, **empty stderr**, and every row matching:
+- `yes`/`no` also match `true`/`false` (OpenSSH prints `pubkeyauthentication true`);
+- `proxyjump none`: no `proxyjump` line and no `proxycommand` line;
+- a keyword that this `ssh -G` does not print at all is unknown to that build and skipped (`warnweakcrypto` before
+  OpenSSH 10.1, `gssapikeyexchange` without the GSSAPI patch); it is not counted as checked.
+A failure is reported as `{"check":"ssh -G <dest>","detail":"<keyword>: expected <v>, got <w>"}` or
+`"exit N: <first stderr line>"`. The **install smoke test** evaluates the configuration ssh would read after the swap
+(the rendered `ssh_config` without its `Include` lines, then the staged release's `ssh/config`); with no rows for the
+class, or no fragments, `localhost` must still give exit 0 and empty stderr. **`status`** evaluates the same rows
+with `-F ~/.ssh/config`, so `config.local` counts and a user's override shows as `W_SSH_EXPECTATION`, by design.
+The shared checker is `df_ssh_expect` (`lib/install.sh`). Reference implementation: `tests/fixtures/A6/a6_helpers.py`.
 
 `ssh_fragments` rules: each list is in concatenation order (ascending NN); every class starts with
 `00-ignore-unknown, 10-mgr01-live`; every fragment file must be selected by at least one class. Route table (A6.md
