@@ -1490,7 +1490,7 @@ df_write_stubs() {
     for _df_ws_p in $df_stub_map; do
       [ "${_df_ws_p#*:}" = "$_df_ws_d" ] && _df_ws_n=${_df_ws_p%%:*}
     done
-    [ -n "$_df_ws_n" ] && [ -f "$_df_ws_rel/home/$_df_ws_n" ] || continue
+    if [ -z "$_df_ws_n" ] || [ ! -f "$_df_ws_rel/home/$_df_ws_n" ]; then continue; fi
     _df_ws_mode=644
     case $_df_ws_d in
       .ssh/config)

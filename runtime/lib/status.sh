@@ -814,7 +814,7 @@ df_collect_shells() {
   case $_df_cs_login in
     '') ;;
     */nologin | */false | */true) _df_cs_valid=0 ;;
-    *) [ -f "$_df_cs_login" ] && [ -x "$_df_cs_login" ] || _df_cs_valid=0 ;;
+    *) if [ ! -f "$_df_cs_login" ] || [ ! -x "$_df_cs_login" ]; then _df_cs_valid=0; fi ;;
   esac
   [ "$_df_cs_valid" = 1 ] || df_issue E_SHELL_INVALID error "login shell is $_df_cs_login"
   _df_cs_bash=$(df_find_on_path bash) || _df_cs_bash=
@@ -865,7 +865,7 @@ df_collect_shells() {
 df_krb_default_cc() {
   _df_kd=
   for _df_kd_f in /etc/krb5.conf.d/* "${KRB5_CONFIG:-/etc/krb5.conf}"; do
-    [ -f "$_df_kd_f" ] && [ -r "$_df_kd_f" ] || continue
+    if [ ! -f "$_df_kd_f" ] || [ ! -r "$_df_kd_f" ]; then continue; fi
     _df_kd=$(awk '/^[[:space:]]*default_ccache_name[[:space:]]*=/ { sub(/^[^=]*=[[:space:]]*/, ""); sub(/[[:space:]]+$/, ""); print; exit }' \
       "$_df_kd_f" 2>/dev/null)
     [ -z "$_df_kd" ] || break
@@ -1355,7 +1355,7 @@ df_cmd_verify() {
     _df_cv_rc=4
   else
     df_integrity_scan "$df_h" "$df_cur_dir" || :
-    [ "$df_int_state" = ok ] && [ -z "$df_int_findings" ] || _df_cv_rc=1
+    if [ "$df_int_state" != ok ] || [ -n "$df_int_findings" ]; then _df_cv_rc=1; fi
   fi
   if [ "$df_json" = 1 ]; then
     printf '{"schema":"mu2edaq-dotfiles/verify/1","home":%s,"release_id":%s,"state":%s,"clean":%s,"modified":%s,"missing":%s,"unexpected":%s,"exit_code":%s}\n' \
