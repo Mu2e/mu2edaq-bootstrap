@@ -385,6 +385,34 @@ def test_signal_removes_the_work_directory(rig, shell, sig, code):
     assert not list(rig.ptmp.iterdir())
 
 
+@pytest.mark.parametrize("shell", sorted(AVAILABLE))
+def test_a_signal_the_account_script_does_not_act_on_is_delayed_not_lost(rig, shell):
+    """INTERFACES 17.1 OD-13: a SIGINT that the account script's process does not act on (here: its child ignores
+    it and the script waits for that child; in the race of A2 R12, a child that got it between fork and exec)
+    is not lost. The payload acts on it once its foreground child returns: exit 130 and the work directory
+    removed. The delay is bounded by the account script's run time (and account_timeout)."""
+    data = build_payload("probe", nonce=NONCE, accounts=[ME], mode="login", tree_tar=tree_tar(), args=[],
+                         script="echo started\n(trap '' INT TERM HUP; exec sleep 4)\necho after\n")
+    proc = subprocess.Popen(AVAILABLE[shell] + ["-s"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, env=rig.env(), start_new_session=True)
+    proc.stdin.write(data)
+    proc.stdin.close()
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and proc.poll() is None and not _in_group(proc.pid, "sleep 4"):
+        time.sleep(0.05)
+    assert proc.poll() is None, "the payload ended before its account script slept"
+    sent = time.monotonic()
+    os.killpg(proc.pid, signal.SIGINT)
+    proc.wait(timeout=30)
+    waited = time.monotonic() - sent
+    out = proc.stdout.read().decode()
+    proc.stdout.close()
+    proc.stderr.close()
+    assert proc.returncode == 130 and waited > 1.0, (proc.returncode, waited)
+    assert "__MU2EDAQ_END__" not in out, "the payload exits through its trap, it does not carry on"
+    assert not list(rig.ptmp.iterdir())
+
+
 @pytest.mark.skipif(shutil.which("timeout", path="/usr/bin:/bin") is None, reason="coreutils timeout not installed")
 def test_account_timeout(rig):
     data = build_payload("probe", nonce=NONCE, accounts=[ME], mode="login", tree_tar=None, args=[],
