@@ -51,6 +51,27 @@ def test_doctor_warns_before_a_pinned_key_expires(tmp_path, repo_root):
     assert len(hits) == 1 and soon.fpr in hits[0] and "expires in" in hits[0], notes
 
 
+@pytest.mark.skipif(not a5.GPG, reason="gpg is not installed")
+def test_doctor_notes_an_expired_pinned_key_and_status_raises_no_code_for_it(tmp_path, repo_root):
+    """BS-005 and DESIGN B.15 (captain, 2026-12-09): the key-expiry warning is a doctor note only.
+    An already expired pinned key gets the EXPIRED note; no issue code is derived from it (C.2 has
+    none; an expired key stays a trust rejection when a release it signed is verified)."""
+    kr = a5.Keyring()
+    try:
+        old = kr.generate("X", expire="1d", faked_time="20200101T000000")
+        home = layout.make_installed_home(tmp_path, repo_root)
+        pinned = home / ".mu2edaq" / "state" / "trust-pinned"
+        pinned.mkdir(parents=True)
+        (pinned / "signers.fpr").write_text("%s\n" % old.fpr)
+        (pinned / "release-signers.asc").write_text(old.pub)
+        doc = _doctor(home)
+    finally:
+        kr.close()
+    hits = [n for n in doc["notes"] if "pinned release key" in n]
+    assert len(hits) == 1 and old.fpr in hits[0] and "EXPIRED" in hits[0], doc["notes"]
+    assert not [i for i in doc["issues"] if "EXPIR" in i["code"] or old.fpr in i.get("detail", "")], doc["issues"]
+
+
 @pytest.mark.parametrize("body", ["set -u\n: \"$OPTIONAL_VAR\"\n", "export X=${X?}\n", "set -eu\n",
                                   "set -o nounset\n"])
 def test_doctor_names_a_local_file_that_turns_on_errexit_or_nounset(body, tmp_path, repo_root):
