@@ -11,6 +11,7 @@ import pytest
 
 from mu2edaq_bootstrap import deploy
 from mu2edaq_bootstrap.deploy import EXIT, StatusView, build_parser, main
+from mu2edaq_bootstrap.journal import RunDir
 
 REPO = Path(__file__).resolve().parents[2]
 B_INVENTORY = REPO / "tests" / "fixtures" / "B" / "mu2e_daq.yaml"
@@ -98,6 +99,7 @@ def test_deploy_options_never_collide_with_login_knobs():
         assert not name.upper().startswith(knobs), name
 
 
+D_FREE = {"state": "free", "owner": None, "age_s": None}
 STATUS = {"schema": "mu2edaq-dotfiles/status/1", "installed": True, "version": "v0.9.0", "release_id": "v0.9.0-X",
           "commit": "c" * 40, "integrity": {"status": "clean", "modified": [], "missing": []},
           "lock": {"state": "free"}, "legacy": {"files": []}, "backups": [], "home_id": {"uuid": "u-1"},
@@ -118,11 +120,50 @@ STATUS = {"schema": "mu2edaq-dotfiles/status/1", "installed": True, "version": "
      [".bashrc", ".profile"]),
     ({"home_stat": {"writable": False}}, "writable", False),
     ({"installed": None, "version": None}, "installed", False),
+    # the shapes of stream D's share/schema/status-v1.json (what the real status prints)
+    ({"lock": {"install": {"state": "held", "owner": "x@h:1", "age_s": 5}, "check": D_FREE, "staging": []}}, "lock",
+     "held"),
+    ({"lock": {"install": {"state": "stale", "owner": "x@h:1", "age_s": 9000}, "check": D_FREE, "staging": []}},
+     "lock", "stale"),
+    ({"lock": {"install": D_FREE, "check": {"state": "held", "owner": "x@h:2", "age_s": 1}, "staging": []}}, "lock",
+     "free"),
+    ({"backups": {"count": 2, "bytes": 10, "latest": "20261208T150405Z"}}, "backups", ["20261208T150405Z"]),
+    ({"backups": {"count": 2, "bytes": 10, "latest": "20261208T150405Z"}}, "backup_count", 2),
+    ({"backups": {"count": 2, "bytes": 10, "latest": "20261208T150405Z"}}, "backups_listed", False),
+    ({"backups": {"count": 0, "bytes": 0, "latest": None}}, "backups", []),
+    ({"backups": {"count": 0, "bytes": 0, "latest": None}}, "backups_listed", True),
+    ({"backups": {"count": 2, "latest": "20261208T150405Z", "legacy_latest": "20261201T000000Z"}}, "backups",
+     ["20261201T000000Z", "20261208T150405Z"]),
+    ({"backups": {"count": 2, "latest": "20261208T150405Z", "legacy_latest": "20261201T000000Z"}}, "backups_listed",
+     True),
+    ({"backups": ["20261208T150405Z"]}, "backup_count", 1),
+    ({"backups": None}, "backup_count", None),
 ])
 def test_status_view_reads_the_inner_shapes_loosely(change, field, expected):
     data = dict(STATUS)
     data.update(change)
     assert getattr(StatusView.parse(json.dumps(data)), field) == expected
+
+
+def test_rollback_plan_restores_latest_when_the_install_backup_is_unknown(tmp_path):
+    """An uninstall step of a rollback restores the backup set the run's install wrote; if the install displaced
+    legacy files but its backup id is unknown, it restores "latest" (the tool's legacy files), never nothing."""
+    run = RunDir.create(tmp_path, "install")
+    host = {"fqdn": "h1.fnal.gov", "short": "h1", "groups": [], "host_class": "mc2", "jump": None,
+            "jump_user": None, "port": None}
+    run.write("meta.json", {"hosts": {"h1.fnal.gov": host}, "selection": {"local": None, "local_account": None}})
+    journal = run.journal()
+    cases = {"a": ([".bashrc"], None), "b": ([], None), "c": ([".profile"], "20261208T150405Z"), "d": ([], "x")}
+    for account, (legacy, backup) in sorted(cases.items()):
+        journal.write("step", step="install", outcome="installed", target="%s@h1.fnal.gov" % account,
+                      host="h1.fnal.gov", account=account, access="login", domain="D-" + account,
+                      before={"installed": False, "version": None, "legacy": legacy},
+                      after={"installed": True, "version": "v0.9.0", "backup": backup})
+    _hosts, targets, selection = deploy._rollback_selection(run)
+    assert [t.key for t in targets] == ["d@h1.fnal.gov", "c@h1.fnal.gov", "b@h1.fnal.gov", "a@h1.fnal.gov"]
+    plan = {entry["target"]: (entry["action"], entry["restore"]) for entry in selection["rollback"]}
+    assert plan == {"a@h1.fnal.gov": ("uninstall", "latest"), "b@h1.fnal.gov": ("uninstall", None),
+                    "c@h1.fnal.gov": ("uninstall", "20261208T150405Z"), "d@h1.fnal.gov": ("uninstall", "x")}
 
 
 def test_status_view_rejects_other_documents():

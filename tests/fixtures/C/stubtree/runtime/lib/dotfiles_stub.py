@@ -7,6 +7,13 @@ codes, the subset the deploy tool drives: ``install``, ``status --json``, ``veri
 (``~/.mu2edaq/{current,releases,state,backups}``, MANIFEST, INSTALLED.*, ``state/home-id``, ``history.log``),
 so the deploy tool's journal, domains, drift policies and rollback can be tested end to end on the fake fleet.
 
+``status --json`` has every top-level key of 9.4; the sections deploy acts on (``integrity``, ``lock``,
+``backups``, ``legacy``, ``home_id``, ``home_stat``, ``safe_mode``) have the shapes of stream D's
+``share/schema/status-v1.json``, the 9.4 field list; the other sections are placeholders. Each backup set holds an
+index ``.mu2edaq-backup`` (``file=legacy|drift <sha256> <path>``), and ``uninstall --restore latest`` restores the
+legacy files over all sets, newest copy first, as the real tool does; ``--restore`` is checked before anything
+changes.
+
 Differences from the real tool, on purpose: no GnuPG (the tag is checked for VERSION and HEAD only, the trust
 fingerprints are recorded), no smoke tests, no packages step, and the installed stubs are the tree's ``home/``
 files verbatim.
@@ -46,6 +53,7 @@ STUBS = {
     "ssh_config": ".ssh/config",
 }
 LEGACY = (".bashrc", ".bash_profile", ".bash_logout", ".aliases", ".profile")
+BACKUP_INDEX = ".mu2edaq-backup"  # in each backup set: "file=legacy|drift <sha256> <path>" (never restored)
 RT = Path(__file__).resolve().parents[1]  # runtime/ of a source tree, or an installed release directory
 TOP = RT.parent if RT.name == "runtime" else None
 
@@ -290,11 +298,17 @@ def cmd_install(ns, home):
             kept = [p for p in drifted if (home / p).is_file()]
         if to_backup:
             backup = stamp
+            while (mdq(home) / "backups" / backup).exists():  # one set per install: wait for a new second
+                time.sleep(0.25)
+                backup = utc_compact()
             bdir = mdq(home) / "backups" / backup
+            index = []
             for path in sorted(set(to_backup)):
                 dest = bdir / path
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(str(home / path), str(dest))
+                index.append("file=%s %s %s\n" % ("legacy" if path in legacy else "drift", sha256(dest), path))
+            (bdir / BACKUP_INDEX).write_text("".join(index))
             os.chmod(str(bdir), 0o700)
         for name, target in sorted(STUBS.items()):
             if target in kept:
@@ -342,11 +356,21 @@ def cmd_status(ns, home):
     home_inode = inode_of(home) if home.is_dir() else None
     if hid is not None:
         hid = dict(hid, valid=(hid.get("path") == str(home) and hid.get("inode") == str(home_inode)))
+    # lock and backups in the shapes of stream D's share/schema/status-v1.json (the 9.4 field list)
+    free = {"state": "free", "owner": None, "age_s": None}
     lock_dir = mdq(home) / "state" / "install.lock"
-    lock = {"state": "held", "owners": sorted(p.name for p in lock_dir.iterdir())} if lock_dir.is_dir() \
-        else {"state": "free"}
+    install_lock = dict(free)
+    if lock_dir.is_dir():
+        owners = sorted(p.name for p in lock_dir.iterdir())
+        install_lock = {"state": "held", "owner": owners[0] if owners else None,
+                        "age_s": max(0, int(time.time() - lock_dir.stat().st_mtime))}
+    releases_dir = mdq(home) / "releases"
+    staging = sorted(".mu2edaq/releases/" + p.name for p in releases_dir.glob("*.tmp")) if releases_dir.is_dir() \
+        else []
+    lock = {"install": install_lock, "check": dict(free), "staging": staging}
     backups_dir = mdq(home) / "backups"
     backups = sorted(p.name for p in backups_dir.iterdir() if p.is_dir()) if backups_dir.is_dir() else []
+    backup_bytes = sum(f.stat().st_size for f in backups_dir.rglob("*") if f.is_file()) if backups else 0
     legacy = [{"path": name, "class": "hand-edited"} for name in LEGACY
               if (home / name).is_file() and not is_managed(home / name)]
     disabled = (mdq(home) / "disable").exists() or (mdq(home) / ("disable." + short())).exists()
@@ -375,7 +399,8 @@ def cmd_status(ns, home):
         "safe_mode": {"active": disabled, "reason": "disable file" if disabled else None},
         "integrity": integ, "legacy": {"files": legacy},
         "clone": {"present": (mdq(home) / "bootstrap" / ".git").exists()}, "update": {"status": "unknown"},
-        "lock": lock, "backups": [{"ts": b} for b in backups],
+        "lock": lock, "backups": {"count": len(backups), "bytes": backup_bytes,
+                                  "latest": backups[-1] if backups else None},
         "trust": {"pinned": (mdq(home) / "state" / "trust-pinned" / "signers.fpr").exists()},
         "packages": {}, "shells": {}, "kerberos": {}, "ssh": {}, "git": {}, "vault": {}, "secrets_scan": {},
         "issues": issues, "exit_code": exit_code,
@@ -405,8 +430,41 @@ def write_stubs_from(home, release):
         shutil.copyfile(str(release / "home" / name), str(dest))
 
 
+def restore_plan(home, which):
+    """``(backup set, path)`` pairs that ``uninstall --restore WHICH`` puts back, or ``None``. A UTC name: every
+    file of that set. ``latest`` (as the real tool defines it): the legacy files over all sets, the newest copy of
+    each path winning; without any legacy entry, the newest set."""
+    backups = mdq(home) / "backups"
+    names = sorted(p.name for p in backups.iterdir() if p.is_dir()) if backups.is_dir() else []
+    if which != "latest":
+        bdir = backups / which
+        if which not in names:
+            return None
+        files = sorted(str(p.relative_to(bdir)) for p in bdir.rglob("*") if p.is_file() and p.name != BACKUP_INDEX)
+        return [(which, path) for path in files] or None
+    newest = {}
+    for name in names:
+        try:
+            lines = (backups / name / BACKUP_INDEX).read_text().splitlines()
+        except OSError:
+            continue
+        for line in lines:
+            kind, _sep, rest = line.partition(" ")
+            path = rest.partition(" ")[2]
+            if kind == "file=legacy" and path and (backups / name / path).is_file():
+                newest[path] = name
+    if newest:
+        return sorted((name, path) for path, name in newest.items())
+    return restore_plan(home, names[-1]) if names else None
+
+
 def cmd_uninstall(ns, home):
     before = installed_info(home)
+    plan = []
+    if ns.restore:  # checked before anything changes, as the real tool does
+        plan = restore_plan(home, ns.restore)
+        if not plan:
+            raise Fail(4, "precondition", "no backup %s to restore" % ns.restore)
     for target in STUBS.values():
         path = home / target
         if path.is_file() and is_managed(path):
@@ -415,21 +473,13 @@ def cmd_uninstall(ns, home):
     if link.is_symlink():
         link.unlink()
     shutil.rmtree(str(mdq(home) / "releases"), ignore_errors=True)
-    restored = None
-    if ns.restore:
-        backups = mdq(home) / "backups"
-        names = sorted(p.name for p in backups.iterdir() if p.is_dir()) if backups.is_dir() else []
-        restored = names[-1] if ns.restore == "latest" and names else ns.restore
-        bdir = backups / restored
-        if not bdir.is_dir():
-            raise Fail(4, "precondition", "no backup %s" % ns.restore)
-        for path in sorted(bdir.rglob("*")):
-            if path.is_file():
-                dest = home / path.relative_to(bdir)
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(str(path), str(dest))
+    for name, rel in plan:
+        dest = home / rel
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(str(mdq(home) / "backups" / name / rel), str(dest))
     history(home, "uninstall", before.get("release_id") if before else None, None, None)
-    sys.stdout.write("uninstalled%s\n" % (" (restored %s)" % restored if restored else ""))
+    restored = sorted({name for name, _rel in plan})
+    sys.stdout.write("uninstalled%s\n" % (" (restored from %s)" % " ".join(restored) if restored else ""))
     return 0
 
 

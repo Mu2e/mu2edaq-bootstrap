@@ -163,10 +163,40 @@ def test_uninstall_restores_the_latest_backup(fleet):
     assert targets["mu2etem@%s" % W16]["status"] == "uninstalled"
     assert (home / ".bashrc").read_text() == "# legacy\n"
     uninstalls = {c["host"]: c["argv"] for c in fleet.stub_calls("uninstall")}
-    assert uninstalls[MGR][:2] == ["uninstall", "--restore"]
+    assert uninstalls[MGR] == ["uninstall", "--restore", "latest", "--yes"]  # the tool's "latest", passed through
     assert uninstalls[W16] == ["uninstall", "--yes"]  # no backup in that home: nothing to restore
     assert fleet.deploy("uninstall", "--yes", "--restore", "20200101T000000Z", "--targets",
                         "mu2etem@mu2e-mc1-worker-16").rc == 1
+
+
+def test_uninstall_restore_latest_brings_back_the_legacy_files(fleet):
+    """--restore latest means what the tool says (the legacy files), not the newest backup set: here the newest set
+    holds the drifted managed .bashrc that an --on-drift backup install displaced."""
+    home = fleet.home(W16, "mu2etem")
+    backups = home / ".mu2edaq" / "backups"
+    (home / ".bashrc").write_text("# legacy\n")
+    target = ["--targets", "mu2etem@mu2e-mc1-worker-16"]
+    assert fleet.deploy("install", "--yes", "--version", "v0.9.0", *target).rc == 0
+    with open(str(home / ".bashrc"), "a") as handle:
+        handle.write("# edited\n")
+    assert fleet.deploy("install", "--yes", "--version", "v0.9.1", "--on-drift", "backup", *target).rc == 0
+    sets = sorted(p.name for p in backups.iterdir())
+    assert len(sets) == 2 and (backups / sets[-1] / ".bashrc").read_text().endswith("# edited\n")
+    fleet.clear_logs()
+    result = fleet.deploy("uninstall", "--yes", "--restore", "latest", *target)
+    assert result.rc == 0, result
+    assert [c["argv"] for c in fleet.stub_calls("uninstall")] == [["uninstall", "--restore", "latest", "--yes"]]
+    assert (home / ".bashrc").read_text() == "# legacy\n"
+    assert by_target(fleet)["mu2etem@%s" % W16]["status"] == "uninstalled"
+    step = [r for r in fleet.journal(fleet.last_run()) if r["event"] == "step" and r["step"] == "uninstall"]
+    assert [r["restore"] for r in step] == ["latest"]
+    # a named set the status cannot rule out goes to the tool, which refuses it before changing anything
+    (home / ".bashrc").write_text("# kept\n")
+    missing = fleet.deploy("uninstall", "--yes", "--restore", "20200101T000000Z", *target)
+    assert missing.rc == 2, missing
+    failed = by_target(fleet)["mu2etem@%s" % W16]
+    assert (failed["status"], failed["code"]) == ("failed", "E_INSTALL_FAILED") and "no backup" in failed["detail"]
+    assert (home / ".bashrc").read_text() == "# kept\n"
 
 
 def test_update_skips_homes_without_an_install(fleet):

@@ -279,10 +279,15 @@ def _table(rows: Sequence[Sequence[str]]) -> str:
 class StatusView:
     """The fields of ``status --json`` (schema mu2edaq-dotfiles/status/1) that the deploy logic uses.
 
-    Only the top-level keys are fixed by INTERFACES 9.4; the inner shapes are the report schema's (stream D).
-    Inner values are therefore read tolerantly: ``integrity`` may be a string or an object with ``status`` and
-    ``modified``/``missing`` lists; ``lock`` a string or an object with ``state``; ``backups`` a list of names,
-    of objects with ``ts``/``name``/``id``, or an object with such a list; ``legacy`` an object with ``files``.
+    INTERFACES 9.4 fixes the top-level keys; the inner shapes are those of stream D's
+    ``share/schema/status-v1.json``: ``integrity {status, modified, missing, unexpected}``, ``lock {install:
+    {state free|held|stale, owner, age_s}, check: {...}, staging}``, ``backups {count, bytes, latest}`` (the
+    newest backup set only, never a list), ``legacy {files: [{path, class, sha256}]}``, ``home_id {uuid ...}``,
+    ``home_stat {writable ...}``, ``safe_mode {active ...}``. Inner values are read tolerantly, so a flatter
+    shape works too: ``integrity`` may be a string; ``lock`` a string or ``{state}``; ``backups`` a list of
+    names or of objects with ``ts``/``name``/``id``, or an object holding such a list. ``backups`` collects
+    every backup name the status shows (with D's shape only ``latest``, plus a ``legacy_latest`` if present);
+    ``backup_count`` is ``backups.count`` (or the length of a list), ``None`` when unknown.
     """
 
     raw: Dict[str, Any]
@@ -299,6 +304,12 @@ class StatusView:
     writable: Optional[bool]
     disabled: bool
     exit_code: Optional[int]
+    backup_count: Optional[int] = None
+
+    @property
+    def backups_listed(self) -> bool:
+        """True when ``backups`` names every backup set of the home (so a name not in it does not exist)."""
+        return self.backup_count is not None and len(self.backups) >= self.backup_count
 
     @classmethod
     def parse(cls, text: Optional[str]) -> "StatusView":
@@ -319,6 +330,8 @@ class StatusView:
         else:
             drift = False
         lock_raw = raw.get("lock")
+        if isinstance(lock_raw, dict) and isinstance(lock_raw.get("install"), dict):
+            lock_raw = lock_raw["install"]  # D's schema: the install lock; the check lock never blocks an install
         lock_text = str(lock_raw.get("state") if isinstance(lock_raw, dict) else lock_raw or "free")
         lock = "stale" if "stale" in lock_text else "held" if "held" in lock_text else "free"
         legacy_raw = raw.get("legacy")
@@ -339,12 +352,20 @@ class StatusView:
         version = raw.get("version") if isinstance(raw.get("version"), str) else None
         installed = bool(raw.get("installed")) if raw.get("installed") is not None else bool(version)
         exit_code = raw.get("exit_code") if isinstance(raw.get("exit_code"), int) else None
+        backups_raw = raw.get("backups")
+        backups = _backup_names(backups_raw)
+        backup_count = None
+        if isinstance(backups_raw, dict) and isinstance(backups_raw.get("count"), int) \
+                and not isinstance(backups_raw.get("count"), bool) and backups_raw["count"] >= 0:
+            backup_count = backups_raw["count"]
+        elif isinstance(backups_raw, list):
+            backup_count = len(backups)
         return cls(raw=raw, installed=installed, version=version,
                    release_id=raw.get("release_id") if isinstance(raw.get("release_id"), str) else None,
                    commit=raw.get("commit") if isinstance(raw.get("commit"), str) else None, drift=drift,
                    drift_paths=sorted(set(drift_paths)), lock=lock, legacy=sorted(set(legacy)),
-                   backups=_backup_names(raw.get("backups")), home_id=uuid, writable=writable, disabled=disabled,
-                   exit_code=exit_code)
+                   backups=backups, home_id=uuid, writable=writable, disabled=disabled,
+                   exit_code=exit_code, backup_count=backup_count)
 
     def state(self) -> Dict[str, Any]:
         """The journal's ``before``/``after`` object."""
@@ -362,7 +383,7 @@ def _backup_names(value: Any) -> List[str]:
             if match:
                 names.add(match.group(0))
         elif isinstance(item, dict):
-            for key in ("ts", "name", "id", "utc", "path"):
+            for key in ("ts", "name", "id", "utc", "path", "latest", "legacy_latest"):
                 if isinstance(item.get(key), str):
                     visit(item[key])
             for key in ("list", "entries", "items", "backups"):
@@ -765,8 +786,11 @@ def _rollback_selection(source: RunDir):
             action = "manual"
         else:
             action = "uninstall"
-        restore = after.get("backup") if action == "uninstall" and (before.get("legacy") or after.get("backup")) \
-            else None
+        restore = None
+        if action == "uninstall":
+            # the backup set this run's install wrote; when the install displaced legacy files but its backup id
+            # is unknown, "latest" (the tool's own choice of the legacy files) rather than restoring nothing
+            restore = after.get("backup") or ("latest" if before.get("legacy") else None)
         plan.append({"target": key, "host": record.get("host"), "account": record.get("account"),
                      "access": record.get("access"), "domain": record.get("domain"), "before": before,
                      "after": after, "action": action, "restore": restore, "seq": record.get("seq")})
@@ -1750,9 +1774,14 @@ def _op_sandbox(ctx: Ctx, discovery: Dict[str, HostDiscovery]) -> None:
 
 
 def _op_uninstall(ctx: Ctx) -> None:
-    """Per home domain: pre-state, then mu2edaq-dotfiles uninstall [--restore UTC] on the primary. ``--restore latest``
-    is resolved here from the pre-state's backups, so the exact backup is passed and journaled; a home without
-    backups is uninstalled without a restore, and a named backup that does not exist blocks the domain."""
+    """Per home domain: pre-state, then mu2edaq-dotfiles uninstall [--restore latest|UTC] on the primary.
+
+    ``--restore latest`` is passed through: what "latest" restores is the tool's definition (INTERFACES 8), and
+    it is not one backup set (A4: the legacy files over all backups, newest copy of each path; the newest set may
+    hold drifted managed files from an ``--on-drift backup`` install instead). The exact sets restored are in the
+    session's recorded output. A home whose status shows no backup at all is uninstalled without a restore. A
+    named backup blocks the domain when the status proves it absent (no backups, or a complete list without it);
+    otherwise the tool checks it, before it changes anything."""
     restore = ctx.opts.get("restore")
     states = [DState(d) for d in sorted(ctx.domains, key=lambda d: d.id)]
     items = [Item(ds.domain.id, Target(ctx.hosts[ds.host], ds.domain.account), "status", ("--no-network",), "plain")
@@ -1777,9 +1806,10 @@ def _op_uninstall(ctx: Ctx) -> None:
         ds.access = outcome.mode
         chosen = None
         if restore == "latest":
-            chosen = ds.pre.backups[-1] if ds.pre.backups else None
+            chosen = None if ds.pre.backup_count == 0 else "latest"
         elif restore:
-            chosen = restore if restore in ds.pre.backups else None
+            absent = ds.pre.backup_count == 0 or (ds.pre.backups_listed and restore not in ds.pre.backups)
+            chosen = None if absent else restore
         ds.install["restore"] = chosen
         if restore and restore != "latest" and chosen is None:
             ds.outcome, ds.code, ds.detail = "blocked", "E_PRECONDITION", "no backup %s in this home" % restore
@@ -1816,6 +1846,9 @@ def _op_uninstall(ctx: Ctx) -> None:
         else:
             ds.outcome, ds.code = "failed", "E_INSTALL_FAILED"
             ds.detail = "uninstall exit %s" % (outcome.frame.rc if outcome.frame else "?")
+            said = outcome.frame.stderr.strip().splitlines() if outcome.frame and outcome.frame.stderr else []
+            if said:
+                ds.detail += ": %s" % said[-1][:200]
         _step(ctx, ds, target, "uninstall", ds.outcome, ds.code, ds.detail, outcome,
               before=ds.pre.state() if ds.pre else None, after=ds.post.state() if ds.post else None, restore=chosen)
     _apply_domain_outcomes(ctx, states)
