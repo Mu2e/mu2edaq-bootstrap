@@ -9,8 +9,9 @@
 # Kill switches, first match wins: MU2EDAQ_DOTFILES_DISABLE (not empty, not 0) in the environment;
 # "MU2EDAQ_DOTFILES_DISABLE=1" in the ssh command line; ~/.mu2edaq/disable;
 # ~/.mu2edaq/disable.<short hostname>; a missing runtime. Safe mode keeps the system defaults.
-# Recovery: ssh -t ACCOUNT@HOST 'MU2EDAQ_DOTFILES_DISABLE=1 exec bash -l', then
-# mu2edaq-dotfiles doctor.
+# Recovery from another machine (the env(1) form parses in a bash and in a tcsh login shell):
+#   ssh -t ACCOUNT@HOST 'exec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 bash -l'
+# then mu2edaq-dotfiles doctor.
 # The system bashrc first, as before. A script that runs "set -eu" and then sources ~/.bashrc
 # must survive it: "|| :" keeps "set -e" off its status, and "set -u" is lifted around it (the
 # EL and macOS files read unset variables, and that error ends a non-interactive shell).

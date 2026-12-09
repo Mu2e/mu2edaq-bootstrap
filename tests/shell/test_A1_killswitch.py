@@ -180,6 +180,30 @@ def test_cmdline_switch_out_of_band_recovery(tmp_path):
     assert a1.stub_calls(env) == []
 
 
+def test_cmdline_switch_env1_recovery_form(tmp_path):
+    """The documented recovery line, ssh -t acct@host 'exec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1
+    bash -l' (C-3: every login shell parses it; tcsh is covered end to end in tests/integration):
+    the sshd bash takes the cmdline switch, the login bash env(1) starts takes the env switch."""
+    home = _home(tmp_path)
+    env = a1.stub_env(tmp_path, {"SSH_CLIENT": "192.0.2.1 50000 22"})
+    inner = "exec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 bash -l -i -c %s" % a1.sq(SHOW)
+    r = run_shell("bash", home, inner, env=env)
+    assert layout.strip_jobctl_noise(r.err).strip() == a1.SAFE_LINE % "env", r
+    assert a1.kv_lines(r.out)["A1_LOCAL_ENV"] == "<unset>"
+    assert a1.stub_calls(env) == []
+
+
+def test_no_stub_or_runtime_file_names_the_tcsh_breaking_recovery_line():
+    """BS-001: the home/bashrc comment named 'MU2EDAQ_DOTFILES_DISABLE=1 exec bash -l', which a tcsh
+    login shell answers with "Command not found" (C-3). Every stub and runtime file that names a
+    recovery line names the env(1) form."""
+    good = "'exec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 bash -l'"
+    assert good in (a1.REPO / "home" / "bashrc").read_text()
+    files = [p for d in ("home", "runtime") for p in sorted((a1.REPO / d).rglob("*")) if p.is_file()]
+    bad = [str(p) for p in files if "'MU2EDAQ_DOTFILES_DISABLE=1 exec" in p.read_text(errors="replace")]
+    assert bad == []
+
+
 def test_cmdline_switch_comes_after_env_and_before_file(tmp_path):
     home = _home(tmp_path)
     (home / ".mu2edaq" / "disable").write_text("")
