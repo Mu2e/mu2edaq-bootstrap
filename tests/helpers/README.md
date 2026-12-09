@@ -97,8 +97,9 @@ checks it with `tcsh -n`). CI runs it over `runtime/ home/ share/remote/ tests/f
 `tests/container/run.sh {alma9|alma10} [pytest args]` builds `Dockerfile.<target>` (layer cache),
 mounts the repository read-only at `/src`, copies it to `/work` (without `venv/`, `.git` and
 caches; `/work` becomes a throwaway git repository with one snapshot commit), and runs
-`python3 -m pytest` there as the unprivileged user `mu2etest` with a real home, with
-`--network none`. It exits with pytest's status. Environment: `MU2EDAQ_DOCKER` (docker binary),
+`python3 -m pytest` there as the unprivileged user `dfbuild` (uid 1000, created by
+`Dockerfile.alma9`/`Dockerfile.alma10`; not `mu2etest`, which the fixtures use as the account
+name of their temporary homes) with a real home, with `--network none`. It exits with pytest's status. Environment: `MU2EDAQ_DOCKER` (docker binary),
 `MU2EDAQ_TEST_NO_BUILD=1` (reuse the image), `MU2EDAQ_TEST_NETWORK` (default `none`),
 `MU2EDAQ_TEST_PLATFORM` (e.g. `linux/amd64`), `MU2EDAQ_TEST_IMAGE` (image name),
 `MU2EDAQ_TEST_CA_FILE` (PEM of extra root CAs for a TLS-inspecting proxy, trusted only while
