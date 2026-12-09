@@ -54,18 +54,48 @@ set(MU2EDAQ_SHAREDIR "${CMAKE_INSTALL_DATADIR}/mu2edaq-bootstrap")
 # --------------------------------------------------------------------------------------------
 # Python for the tests and the venv target
 # --------------------------------------------------------------------------------------------
+# _mu2edaq_py_usable(PY OUT): OUT is TRUE when PY is Python >= 3.9 and imports yaml and pytest.
+function(_mu2edaq_py_usable _py _out)
+    execute_process(COMMAND "${_py}" -c "import sys, yaml, pytest; sys.exit(sys.version_info < (3, 9))"
+                    RESULT_VARIABLE _rc OUTPUT_QUIET ERROR_QUIET)
+    if(_rc EQUAL 0)
+        set(${_out} TRUE PARENT_SCOPE)
+    else()
+        set(${_out} FALSE PARENT_SCOPE)
+    endif()
+endfunction()
+
+# The default, in order: ./venv/bin/python (./bootstrap.sh); the first python3 on PATH when it is
+# >= 3.9 with PyYAML and pytest; else what FindPython3 finds. FindPython3 alone takes the newest
+# interpreter it sees (on macOS a framework build first), which may have neither module.
+set(_mu2edaq_py_default "")
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/venv/bin/python")
     set(_mu2edaq_py_default "${CMAKE_CURRENT_SOURCE_DIR}/venv/bin/python")
 else()
-    find_package(Python3 3.9 COMPONENTS Interpreter)
-    if(Python3_FOUND)
-        set(_mu2edaq_py_default "${Python3_EXECUTABLE}")
-    else()
-        set(_mu2edaq_py_default "python3")
-        message(WARNING "No Python >= 3.9 found: run ./bootstrap.sh, or set -DMU2EDAQ_PYTHON=...")
+    find_program(MU2EDAQ_PATH_PYTHON3 NAMES python3 DOC "the python3 on PATH (ctest default when usable)")
+    if(MU2EDAQ_PATH_PYTHON3)
+        _mu2edaq_py_usable("${MU2EDAQ_PATH_PYTHON3}" _mu2edaq_path_py_ok)
+        if(_mu2edaq_path_py_ok)
+            set(_mu2edaq_py_default "${MU2EDAQ_PATH_PYTHON3}")
+        endif()
+    endif()
+    if(NOT _mu2edaq_py_default)
+        find_package(Python3 3.9 COMPONENTS Interpreter)
+        if(Python3_FOUND)
+            set(_mu2edaq_py_default "${Python3_EXECUTABLE}")
+        else()
+            set(_mu2edaq_py_default "python3")
+            message(WARNING "No Python >= 3.9 found: run ./bootstrap.sh, or set -DMU2EDAQ_PYTHON=...")
+        endif()
     endif()
 endif()
 set(MU2EDAQ_PYTHON "${_mu2edaq_py_default}" CACHE FILEPATH "Python >= 3.9 with PyYAML and pytest")
+_mu2edaq_py_usable("${MU2EDAQ_PYTHON}" _mu2edaq_py_ok)
+if(NOT _mu2edaq_py_ok)
+    message(WARNING "MU2EDAQ_PYTHON=${MU2EDAQ_PYTHON} is not Python >= 3.9 with PyYAML and pytest: the ctest "
+                    "pytest and render tests will fail. Run ./bootstrap.sh, or set -DMU2EDAQ_PYTHON=...")
+endif()
+message(STATUS "Python for the tests: ${MU2EDAQ_PYTHON}")
 set(MU2EDAQ_PYTEST_ARGS "-ra" CACHE STRING "Extra pytest arguments for the ctest pytest tests")
 separate_arguments(_mu2edaq_pytest_args UNIX_COMMAND "${MU2EDAQ_PYTEST_ARGS}")
 

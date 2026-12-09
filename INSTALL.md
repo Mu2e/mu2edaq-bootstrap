@@ -94,7 +94,9 @@ ctest --test-dir build -L quick --output-on-failure    # tests/unit, shellcheck,
 ctest --test-dir build --output-on-failure             # everything: adds tests/shell, tests/fleet, tests/integration
 ```
 
-ctest uses `venv/bin/python` when it existed at configure time (else `python3` >= 3.9, or `-DMU2EDAQ_PYTHON=...`);
+ctest uses `venv/bin/python` when it existed at configure time, else the first `python3` on `PATH` that is >= 3.9
+and has PyYAML and pytest, else what CMake's FindPython3 finds (configure warns when that one lacks them); override
+with `-DMU2EDAQ_PYTHON=...`;
 `-DMU2EDAQ_PYTEST_ARGS="-ra -m 'not slow'"` passes extra pytest arguments. The shellcheck and mandoc tests are
 reported as disabled when the tool is missing.
 
