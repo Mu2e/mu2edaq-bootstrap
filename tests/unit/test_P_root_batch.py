@@ -51,7 +51,7 @@ def test_one_root_session_writes_each_accounts_files_as_that_account():
         for name in ACCOUNTS:
             entry = pwd.getpwnam(name)
             assert frames[name].rc == 0, frames[name].stderr
-            assert frames[name].body == "%d %s" % (entry.pw_uid, entry.pw_dir)
+            assert frames[name].body == "%d %s\n" % (entry.pw_uid, entry.pw_dir)  # byte-exact body
             for path in (Path(entry.pw_dir) / ".mu2edaq", Path(entry.pw_dir) / ".mu2edaq" / "state" / "owner"):
                 info = path.stat()
                 assert (info.st_uid, info.st_gid) == (entry.pw_uid, entry.pw_gid), path
