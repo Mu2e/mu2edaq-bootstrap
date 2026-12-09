@@ -146,7 +146,15 @@ Overrides the principal taken from the keytab.
 .BR KRB_REALM " (FNAL.GOV)"
 .TP
 .BR KRB_TIMEOUT " (5)"
-Seconds per Kerberos call; 0 or a non-integer falls back to 5.
+Seconds for each
+.B kinit
+(a KDC round trip); the calls that only touch a cache or a keytab
+.RB ( klist ,
+.BR "klist \-k" ,
+.BR kdestroy )
+are bounded by the smaller of this and 2 s, so a hung sssd-kcm costs a login
+about 2 s.
+0 or a non-integer falls back to 5.
 .TP
 .BR IDENTITY_AUTO " (on)"
 Capture the person from the delegated login ticket.

@@ -25,11 +25,23 @@ is a release that may be installed.
 runs it for every signed install, and the update check applies the same rules.
 It prints
 .B ok
-.I fingerprint
+.I fingerprint tag\-object commit
 and exits 0, or
 .B reject
 .I reason
-and exits 6; a one-line explanation of a rejection goes to stderr.
+and exits 6 when the tag fails a trust rule, 4 when the environment kept it
+from deciding (the environment reasons below); a one-line explanation of a
+rejection goes to stderr.
+.I fingerprint
+is the signer's primary-key fingerprint (40 hex),
+.I tag\-object
+the object id of the verified tag and
+.I commit
+the commit it names.
+The installer archives exactly that commit, and refuses (exit 6) when
+.BI refs/tags/ TAG
+no longer names that tag object after the extraction, so a tag moved by another
+process during the verification is never installed.
 .PP
 Before verifying, the armored public keys of every
 .B \-\-keys
@@ -121,9 +133,9 @@ rule 5
 any step
 .B timeout
 .PP
-Environment reasons (the update check records them as
+Environment reasons (exit 4; the update check records them as
 .BR error: ,
-every other reason as
+every other reason, exit 6, as
 .BR rejected: ):
 .BR "timeout no\-clone no\-git no\-gpg no\-pinned no\-tag no\-commit gnupg\-init" .
 .SS git isolation
@@ -198,7 +210,21 @@ Seconds per git or gpg call (default 20).
 .B DF_VERBOSE
 More messages on stderr.
 .SH EXIT STATUS
-0 accepted; 6 rejected; 2 usage.
+.TP
+.B 0
+accepted:
+.B ok
+.I fingerprint tag\-object commit
+.TP
+.B 2
+usage
+.TP
+.B 4
+not decided for an environment reason (timeout, no clone, git or gpg, no
+pinned fingerprint, tag or commit not in the clone, GnuPG home not usable)
+.TP
+.B 6
+rejected: the tag fails a trust rule
 .SH EXAMPLES
 Check a tag by hand in the account's clone:
 .PP

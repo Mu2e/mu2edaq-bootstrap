@@ -63,6 +63,27 @@ Login mode first runs one probe session per host as a
 .B probe_accounts
 account, which also lists which other accounts exist, so absent accounts cost
 no failed login.
+An account that
+.B config/accounts.yaml
+expects on the host's class is still collected through its own login when the
+probe account's view says it is absent: a probe account's word never takes an
+expected account out (contract 1.4).
+A session to a host that is a jump host of the selection counts against that
+host's
+.B per_jump
+cap, as in deploy.
+.PP
+The home domains are computed by deploy's own code
+.RB ( domains.build_domains ,
+OD-9), so the report shows the domains deploy will act on: a valid
+.B state/home\-id
+marker, else the NFS server (or the host for a local home), the inode and the
+home's last path component; the primary by the class order
+.BR "mgr mc2 mc1\-worker mc1\-console gateway mc1\-gateway teststand" .
+Domain ids keep the report's form
+.RB ( marker:<uuid> ,
+.BR nfs|local:<owner>:<inode> ,
+.BR unknown:<target> ).
 The root path is used only after
 .BR auth_denied .
 .PP

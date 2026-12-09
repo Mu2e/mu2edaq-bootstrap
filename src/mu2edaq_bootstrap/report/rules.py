@@ -97,7 +97,8 @@ RULES: "OrderedDict[str, Rule]" = OrderedDict((r.code, r) for r in (
     _R("E_TAG_MISMATCH", "error", "dotfiles", "installed or cloned commit differs from the signed release tag",
        "Do not trust this install: run mu2edaq-dotfiles verify, then reinstall the release from its verified tag."),
     _R("E_MANIFEST_CORRUPT", "error", "dotfiles", "MANIFEST missing, unreadable or not matching INSTALLED.json",
-       "Run ~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles repair (restores MANIFEST and the managed files)."),
+       "Run ~/.mu2edaq/current/bin/mu2edaq-dotfiles repair (restores MANIFEST and the managed files; an "
+       "installed release's tool, never the clone's)."),
     _R("E_RC_SYNTAX", "error", "shells", "a login file has a syntax error",
        "Run mu2edaq-dotfiles doctor; fix the file under ~/.mu2edaq/local/ or run mu2edaq-dotfiles repair."),
     _R("E_LOCK_STALE", "error", "dotfiles", "a stale install or check lock (interrupted run)",

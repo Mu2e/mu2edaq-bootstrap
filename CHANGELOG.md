@@ -5,8 +5,8 @@ file equals the tag (decisions D20, D21); see `docs/OPERATIONS.md` section 4 for
 
 ## [0.9.0] - unreleased
 
-First release candidate of the managed login environment, contract 1.3 (`docs/INTERFACES.md`, including the
-decisions of section 17.1). To be tagged at gate G0 once CI is green on GitHub; `VERSION` is set to `0.9.0` in the
+First release candidate of the managed login environment, contract 1.4 (`docs/INTERFACES.md` section 16,
+including the decisions of section 17.1). To be tagged at gate G0 once CI is green on GitHub; `VERSION` is set to `0.9.0` in the
 release commit.
 
 ### Login runtime (DAQ accounts; POSIX sh, tcsh, one bash helper; no Python)
@@ -76,8 +76,40 @@ release commit.
 - Test robustness on Debian/Ubuntu and under load (readiness markers instead of fixed delays; OD-13: a SIGINT in
   the payload's first moments is delayed, not lost).
 
+### Fixed in the review (stream R-FIX, contract 1.4; each finding has a regression test)
+
+- Drivers carry only the release id and find the release under `$HOME` at run time: an NFS client that mounts the
+  home elsewhere no longer runs every login in safe mode (tcsh silently bare). `status` flags an older release whose
+  absolute path this host cannot see.
+- Trust: the installer archives exactly the commit the verifier named (`ok <fpr> <tag object> <commit>`) and stops
+  (exit 6) when the tag moved meanwhile; `update` takes the install lock before it fetches; `install` without
+  `--version` and `update` without `--to` take the newest annotated tag that verifies (a stray tag no longer blocks
+  them); `repair` checks a re-created clone out only at the verified installed commit; a no-op reinstall finishes
+  the trust pin, history line and `home-id` an interrupted install left undone; adoption takes a secret exactly as
+  sh sets it.
+- Exit codes (OD-4): a verification that fails for an environment reason (timeout, gpg, clone, pinned list, tag,
+  commit) exits 4; only a trust failure exits 6.
+- One integrity rule set (OD-3), implemented once in `mu2edaq-integrity` and run by `status`, `verify`, `repair` and
+  the install no-op check; linear in the MANIFEST size.
+- Kerberos and identity: markers bound to the terminal session (`MU2EDAQ_TTY_SESSION`; tmux, screen and VNC on a
+  reused `/dev/pts` number); `MU2EDAQ_KRB_PREV` and `mu2e-krb --back` refuse another terminal's cache; a Vault token
+  goes with its identity; a person's `--krb` TGT is destroyed when the login shell of its terminal exits (never the
+  group cache); stale person caches counted and cleaned by `doctor --clean-caches`.
+- Login path: `onintr -` around the csh helper calls; `set -x`/`-v` off around evals that carry secrets; a hung
+  sssd-kcm costs about 2 s, not `2 x KRB_TIMEOUT` (cache-only Kerberos calls bounded by `min(KRB_TIMEOUT, 2)`);
+  fewer forks in the session helper and the tail (interactive logins 22-33 ms cheaper in AlmaLinux 9 and 10); no
+  update prompt whose "no" cannot be recorded; ownerless lock directories are claimed.
+- `doctor` notes a pinned release key that expires within 30 days or has expired, and names local drop-ins that turn
+  on `set -e`/`-u` or use `${VAR?}` (a failure inside them cannot be contained; INTERFACES 4).
+- Fleet tools: the report's home domains are deploy's `build_domains` (OD-9); an expected account is never taken out
+  as absent on a probe account's word; a session lost after its payload started is `E_OUTCOME_UNKNOWN` (rollback
+  undoes it); internal errors exit 3 (`E_INTERNAL`); `--local` only for managed accounts and never root; runs of the
+  local modes stay on their host and uid (`--allow-other-host`); rollback uses the source run's settings and
+  transports; `commands.sh` keeps the total session cap; the report counts direct sessions to a gateway against its
+  `per_jump` cap.
+
 ### Known open items
 
-Live sandboxes, canaries and waves; the Phase-3b fix pass (OD-3, OD-4, OD-9); mu2edaq-kerberos v1.3.0 held
-(`mu2e-krb` refuses until then); D22/D23 and OD-8 to be decided by the user at G3 and G1. See
-`docs/OPERATIONS.md` section 6.
+Live sandboxes, canaries and waves; D-6 (a)/(b) (deploy's pre-state through the report's account script, report-raw
+records in deploy runs; optional); mu2edaq-kerberos v1.3.0 held (`mu2e-krb` refuses until then); D22/D23 and OD-8 to
+be decided by the user at G3 and G1. See `docs/OPERATIONS.md` section 6.

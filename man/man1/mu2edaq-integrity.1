@@ -60,19 +60,22 @@ It never writes anything.
 Its own local commands are not wrapped one by one; callers bound the whole run
 (the login tail:
 10 s).
-.PP
-The login tail and
-.B mu2e-whoami
-use it.
-.B mu2edaq-dotfiles status
-and
-.B verify
-use the installer's own scan
-.RB ( df_integrity_scan ),
-which also compares
+A MANIFEST whose sha256 differs from
 .B INSTALLED.json
-.BR manifest_sha256 ;
-the two rule sets are to be merged (INTERFACES section 17, OD-3).
+.B manifest_sha256
+is corrupt as well, so an edited but well-formed MANIFEST is caught.
+.PP
+This is the one integrity rule set (contract 1.4, OD-3): the login tail,
+.BR mu2e-whoami ,
+.BR "mu2edaq-dotfiles status" ,
+.BR verify ,
+.B repair
+and the install no-op check all run it (the installer through
+.B df_integrity_scan
+with
+.BR \-\-json ,
+bounded to 120 s).
+The work is linear in the MANIFEST size.
 .SH OPTIONS
 .TP
 .B \-\-json

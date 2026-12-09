@@ -87,16 +87,22 @@ are imported first, trust comes only from
 .IR PINNED .
 Prints
 .B ok
-.I fpr
-(status 0) or
+.I "fpr tag\-object commit"
+(status 0: the caller installs exactly that commit) or
 .B reject
 .I reason
-(status 6), and leaves
+(status 6 for a trust reason, 4 for an environment reason, see
+.BR df_trust_reason_is_env ),
+and leaves
 .B _df_vt_why
 (the reason),
 .B _df_vt_detail
-(one line) and
-.BR _df_vt_fpr .
+(one line) and, on success,
+.BR _df_vt_fpr ,
+.B _df_vt_tagobj
+and
+.B _df_vt_commit
+(the verified objects).
 .TP
 .B df_trust_reason_is_env \fIREASON\fP
 Status 0 for a reason that describes the environment rather than the tag:

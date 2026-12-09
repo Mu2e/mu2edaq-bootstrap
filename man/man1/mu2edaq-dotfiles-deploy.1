@@ -229,6 +229,19 @@ A development install before the run is
 (on the host:
 .B mu2edaq-dotfiles rollback \-\-to
 .IR ID ).
+An install step journaled with
+.B E_OUTCOME_UNKNOWN
+is undone too.
+The rollback acts with the source run's settings (its
+.B meta.json
+snapshot; only options given on the rollback's own command line, and
+.BR runs_dir ,
+override them) and gives each target the transport its install used (the
+source run's
+.BR tasks.json );
+an explicit
+.B \-\-transport git|bundle
+wins.
 .TP
 .B uninstall
 Per home domain:
@@ -382,10 +395,30 @@ Remove what the term matches; applied last.
 .TP
 .B \-\-local
 This host, the current account, no ssh.
+Only an account of
+.BR config/accounts.yaml ,
+never root (exit 64; as root use
+.BR \-\-local\-accounts ).
 .TP
 .BI \-\-local\-accounts " TERMS"
 This host as root; these accounts through
 .BR runuser .
+.PP
+A local run records its host and uid
+.RB ( selection.local_uid );
+.BR rollback ,
+.B \-\-resume
+and
+.B ingest
+of a local run refuse (exit 3) on another host, or for
+.B \-\-local
+as another uid.
+.TP
+.B \-\-allow\-other\-host
+.RB ( rollback ", " \-\-resume ", " ingest )
+Act on a
+.BR \-\-local / \-\-local\-accounts
+run from another host or uid (a home both hosts share).
 .SS Access and concurrency
 .TP
 .BR \-\-access " auto|login|root"
@@ -431,6 +464,15 @@ for each round and print one line
 .I <run>/commands.sh
 (exit 5); then run it from a shell holding the ticket and continue with
 .BR ingest .
+.B commands.sh
+keeps the same caps as a direct run: one
+.B xargs \-P
+.I per_jump
+per jump host, a
+.B mkdir
+slot per host, and one of the round's
+.B limits.total
+slots for every session, so the groups side by side never exceed the total cap.
 .TP
 .BI \-\-wave " LABEL"
 Wave label
@@ -697,6 +739,14 @@ Failures (a run with a failure is 2 even if others are blocked).
 .B 3
 Precondition failed, before a run directory exists (also: the launcher found
 no usable Python).
+Also any error that ends the tool: a run directory that cannot be created or
+read
+.RB ( E_PRECONDITION ),
+an internal error
+.RB ( E_INTERNAL ;
+one line, and the traceback with
+.BR MU2EDAQ_DOTFILES_DEBUG=1 ).
+Never 1.
 .TP
 .B 4
 Aborted: declined, interrupted, canary
@@ -721,7 +771,37 @@ and
 Deploy-local codes (never in a status or report document):
 .BR "E_DOWNGRADE E_LOCK_HELD E_SANDBOX_LEAK E_ROLLBACK_MANUAL E_SWITCH_FAILED E_NOT_PROCESSED" ,
 .BR "E_PRECONDITION E_PAYLOAD E_NETWORK E_TICKET E_CHECKOUT E_CONFIG E_INVENTORY E_SSH_CONFIG" ,
-.BR "E_REPLAY W_VERSION" .
+.BR "E_REPLAY W_VERSION" ,
+and since contract 1.4
+.B E_OUTCOME_UNKNOWN
+(a session of an install, uninstall or rollback ended after its payload was sent
+but before its frame: the step may have run) and
+.BR E_INTERNAL .
+.PP
+A session that ended without a frame counts as never started
+.RB ( blocked )
+only for reach
+.BR "auth_denied dns refused unreachable jump_down"
+or a connect or banner timeout; otherwise the target is
+.BR failed ,
+with
+.B E_OUTCOME_UNKNOWN
+for install, uninstall and rollback
+.RB ( "deploy verify"
+shows the real state).
+The remote account script is bounded by
+.B account_timeout
+=
+.I kind_timeout
+\- (10 + 2 \(mu
+.I connect_timeout
++ 30), at least 10 s, so it stops before the local limit.
+An account that
+.B config/accounts.yaml
+expects on the host's class is taken out of scope as absent only on its own
+view or the root path, never on a probe account's login session (otherwise it
+is blocked,
+.BR E_UNREACHABLE ).
 .SH EXAMPLES
 Plan, then install one wave:
 .PP

@@ -128,9 +128,12 @@ a managed shell finds.
 .TP
 .B ~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles
 the copy in the account's clone of the repository.
-Use it for the first install and whenever
+Use it only for the first install, when no release exists yet.
+When
 .B current
-is broken.
+is broken, use the copy of an installed release,
+.BR ~/.mu2edaq/releases/<release\-id>/bin/mu2edaq-dotfiles :
+the clone's work tree is not verified code.
 .PP
 The runtime directory is the parent of the directory holding the script
 (symlinks resolved), or
@@ -145,13 +148,18 @@ exactly one JSON object is printed on stdout and every log line goes to stderr.
 Install a release.
 With
 .B \-\-version
-(default: the highest strict
-.B vX.Y.Z
-tag in the clone) the tag is verified by
+the tag is verified by
 .BR mu2edaq-verify-tag (1)
 against the pinned release signers, and the release content is taken from
 .B git archive
-of the verified commit, never from the clone's work tree.
+of exactly the commit the verifier named, never from the clone's work tree;
+when the tag ref moved during the verification nothing is installed (exit 6).
+Without
+.B \-\-version
+the install takes the newest annotated strict
+.B vX.Y.Z
+tag of the clone that verifies (at most three candidates, newest first), so a
+stray lightweight or unsigned tag does not block it.
 The ten steps, with the checkpoint names the tests use:
 take
 .B state/install.lock
@@ -163,10 +171,13 @@ stage
 .B releases/<id>.tmp
 .RB [ stage ];
 render
+.BR @ID@ ,
 .B @RT@
 and
 .B @HOME@
-and select the ssh fragments of this host's ssh class
+(the drivers carry only the release id and find the release as
+.B $HOME/.mu2edaq/releases/<id>
+at run time) and select the ssh fragments of this host's ssh class
 .RB [ render ];
 write
 .BR INSTALLED.sh ,
@@ -206,12 +217,27 @@ Installing the same version, commit and host class over an intact
 is a no-op
 .RB ( changed:false ;
 the packages step still runs).
+The no-op still finishes what an install killed after the swap left undone:
+it pins the release's trust list when the verified signer is pinned (by
+.B state/trust\-pinned
+or
+.BR \-\-trust\-fingerprint )
+and the list differs from
+.B state/trust\-pinned
+(missing or empty included), appends a
+.B history.log
+line when none names the current release, and writes
+.B state/home\-id
+when it is absent.
 .TP
 .B update
-Fetch the release tags into
+Take
+.BR state/install.lock ,
+fetch the release tags into
 .B ~/.mu2edaq/bootstrap
-and install the newest one (or
-.BR \-\-to ),
+and install the newest annotated tag above the installed one that verifies
+(at most three candidates, newest first), or
+.BR \-\-to ,
 after verifying it against the pinned signers.
 .B \-\-check
 only reports and verifies the candidate.
@@ -255,7 +281,10 @@ into a backup;
 rebuild a damaged release by reinstalling its version from the clone; re-clone
 a missing clone from
 .B UPDATE_REMOTE
-at the installed tag (exit 5 when that fails).
+(exit 5 when that fails) and check out only the commit the installed release's
+verifier accepts for the installed tag, and only if it is the installed commit;
+otherwise the clone is left without a checkout (exit 6, or 4 for an
+environment failure of the verification).
 It does not remove
 .B releases/*.tmp
 (the next install's garbage collection does).
@@ -315,7 +344,22 @@ lines the login shells ignore, legacy helpers
 .BR ~/bin/set_git_env.sh ),
 a shared
 .BR ~/.config/gh/hosts.yml ,
-expired or empty private Kerberos caches, a shell running on the shared cache,
+expired or empty private Kerberos caches and person caches that no process
+names any more, a shell running on the shared cache,
+a pinned release key (primary key or signing subkey) that expires within 30
+days or has expired (read with
+.B gpg \-\-show\-keys
+in a throwaway GnuPG home; a note, not an issue code),
+the local drop-ins that turn on
+.BR "set \-e" / \-u ,
+.BR "set \-o errexit" / nounset
+or use
+.B ${VAR?}
+(a failure inside them ends scripts that source
+.B ~/.bashrc
+or
+.BR ~/.profile ;
+the drivers cannot contain it),
 a per-fragment timing
 trace
 .RB ( \-\-timing )
@@ -347,7 +391,13 @@ is "Command not found" in tcsh).
 or
 .BR "mu2edaq-dotfiles rollback" .
 .IP 3. 4
-.BR "~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles repair" .
+.BR "~/.mu2edaq/current/bin/mu2edaq-dotfiles repair" ,
+or, when
+.B current
+is broken,
+.B ~/.mu2edaq/releases/<release\-id>/bin/mu2edaq-dotfiles repair
+(an installed release; never the clone's tool, whose work tree is not verified
+code).
 .SH OPTIONS
 .SS Options of every command
 .TP
@@ -405,7 +455,8 @@ where it names the tag).
 .SS install
 .TP
 .BI \-\-version " vX.Y.Z"
-Tag to install; default the highest strict tag in the clone.
+Tag to install; default the newest annotated strict tag of the clone that
+verifies (at most three candidates).
 .TP
 .BI \-\-source " DIR"
 Take the release from
@@ -495,7 +546,7 @@ matches
 .SS update
 .TP
 .BI \-\-to " vX.Y.Z"
-Install this tag instead of the newest.
+Install this tag instead of the newest one that verifies.
 .TP
 .B \-\-check
 Report (and verify) the candidate only.
@@ -672,7 +723,9 @@ lock busy
 .B 4
 precondition failed (home not writable, git or gpg missing, a downgrade without
 .BR \-\-allow\-downgrade ,
-a restore that cannot be done)
+a restore that cannot be done); also a verification that failed for an
+environment reason: a timeout, no gpg or git, no clone, the tag or the commit
+not in the clone, a GnuPG home that cannot be initialised
 .TP
 .B 5
 network (also
@@ -680,7 +733,14 @@ network (also
 when it must re-clone and cannot)
 .TP
 .B 6
-trust or verification failed
+trust failure: the tag fails a trust rule
+.RB ( unsigned ,
+.BR unpinned ,
+.BR expired\-key ,
+.BR version\-mismatch ,
+\&...; see
+.BR mu2edaq-verify-tag (1)),
+the tag moved during the verification, or no pinned release signers
 .TP
 .B 7
 smoke test failed; nothing was activated

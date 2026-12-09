@@ -24,10 +24,10 @@ first signed tag.
 
 | Done | Pending |
 |---|---|
-| Contract 1.3 (`docs/INTERFACES.md`, decisions of section 17.1) | Gate G0: CI green on GitHub, then the signed tag `v0.9.0` |
-| Login runtime (sh/bash, tcsh), helpers, installer, verifier, ssh and git configuration | The Phase-3b fix pass (OD-3 one integrity rule set, OD-4 exit codes, OD-9 one home-domain implementation) |
-| Fleet core, deploy and report tools; test harness, fake fleet, containers, CI | Gate G1: baseline report of the whole fleet (S-09) and its review (OD-8) |
-| End-to-end integration (stream X): 3573 passed on macOS, 3599 in AlmaLinux 9 and 10 | Live sandboxes S-01..S-10, canaries C-01..C-06, user pause (G3), waves W1..W7 |
+| Contract 1.4 (`docs/INTERFACES.md`, decisions of section 17.1) | Gate G0: CI green on GitHub, then the signed tag `v0.9.0` |
+| Login runtime (sh/bash, tcsh), helpers, installer, verifier, ssh and git configuration | Gate G1: baseline report of the whole fleet (S-09) and its review (OD-8) |
+| Fleet core, deploy and report tools; test harness, fake fleet, containers, CI | Live sandboxes S-01..S-10, canaries C-01..C-06, user pause (G3), waves W1..W7 |
+| End-to-end integration (stream X) and the review fix pass (stream R-FIX: 31 findings, one integrity rule set OD-3, verifier exit codes OD-4, one home-domain implementation OD-9) | D-6 (a)/(b): deploy's pre-state through the report's account script, `report-raw/1` records in deploy runs (optional) |
 | Documentation and man pages (stream F) | mu2edaq-kerberos v1.3.0 is **held** until the OpenBao setup and keytab migration; until then `mu2e-krb` refuses with one line |
 
 Progress, gates and the compatibility matrix: `docs/rollout/ROLLOUT-TRACKER.html` (rendered from
@@ -78,8 +78,11 @@ verified against the account's own pinned list.
 
 ```sh
 ssh -t ACCOUNT@HOST 'exec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 bash -l'   # safe mode, also from tcsh accounts
-mu2edaq-dotfiles rollback        # or: touch ~/.mu2edaq/disable ; or: ~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles repair
+mu2edaq-dotfiles rollback        # or: touch ~/.mu2edaq/disable ; or: ~/.mu2edaq/current/bin/mu2edaq-dotfiles repair
 ```
+
+`repair` runs from the installed release (`~/.mu2edaq/releases/<id>/bin/mu2edaq-dotfiles repair` when `current` is
+broken), never from the clone `~/.mu2edaq/bootstrap`, whose work tree is not verified code.
 
 ## Documentation
 

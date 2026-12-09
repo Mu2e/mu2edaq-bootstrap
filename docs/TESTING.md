@@ -27,17 +27,26 @@ and ctest's `mandoc-lint`/`groff:*`; H-19 (CMake/ctest) `ctest`; H-21 shellcheck
 `tests/integration`; H-23 the container suites. File names carry the stream that wrote them
 (`test_<stream>_*.py`).
 
+The review fix pass (stream R-FIX, contract 1.4) added one regression test per confirmed finding, each failing on
+the tree before its fix: `tests/shell/test_R_*.py` (drivers built from the release id, csh interrupts, xtrace around
+secrets, the terminal-session binding of Kerberos and identity, install trust and adoption, one integrity rule set,
+doctor's notes, the tail, the session's fork and time cost), `tests/fleet/test_R_*.py` (lost sessions and
+`E_OUTCOME_UNKNOWN`, rollback settings and transports, local modes, internal errors exit 3),
+`tests/unit/test_R_*.py` (report domains through `build_domains`, the gateway's `per_jump` cap, the probe-trust
+rule, the print-mode total cap) and `tests/integration/test_R_measure_rig.py`. Tests that need `/proc` or GNU
+`timeout(1)` (terminal sessions, hung-KCM bounds, pid counts) run only in the EL images.
+
 ## 2. Running
 
 ```sh
 # [operator laptop] after ./bootstrap.sh
-venv/bin/pytest                                     # everything (about 3600 tests)
+venv/bin/pytest                                     # everything (about 3700 tests)
 venv/bin/pytest -m "not slow"                       # the macOS CI job
 venv/bin/pytest tests/unit                          # the ubuntu CI job (quick)
 venv/bin/pytest tests/shell/test_A3_session.py -k delegated -x
 venv/bin/pytest -m "shell and not slow" tests/shell/test_A1_*.py
 MU2EDAQ_TEST_BASH=/opt/homebrew/bin/bash venv/bin/pytest -m needs_bash5    # macOS with Homebrew bash 5
-python3 tests/fixtures/X/measure_login.py --runs 21  # login cost of a real install (DESIGN B.13)
+python3 tests/fixtures/X/measure_login.py --runs 21 --json  # login cost of a real install (DESIGN B.13)
 
 tests/container/run.sh alma9 -q                     # full suite in AlmaLinux 9
 tests/container/run.sh alma10 -q
@@ -47,8 +56,13 @@ cmake -S . -B build && ctest --test-dir build -L quick     # unit tests and stat
 ctest --test-dir build                                     # every layer plus the static checks
 ```
 
-Typical durations (stream X, 2026-12-09): macOS whole suite 44 min on a loaded host; each container suite about
-15 min. Skips are platform facts and name their reason (`-rs`): bash 3.2 on macOS (`needs_bash5`, `--posix -i`
+`measure_login.py` installs this tree into a scratch account that carries a one-line `secrets.env` (mode 0600), as
+the live accounts do, so `70-secrets` runs in every fresh interactive shell; `--no-secrets` leaves it out. It
+reports the median of `--runs N` (default 15) per invocation, added over a home whose only login file is a
+`.bashrc` sourcing `/etc/bashrc`; run it inside the test images for target-platform figures.
+
+Typical durations (stream R-FIX, 2026-12-09): macOS whole suite about 48 min on a loaded host; each container suite
+about 16 min. Skips are platform facts and name their reason (`-rs`): bash 3.2 on macOS (`needs_bash5`, `--posix -i`
 reading `~/.bashrc`), no `/proc` or `timeout(1)` on macOS, EL's `/etc/profile` stopping `dash -l` before
 `~/.profile`, no `checkbashisms` or `shasum` in the images, container-only and root-only tests.
 
@@ -97,7 +111,9 @@ Unknown markers are errors (`--strict-markers`).
 ## 4. The harness in one paragraph
 
 `tests/conftest.py` puts `tests/` and `src/` on `sys.path`. Fixtures: `repo_root`, `tmp_home`, `installed_home`
-(`make_installed_home`: a release from `runtime/` with MANIFEST and `current`, without the installer), `shim_env`
+(`make_installed_home`: a release from `runtime/` with MANIFEST and `current`, without the installer; a test that
+edits release files rewrites the MANIFEST with `layout.write_manifest`, which also keeps `INSTALLED.json`
+`manifest_sha256` current, since one MANIFEST not matching it is `manifest-corrupt`), `shim_env`
 (PATH with `tests/fakes/bin` first and a `SHIM_LOG`), `shim_calls`, `fake_fleet`, `bash_kind`, `in_container`,
 `container_only`. `run_shell(kind, home, cmd, interactive, login, env, stdin, timeout)` runs `bash`, `sh`, `posix`,
 `dash` or `tcsh` with a controlled environment and raises `ShellTimeout` that tells "still running" from "a child holds

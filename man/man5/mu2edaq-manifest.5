@@ -68,9 +68,7 @@ Never scanned:
 a line naming one of them is ignored unread.
 .SS Findings
 .B missing
-(absent or unreadable; in
-.B mu2edaq-integrity
-also any non-regular file),
+(absent, unreadable, or not a regular file, which is never opened),
 .B modified
 (hash differs),
 .B unexpected
@@ -81,10 +79,20 @@ not listed, or
 Manifest states:
 .BR manifest\-missing ,
 .B manifest\-corrupt
-(a malformed line; in the installer's scan also a sha256 of MANIFEST that
-differs from
+(a malformed line, an absolute path or an empty,
+.B .
+or
+.B ..
+component included, or a sha256 of MANIFEST that differs from
 .B INSTALLED.json
 .BR manifest_sha256 ).
+One rule set, implemented once in
+.BR mu2edaq-integrity (1),
+which the login tail,
+.BR "mu2edaq-dotfiles status" ,
+.BR verify ,
+.B repair
+and the install no-op check run (contract 1.4, OD-3).
 .SH FILES
 .BR \(ti/.mu2edaq/current/MANIFEST ,
 .BR \(ti/.mu2edaq/current/INSTALLED.json .

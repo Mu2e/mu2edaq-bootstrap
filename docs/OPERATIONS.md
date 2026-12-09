@@ -41,6 +41,8 @@ Settings: `config/fleet.yaml`, `~/.config/mu2edaq/bootstrap/{fleet.yaml,.env}`, 
 Selection (both tools): `--hosts`, `--groups`, `--host-class`, `--accounts` / `--all-accounts`, `--targets
 ACCT@HOST`, `--exclude-*`; terms are globs, `{02..16}` ranges and `{a,b}` alternations, and every term must match
 something (typos are exit 64, never a silently wider run). Deploy needs explicit accounts.
+`--local` (this host, the current account, no ssh) accepts only an account of `config/accounts.yaml` and never
+root (exit 64; as root use `--local-accounts`).
 
 ### 1.2 Baseline report (gate G1, S-09) [operator]
 
@@ -56,6 +58,10 @@ blockers (`E_HOME_NOT_OWNED`: root-owned homes on MC-1 are fixed with the Ansibl
 general), automation that commits as a group account (decide per account, OD-8: a `[user]` in that account's
 `~/.gitconfig.local`, or `GIT_AUTHOR_*`/`GIT_COMMITTER_*` set by the automation), and hand-edited legacy files
 (`W_LEGACY_FILES`; the install backs them up and lists them for adoption into `~/.mu2edaq/local/`).
+The report computes the home domains with deploy's own code (`domains.build_domains`, contract 1.4), so the map is
+the one deploy will act on. An account that `config/accounts.yaml` expects on a host's class is collected through
+its own login even when the probe account's view says it is absent: a probe account's word never takes an expected
+account out.
 
 The report is read-only on every host (H-16); `reports/` is git-ignored because it holds host names and access
 posture. Exit codes: 0 clean, 1 warnings, 2 errors, 3 incomplete coverage, 64 usage (`--fail-on never|warn|error`
@@ -80,7 +86,8 @@ Read-only: preflight, discovery (one probe session per host as mu2edaq or mu2esh
 the plan table. Blocked targets and why: home not owned or not writable, `nologin` shell, git missing, no access
 path, `E_DOWNGRADE` (installed newer: use rollback), `E_LOCK_STALE` (deploy never breaks a lock: look first),
 `E_LOCK_HELD` (held after 3 re-checks 15 s apart). Absent accounts are `absent`, or `skipped` where
-`config/accounts.yaml` expects them on that host class.
+`config/accounts.yaml` expects them on that host class; such an expected account is taken out as absent only on its
+own view or the root path, never on a probe account's login session (otherwise it is blocked, `E_UNREACHABLE`).
 
 ### 1.4 Sandbox (S-01..S-08) [operator]
 
@@ -176,8 +183,9 @@ bin/mu2edaq-dotfiles-deploy ingest runs/20261209T101500Z-install-W3-1a2b
 ```
 
 Each round of sessions becomes one `commands.sh` (sessions through one jump host under one `xargs -P <per_jump>`,
-direct ones under the rest of the total cap, a watchdog per session, the exit status written last; a round never
-runs twice). `ingest` re-runs the deploy logic and answers the recorded rounds from their outputs, so it decides
+every session first taking one of the round's total-cap slots (`--parallel`, `limits.total`), so the groups side
+by side never exceed it; a watchdog per
+session, the exit status written last; a round never runs twice). `ingest` re-runs the deploy logic and answers the recorded rounds from their outputs, so it decides
 exactly as a direct run would; when the next round is needed it prints the next `! bash` line. Without a ticket on
 the tool's side the ticket check moves into `commands.sh`.
 
@@ -195,6 +203,13 @@ the install used: `install --version <previous tag> --allow-downgrade --on-drift
 target that had a development install before is `E_ROLLBACK_MANUAL`: on the account run
 `mu2edaq-dotfiles rollback --to <release-id>`. If an earlier, interrupted first install split the legacy files
 over two backup sets, `uninstall --restore latest` on the account restores all of them.
+
+Rollback acts with the source run's settings (its `meta.json` snapshot; only options given on the rollback's own
+command line, and `runs_dir`, override them) and gives each target the transport its install used (the source run's
+`tasks.json`); an explicit `--transport git|bundle` wins. An install step journaled as `E_OUTCOME_UNKNOWN` (1.11) is
+undone too. A `--local`/`--local-accounts` run is rolled back, resumed (`--resume`) or ingested only on the host
+that ran it, and for `--local` only as the uid that ran it (exit 3 otherwise); `--allow-other-host` overrides that
+for a home both hosts share.
 
 ### 1.9 Uninstall [operator]
 
@@ -236,13 +251,20 @@ end`).
 | 0 | every target at the target version, or the operation done everywhere |
 | 1 | some targets blocked, skipped or with a warning code |
 | 2 | failures (2 even if others were blocked) |
-| 3 | precondition failed, before a run directory exists |
+| 3 | precondition failed, before a run directory exists; also any error that ends the tool (a run directory that cannot be created or read: `E_PRECONDITION`; an internal error: `E_INTERNAL`), never 1 |
 | 4 | aborted: declined, interrupted, canary `no-go` |
 | 5 | waiting for the operator: `! bash` line printed, or canary paused |
 | 64 | usage |
 
 Target statuses: `in-scope blocked skipped absent current installed would-install failed verified passed
 uninstalled rolled-back disabled enabled would-rollback would-disable would-enable`.
+
+A session that ended without its frame counts as never started (`blocked`) only when ssh never got there: reach
+`auth_denied`, `dns`, `refused`, `unreachable`, `jump_down`, or a connect or banner timeout. Any other loss (a local
+timeout, an ssh error after the payload was sent) may have run the account script: the target is `failed`, and for
+install, uninstall and rollback the code is `E_OUTCOME_UNKNOWN`. `bin/mu2edaq-dotfiles-deploy verify` shows the real
+state; `rollback --run` undoes such an install. The remote account script is bounded by `account_timeout =
+kind_timeout - (10 + 2 x connect_timeout + 30)` (at least 10 s), so it stops before the local limit.
 
 Deploy-local codes (in `result.json` and the journal only):
 
@@ -261,6 +283,8 @@ Deploy-local codes (in `result.json` and the journal only):
 | `E_CHECKOUT` | the checkout does not hold the tag, or is unusable | `git fetch --tags`, `--checkout DIR` |
 | `E_CONFIG`, `E_INVENTORY`, `E_SSH_CONFIG` | settings, inventory or the per-run ssh configuration are invalid | `--show-config`; `MU2EDAQ_DOTFILES_INVENTORY`; a runs directory without spaces |
 | `E_REPLAY` | `ingest` found recorded outputs that do not match the run | do not edit run directories; start a new run |
+| `E_OUTCOME_UNKNOWN` | the session of an install, uninstall or rollback ended after its payload was sent but before its frame: the step may have run | `bin/mu2edaq-dotfiles-deploy verify` on the target; rerun it, or `rollback --run <run-id>` (which undoes it) |
+| `E_INTERNAL` | the tool itself failed (exit 3, one line; `MU2EDAQ_DOTFILES_DEBUG=1` adds the traceback) | rerun with `MU2EDAQ_DOTFILES_DEBUG=1` and report it (a defect) |
 | `W_VERSION` | installed version differs, not older | informational; `install` brings it to the target |
 
 ---------------------------------------------------------------------------------------------------------------
@@ -286,7 +310,7 @@ I_ACCOUNT_ABSENT I_NO_HOME I_ROOT_PATH_USED I_SHARED_HOME I_ACTIVE_SESSIONS`). C
 | `E_GIT_MISSING` | git is not installed | `dnf install git` (install, update and the update check need it) |
 | `E_CLONE_BROKEN` | `~/.mu2edaq/bootstrap` is not a usable clone, or (first install) its work tree is not clean | move it aside (`mv ~/.mu2edaq/bootstrap ~/.mu2edaq/bootstrap.broken.$(date -u +%Y%m%dT%H%M%SZ)`) and reinstall (`bin/mu2edaq-dotfiles-deploy install --targets ACCOUNT@HOST`) |
 | `E_TAG_MISMATCH` | the installed or cloned commit differs from the release tag's commit | do not trust this install: `mu2edaq-dotfiles verify`, then reinstall from the verified tag; investigate how the commit got there |
-| `E_MANIFEST_CORRUPT` | MANIFEST missing, unreadable, malformed, or not matching `INSTALLED.json` | `~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles repair` |
+| `E_MANIFEST_CORRUPT` | MANIFEST missing, unreadable, malformed, or not matching `INSTALLED.json` | `~/.mu2edaq/current/bin/mu2edaq-dotfiles repair` (never the clone's tool, 3.1) |
 | `E_RC_SYNTAX` | a login file or a `local/` drop-in has a syntax error | `mu2edaq-dotfiles doctor` names it; fix the file under `~/.mu2edaq/local/`, or `mu2edaq-dotfiles repair` for a managed one |
 | `E_LOCK_STALE` | an install or check lock was left by an interrupted run | `mu2edaq-dotfiles repair` (a new install breaks a stale lock; deploy never does) |
 | `E_TOOL_BROKEN` | a tool or package is present but fails or is too old, or the staged status failed | `mu2edaq-dotfiles doctor`; `mu2edaq-dotfiles install --packages-only`, or fix what the detail names |
@@ -355,7 +379,9 @@ touch ~/.mu2edaq/disable                  # or: mu2edaq-dotfiles disable   (--ho
 mu2edaq-dotfiles rollback
 
 # 3. [account] restore the managed files and the release (drifted files are backed up first)
-~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles repair
+~/.mu2edaq/current/bin/mu2edaq-dotfiles repair
+#    current missing or dangling: the same tool of an installed release (ls ~/.mu2edaq/releases)
+~/.mu2edaq/releases/<release-id>/bin/mu2edaq-dotfiles repair
 
 # 4. [account] when fixed
 mu2edaq-dotfiles enable && exec bash -l
@@ -366,6 +392,12 @@ mode when its command string contains `MU2EDAQ_DOTFILES_DISABLE=1`; tcsh runs th
 fails; `env(1)` then starts the login shell with the variable in its environment, so every stub takes safe mode.
 The older form `'MU2EDAQ_DOTFILES_DISABLE=1 exec bash -l'` is "Command not found" in a tcsh login shell: do not
 use it. From the operator side, `bin/mu2edaq-dotfiles-deploy disable` does the same through the root path (1.10).
+
+Run `repair` from an installed release, never from the clone `~/.mu2edaq/bootstrap`: the clone's work tree is not
+verified code (a release is `git archive` of a verified commit and integrity-checked at every login). When repair
+has to re-create a missing clone, it checks out only the installed commit, and only after the installed release's
+verifier accepted the installed tag; otherwise the clone is left without a checkout (exit 6, or 4 for an
+environment failure such as a timeout).
 
 Safe mode is announced in interactive shells by one line,
 `mu2edaq-dotfiles: SAFE MODE (<reason>): system defaults only; run mu2edaq-dotfiles doctor`, reason one of `env`,
@@ -472,6 +504,13 @@ the next update replace it (with a backup).
 Each `local/*.sh` may have a `.bash` twin used under bash. In all of them `exit`/`logout` are ignored with a
 warning, a `set -e`/`-u` is reverted and a `cd` is undone (sh/bash; tcsh cannot contain errors, 3.1).
 
+**Never turn on `set -e` or `set -u` in a local file, and never use `${VAR?}`.** The drivers revert the options only
+after the file returns, so a failure *inside* that file is not contained: a nounset error or `${VAR?}` ends the
+command list of every script that sources `~/.bashrc` or `~/.profile` (`bash -c '. ~/.bashrc; cmd'`, otsdaq
+scripts), and an errexit failure ends dash and bash 3.2. No in-process form can contain it (contract 1.4, INTERFACES
+4). `mu2edaq-dotfiles doctor` names every local drop-in that turns on `set -e`/`-u`, `set -o errexit`/`nounset` or
+uses `${VAR?}`; move such code into a script the drop-in runs, or test the variable with `${VAR:-}`.
+
 **git.** Write local settings with `git config --file ~/.gitconfig.local ...`, never `git config --global`
 (that edits the managed `~/.gitconfig`, which then shows as drift and is replaced by the next update):
 
@@ -515,7 +554,27 @@ mu2e-krb --list | --back | --group
 - At login the person comes from the delegated ticket of the ssh login (`krb5-login`); that ticket is destroyed and
   the group keytab's ticket goes into a private cache `FILE:/tmp/krb5cc_<uid>_mu2e_*` that survives logout (tmux,
   nohup). `klist` shows it. Private caches accumulate; `mu2edaq-dotfiles doctor --clean-caches` removes the
-  account's expired ones. Nothing destroys a cache at logout.
+  account's expired ones. The group cache is never destroyed at logout (D18).
+- **A person's own TGT ends with the login** (contract 1.4). The `--krb` cache of `mu2e-identity <you> --krb` is
+  destroyed when the login shell of that terminal exits (`~/.bash_logout`, `~/.logout`: `mu2edaq-identity identity
+  --logout`, silent); a nested shell's exit leaves it. Otherwise every later user of the account could read it. A
+  `--krb` ticket made in a shell that runs no logout file (a VNC xterm started without `-ls`) survives its shell:
+  `mu2edaq-dotfiles status` counts it in `W_STALE_CACHES` once no process names it, and
+  `mu2edaq-dotfiles doctor --clean-caches` removes it (Linux).
+- **Bound to the terminal session, not only to its name.** The person, the `--krb` cache, the previous cache and the
+  Vault token are bound to the tty and, since 1.4, to its session (`MU2EDAQ_TTY_SESSION`, from `/proc`). devpts
+  reuses the lowest free `/dev/pts` number, so a tmux pane, a screen window or a VNC xterm that inherits an old
+  environment can get the same name as the terminal that set the identity; the session tells them apart and the new
+  shell drops the identity, `MU2EDAQ_KRB_PREV` and the token. Without `/proc` (macOS), and for markers written by an
+  older release, the tty name alone decides until the next login.
+- **A Vault token goes with its identity.** `mu2e-identity --clear`, and `mu2e-identity <other>` for another
+  person, drop a token that `mu2e-vault-login` or the login obtained (`MU2EDAQ_VAULT_TTY` set); a token you exported
+  yourself stays.
+- **`mu2e-krb --back` refuses** when the previous cache belongs to another terminal (`MU2EDAQ_KRB_TTY`), and when it
+  holds a person's ticket that is not this shell's identity; it then changes nothing.
+- `KRB_TIMEOUT` (default 5 s) bounds each `kinit` (a KDC round trip); the calls that only read or remove a cache or
+  read a keytab (`klist`, `klist -k`, `kdestroy`) are bounded by at most 2 s, so a hung sssd-kcm costs a login about
+  2 s, not seconds per call.
 - The managed `~/.gitconfig` sets `user.useConfigOnly=true` and no identity: `git commit` needs the four
   `GIT_AUTHOR_*`/`GIT_COMMITTER_*` variables (set by the login capture or `mu2e-identity`), and the `git c` alias
   refuses without them (`run "mu2e-identity <you>"`). Automation that commits as the group account: OD-8 (G1).
@@ -598,7 +657,11 @@ The release key `B94450DBD9531A10F22952440C158B13A02A4BF4` (RSA-4096) expires on
 3. Release N+1 is signed by B; a later release, signed by B, removes A from both files.
 
 Extending the expiry of the same key needs no rotation: ship the refreshed public key in `keys/release-signers.asc`
-in a release signed before the old expiry. An account whose pinned key expired, or that missed step 2, sees
+in a release signed before the old expiry. `mu2edaq-dotfiles doctor` notes a pinned key (its primary key or a signing
+subkey) that expires within 30 days or has expired, reading the pinned armored keys with `gpg --show-keys` in a
+throwaway GnuPG home: `pinned release key FPR expires in N day(s): install a release that ships the refreshed key
+before then`. It is a doctor note only (DESIGN B.15): no status issue code, nothing at login, and the report does
+not show it. An account whose pinned key expired, or that missed step 2, sees
 `rejected:expired-key` or `rejected:unpinned`. Recover it out of band, after checking the fingerprint through a
 second channel:
 
@@ -649,7 +712,13 @@ commit ids) at each merge and re-renders; the published tracker artifact is refr
   deploy checkout.
 - Login cost with a real KDC sits at or above the 150 ms budget at the slow end (tcsh login first); the session
   helper's forks and the tail's hashing dominate (stream X measurement, DESIGN B.13).
-- Two integrity scanners (OD-3), environment reasons of the verifier mapped to exit 6 (OD-4), two home-domain
-  implementations (OD-9): decided, implemented in the Phase-3b fix pass.
+- An expired release key that is still pinned stays a trust rejection (`rejected:expired-key`, the SECURITY line at
+  login) until a release with the refreshed key is installed through `--trust-fingerprint`; doctor warns 30 days
+  ahead (4.2, DESIGN B.15).
+- Local drop-ins that turn on `set -e`/`-u` or use `${VAR?}` cannot be contained (3.5); doctor names them.
+- Without `/proc` (macOS) the terminal binding uses the tty name alone; the 2 s bound of the cache-only Kerberos
+  calls needs GNU `timeout(1)` (EL has it).
+- Deploy: after an `E_OUTCOME_UNKNOWN` session it does not re-read the target's state (run `deploy verify`); an
+  install that exits 4 for an environment failure of the verifier is reported as `E_INSTALL_FAILED`, not `E_TRUST`.
 - The release does not carry the man pages; install them with CMake (INSTALL.md section 4).
 - macOS only: `df_timeout`'s fallback (no `timeout(1)`) signals only the command, not its children.

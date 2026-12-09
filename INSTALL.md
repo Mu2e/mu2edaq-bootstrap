@@ -59,7 +59,7 @@ PIP_CERT=~/extra-ca.pem ./bootstrap.sh
 ### pytest
 
 ```sh
-venv/bin/pytest                                   # the whole hermetic suite (about 3600 tests)
+venv/bin/pytest                                   # the whole hermetic suite (about 3700 tests)
 venv/bin/pytest -m "not slow"                     # what the macOS CI job runs
 venv/bin/pytest tests/unit                        # what the ubuntu CI job runs (Python tools, static checks)
 venv/bin/pytest tests/shell/test_A4_install.py -k dry_run      # one file, one selection
@@ -165,7 +165,10 @@ it on this host (every non-interactive shell must stay silent; exit 7 activates 
 exports of a legacy `.profile`/`.bashrc` into `~/.mu2edaq/secrets.env` (by name only) and `safe.directory`
 entries into `~/.gitconfig.local`, swaps `~/.mu2edaq/current` atomically, pins the signer list, and runs the
 supporting-packages step (`--no-packages` skips it). A first install without `--trust-fingerprint` is exit 6 "no
-pinned release signers". The JSON report of the install: add `--json`.
+pinned release signers". A verification that fails for an environment reason (a timeout, gpg or git missing, no
+clone, the tag or the commit not in the clone) is exit 4; only a trust failure is exit 6. Without `--version` the
+install takes the newest annotated `vX.Y.Z` tag of the clone that verifies (at most three candidates, newest
+first). The JSON report of the install: add `--json`.
 
 Development install of a working tree into a scratch home (never into a real account):
 
@@ -197,8 +200,14 @@ emergency switch is in `docs/OPERATIONS.md`; options and settings in `man mu2eda
 ```sh
 mu2edaq-dotfiles uninstall --restore latest      # remove the managed files and releases; restore the legacy files
 mu2edaq-dotfiles rollback                        # back to the previous release
-~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles repair     # restore managed files, fix a dangling current
+~/.mu2edaq/current/bin/mu2edaq-dotfiles repair   # restore managed files, fix a dangling current
 ```
+
+`repair` runs from an installed release: `~/.mu2edaq/current/bin/`, or `~/.mu2edaq/releases/<id>/bin/` when `current`
+is missing or dangles (`ls ~/.mu2edaq/releases`). Never run it from the clone `~/.mu2edaq/bootstrap`: its work tree is
+not verified code. A clone that repair has to re-create is checked out only at the installed commit, and only when
+the installed release's verifier accepts the installed tag (otherwise it is left without a checkout: exit 6, or 4
+for an environment failure).
 
 `uninstall` keeps `~/.mu2edaq/local/`, `secrets.env`, `state/` (trust, history), `backups/`, the clone, the package
 checkouts and the `*.local` files. `--restore latest` restores the legacy files over all backup sets (newest copy of

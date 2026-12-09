@@ -35,9 +35,19 @@ first and then only
 .BR /dev/null ,
 and bounds every external command with
 .B df_timeout
-.RB ( KRB_TIMEOUT ,
-.BR VAULT_TIMEOUT ),
-so it never prompts and never hangs a login.
+.RB ( KRB_TIMEOUT
+for each
+.B kinit
+(a KDC round trip); at most 2 s for the calls that only touch a cache or a
+keytab,
+.BR klist ,
+.B klist \-k
+and
+.BR kdestroy ;
+.B VAULT_TIMEOUT
+for Vault), so it never prompts and never hangs a login: a hung sssd-kcm costs
+about 2 s.
+A cache whose principal cannot be read in time is not destroyed.
 It never writes
 .BR ~/.vault\-token ,
 never runs
@@ -104,7 +114,14 @@ also with
 when
 .B MU2EDAQ_PERSON_TTY
 is set and differs from
-.BR T ,
+.B T
+(or
+.B MU2EDAQ_TTY_SESSION
+names another terminal session than this process's, contract 1.4: devpts
+reuses
+.B /dev/pts
+numbers, so a tmux pane, screen window or VNC xterm can inherit a marker of
+the same name),
 the person variables
 .RB ( MU2EDAQ_PERSON ,
 .BR _SRC ,
@@ -116,12 +133,23 @@ the person variables
 are unset; when
 .B MU2EDAQ_VAULT_TTY
 differs from
-.BR T ,
+.B T
+(or the session differs),
 .BR VAULT_TOKEN ,
 .B BAO_TOKEN
 and
 .B MU2EDAQ_VAULT_TTY
-are unset.
+are unset;
+.B MU2EDAQ_KRB_PREV
+(it can name a person's
+.B \-\-krb
+ticket) is unset unless
+.B MU2EDAQ_KRB_TTY
+is this terminal.
+Without
+.BR /proc ,
+and for markers without a session (an older release), the tty name alone
+decides.
 Variables without the markers are never touched.
 .IP 1. 4
 .BR KRB=off ,
@@ -211,6 +239,12 @@ for a new cache; with them
 and
 .B MU2EDAQ_IDENTITY_CC
 are unset.
+.TP
+Terminal session
+.B MU2EDAQ_TTY_SESSION=<sid>.<leader start time>
+with every tty marker, where
+.B /proc
+tells it.
 .TP
 Person
 .BR MU2EDAQ_PERSON ,

@@ -135,6 +135,17 @@ in bash's command string (the out-of-band switch
 .BR \(ti/.mu2edaq/disable.<shorthost> ;
 a missing or dangling
 .BR current .
+Recovery, in order:
+.BR "ssh \-t acct@host \(aqexec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 bash \-l\(aq" ;
+.B mu2edaq-dotfiles disable
+or
+.BR rollback ;
+.B \(ti/.mu2edaq/current/bin/mu2edaq-dotfiles repair
+(when
+.B current
+is broken, the same tool under
+.BR \(ti/.mu2edaq/releases/<release\-id>/bin/ ;
+never the clone's, whose work tree is not verified code).
 .SS Kerberos and identity
 .BR mu2edaq-session (1)
 runs once per interactive shell: it captures the person from the delegated
@@ -143,7 +154,13 @@ destroys that ticket, and puts the group keytab's ticket in a private cache
 .B FILE:/tmp/krb5cc_<uid>_mu2e_*
 that survives logout (tmux, nohup).
 The person sets the git author and committer of that shell only, bound to its
-tty.
+terminal (the tty and, where
+.B /proc
+tells it, its session).
+A person's own
+.B mu2e\-identity \-\-krb
+ticket is destroyed when the login shell of its terminal exits; the group cache
+never is.
 .BR mu2edaq-identity (1)
 provides
 .BR mu2e\-identity ,
@@ -190,6 +207,19 @@ twins),
 and
 .BR \(ti/.ssh/config.local ,
 never into the managed files.
+A local file must not turn on
+.B set \-e
+or
+.B set \-u
+or use
+.BR ${VAR?} :
+the drivers revert the options only after the file returns, so a failure inside
+it can end every script that sources
+.B \(ti/.bashrc
+or
+.BR \(ti/.profile ;
+.B mu2edaq-dotfiles doctor
+names such files.
 .SH FILES
 .TP
 .B \(ti/.mu2edaq/

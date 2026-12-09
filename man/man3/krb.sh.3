@@ -81,11 +81,13 @@ Print the cache's default principal (MIT
 .BR "Default principal:" ,
 Heimdal
 .BR Principal: ),
-or nothing with status 1.
+or nothing with status 1 (124 when
+.B klist
+got no answer in time; such a cache is never destroyed).
 .B klist
 runs under
-.B df_timeout KRB_TIMEOUT
-with
+.B df_timeout
+with the cache-only bound (KRB_TIMEOUT, at most 2 s) and
 .BR KRB5CCNAME=CCNAME ,
 or with
 .B KRB5CCNAME
@@ -177,7 +179,26 @@ Also (internal, documented in the file)
 .B df_vault_spnego
 (SPNEGO login; the token is parsed without a fork),
 .B df_krb_timeout
-(0 or a non-integer gives 5),
+(sets
+.B df_krb_to
+to KRB_TIMEOUT for
+.BR kinit ,
+0 or a non-integer giving 5;
+.B df_krb_cache_to
+to the bound of the cache- and keytab-only calls
+.BR klist ,
+.B klist \-k
+and
+.BR kdestroy :
+KRB_TIMEOUT, at most 2 s; and
+.B df_vault_to
+to VAULT_TIMEOUT),
+.B df_tty_session
+(this process's terminal session
+.B <sid>.<leader start time>
+from
+.BR /proc ,
+empty without it),
 .BR df_person_vars ,
 .BR df_vault_vars .
 .SH ENVIRONMENT

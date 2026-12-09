@@ -20,7 +20,8 @@ person identity, Kerberos identity and Vault token of one Mu2e DAQ shell
 .B identity
 .RI [ user
 .RB [ \-\-krb ]
-.RB | " \-\-clear" ]
+.RB | " \-\-clear" " | " \-\-logout
+.IR pid ]
 .br
 .B mu2edaq-identity
 .BR \-\-sh | \-\-csh
@@ -47,6 +48,30 @@ Vault token.
 Everything they set is bound to the terminal
 .RB ( IDENTITY_BIND=tty ):
 a shell started on another tty drops it.
+Since contract 1.4 the binding is to the terminal
+.I session
+as well: every tty marker
+.RB ( MU2EDAQ_PERSON_TTY ,
+.BR MU2EDAQ_VAULT_TTY ,
+.BR MU2EDAQ_KRB_TTY )
+comes with
+.B MU2EDAQ_TTY_SESSION=<sid>.<leader start time>
+(from
+.BR /proc ).
+devpts reuses the lowest free
+.B /dev/pts
+number, so a tmux pane, a screen window or a VNC xterm that inherits an old
+environment can get the same tty name as the terminal that set the identity; a
+marker of another session is treated as another terminal, and the new shell
+drops the person, the
+.B \-\-krb
+cache binding,
+.B MU2EDAQ_KRB_PREV
+and the Vault token.
+Without
+.B /proc
+(macOS), and for markers written by an older release, the tty name alone
+decides.
 .PP
 .BR mu2e-identity ,
 .BR mu2e-krb ,
@@ -116,6 +141,16 @@ A cache made by an earlier
 on this tty is destroyed first and
 .B KRB5CCNAME
 goes back to the cache before it.
+A Vault token this machinery obtained
+.RB ( MU2EDAQ_VAULT_TTY
+set) belongs to its person: switching to another
+.I user
+unsets
+.BR VAULT_TOKEN ,
+.B BAO_TOKEN
+and
+.B MU2EDAQ_VAULT_TTY
+(one note); a token the user exported without the marker stays.
 A
 .B GIT_SSH_COMMAND
 of an earlier identity is unset when the new person has no key; a user's own
@@ -151,6 +186,39 @@ goes back to
 else
 .BR MU2EDAQ_KRB_CC ,
 else unset.
+A marked Vault token is dropped as well.
+.TP
+.B identity \-\-logout \fIpid\fP
+Run by the logout drivers
+.RB ( ~/.bash_logout
+through
+.BR init/bash_logout.sh ,
+.B ~/.logout
+through
+.BR init/logout.csh ),
+silently and only when
+.B MU2EDAQ_IDENTITY_CC
+is set, with the exiting shell's pid.
+When
+.I pid
+leads its terminal session (the login shell itself, not a nested shell), the
+.B \-\-krb
+cache bound to this terminal is destroyed, as
+.B \-\-clear
+would: a person's TGT must not outlive the login, since every later user of the
+account could read it.
+Nothing else is touched; the group cache is never destroyed (D18).
+A
+.B \-\-krb
+ticket made in a shell that runs no logout file (a VNC xterm started without
+.BR \-ls )
+survives its shell;
+.B mu2edaq-dotfiles status
+counts such a person cache in
+.B W_STALE_CACHES
+once no process of the account names it, and
+.B mu2edaq-dotfiles doctor \-\-clean\-caches
+removes it (Linux).
 .TP
 .BR identity " [" \(dq\(dq ]
 Same as
@@ -198,6 +266,19 @@ Swap
 .B KRB5CCNAME
 and
 .BR MU2EDAQ_KRB_PREV .
+It refuses, changing nothing (exit 1), when
+.B MU2EDAQ_KRB_PREV
+is not set, when
+.B MU2EDAQ_KRB_TTY
+names another terminal, and when the previous cache holds a person's ticket
+that is not this shell's bound identity (it may be another shifter's
+.B mu2e\-identity \-\-krb
+ticket).
+The login session itself unsets
+.B MU2EDAQ_KRB_PREV
+unless
+.B MU2EDAQ_KRB_TTY
+is this terminal.
 .TP
 .B krb \-\-list
 The caches this shell knows (current, group, previous, identity), with class,
@@ -300,13 +381,24 @@ Knobs:
 .BR VAULT_KV_MOUNT ,
 .BR VAULT_AUTH_PATH ,
 .BR VAULT_TIMEOUT .
+.B KRB_TIMEOUT
+bounds each
+.B kinit
+(default 5 s); calls that only touch a cache or a keytab
+.RB ( klist ,
+.BR "klist \-k" ,
+.BR kdestroy )
+are bounded by at most 2 s.
 Read:
 .BR KRB5CCNAME ,
 .BR MU2EDAQ_KRB_CC ,
+.BR MU2EDAQ_KRB_TTY ,
 .BR MU2EDAQ_KRB_PREV ,
 .BR MU2EDAQ_IDENTITY_CC ,
 .BR MU2EDAQ_PERSON ,
 .BR MU2EDAQ_PERSON_TTY ,
+.BR MU2EDAQ_TTY_SESSION ,
+.BR MU2EDAQ_VAULT_TTY ,
 .BR VAULT_TOKEN ,
 .BR BAO_TOKEN .
 .SH EXIT STATUS

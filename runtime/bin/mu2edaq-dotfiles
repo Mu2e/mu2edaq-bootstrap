@@ -97,7 +97,8 @@ usage: mu2edaq-dotfiles install [OPTIONS]
 Install a signed release (or a dev tree) for this account: lock, verify the tag, stage
 releases/<id>.tmp, render, MANIFEST, smoke-test on this host, back up and adopt legacy files,
 write the stubs atomically, swap ~/.mu2edaq/current, pin trust, history, GC, packages.
-  --version vX.Y.Z        tag to install (default: the highest vX.Y.Z tag in the clone)
+  --version vX.Y.Z        tag to install (default: the newest annotated vX.Y.Z tag of the
+                          clone that verifies; at most 3 candidates)
   --source DIR            take the release from DIR: a git repository with --version, else a
                           tree (an unsigned dev install: needs --allow-unsigned-dev)
   --home DIR              install into DIR instead of $HOME; nothing outside DIR is touched
@@ -120,8 +121,9 @@ EOF
     update)
       cat <<'EOF'
 usage: mu2edaq-dotfiles update [--to vX.Y.Z] [--check] [--from-prompt] [--yes] [--json]
-Fetch the release tags into ~/.mu2edaq/bootstrap and install the newest (or --to) after
-verifying it against the pinned signers. --check only reports (and verifies) the candidate.
+Take the install lock, fetch the release tags into ~/.mu2edaq/bootstrap and install the newest
+annotated tag above the installed one that verifies (or --to), after verifying it against the
+pinned signers. --check only reports (and verifies) the candidate.
 EOF
       ;;
     status)
