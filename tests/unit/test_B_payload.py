@@ -343,20 +343,40 @@ def test_corrupt_tree_is_a_setup_failure(rig):
 
 
 # ------------------------------------------------------------------------------------------------- cleanup and limits
+def _in_group(pgid, args):
+    """True when a process of process group ``pgid`` runs exactly ``args`` (it has exec'd)."""
+    out = subprocess.run(["ps", "-A", "-o", "pgid=,args="], stdout=subprocess.PIPE, universal_newlines=True,
+                         timeout=30).stdout
+    for line in out.splitlines():
+        group, _, cmd = line.strip().partition(" ")
+        if group == str(pgid) and cmd.strip() == args:
+            return True
+    return False
+
+
 @pytest.mark.parametrize("sig,code", [(signal.SIGTERM, 143), (signal.SIGHUP, 129), (signal.SIGINT, 130)])
 @pytest.mark.parametrize("shell", sorted(AVAILABLE))
 def test_signal_removes_the_work_directory(rig, shell, sig, code):
+    """The signal goes to the group only once the account script is inside its "sleep 30" (readiness, not a
+    fixed delay): a signal that arrives while a child is between fork and exec is held as a pending trap
+    flag that exec discards, so that child would run its full 30 s before the payload's trap exits (under
+    load a fixed 0.3 s delay hit that window: A2 hand-off R12)."""
     data = build_payload("probe", nonce=NONCE, accounts=[ME], mode="login", tree_tar=tree_tar(), args=[],
                          script="echo started\nsleep 30\n")
     proc = subprocess.Popen(AVAILABLE[shell] + ["-s"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE, env=rig.env(), start_new_session=True)
     proc.stdin.write(data)
     proc.stdin.close()
-    deadline = time.monotonic() + 20
-    while time.monotonic() < deadline and not any((d / "run.sh").exists() for d in rig.ptmp.iterdir()):
+    deadline = time.monotonic() + 60
+    ready = False
+    while time.monotonic() < deadline and proc.poll() is None:
+        started = any((d / ("out." + ME)).is_file() and b"started" in (d / ("out." + ME)).read_bytes()
+                      for d in rig.ptmp.iterdir() if d.is_dir())
+        if started and _in_group(proc.pid, "sleep 30"):
+            ready = True
+            break
         time.sleep(0.05)
-    time.sleep(0.3)  # let the account script reach its sleep
-    assert list(rig.ptmp.iterdir()), "payload never started"
+    assert ready, "the account script never reached its sleep"
     os.killpg(proc.pid, sig)  # what a closing session or the operator's Ctrl-C delivers to the group
     proc.wait(timeout=20)
     proc.stdout.close()
