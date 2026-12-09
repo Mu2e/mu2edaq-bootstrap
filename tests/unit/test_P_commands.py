@@ -128,3 +128,23 @@ def test_a_session_in_the_same_round_proves_the_host(tmp_path):
     assert run_commands(run, text).returncode == 0
     assert (rdir / "out" / "0001.rc").read_text().strip() == "0"
     assert (rdir / "out" / "0001.throttled").read_text().strip() == "1 0"
+
+
+@pytest.mark.parametrize("accepted", [[], ["mgr.fnal.gov"], ["mgr.fnal.gov", "trk.fnal.gov"]])
+def test_paced_commands_sh_is_lint_clean(tmp_path, accepted):
+    import os
+    import shutil
+
+    shellcheck = shutil.which("shellcheck") or ("/opt/homebrew/bin/shellcheck"
+                                                if os.path.exists("/opt/homebrew/bin/shellcheck") else None)
+    run, _rdir, stored = make_round(tmp_path, [["ssh", "-F", "/r/ssh_config", "u@mgr.fnal.gov", "exec /bin/sh -s"]],
+                                    ["mgr.fnal.gov"])
+    text = render_commands(run, "001-probe", stored, Limits(), "test", pacing=Pacing(backoff=2.5), accepted=accepted)
+    for host in accepted:
+        assert ": >rate/%s.ok" % host in text
+    path = tmp_path / "commands.sh"
+    path.write_text(text)
+    assert subprocess.run(["bash", "-n", str(path)]).returncode == 0
+    if shellcheck:
+        proc = subprocess.run([shellcheck, "-s", "bash", str(path)], capture_output=True, text=True)
+        assert proc.returncode == 0, proc.stdout

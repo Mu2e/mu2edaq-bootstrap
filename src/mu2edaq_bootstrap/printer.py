@@ -634,9 +634,7 @@ fi
 
 _COMMANDS_TAIL = r"""rm -rf "$d/slots" rate/*.lock
 mkdir -p "$d/out" "$d/slots" rate || exit 3
-for h in @ACCEPTED@; do
-    : >"rate/$h.ok"
-done
+@ACCEPTED@
 @GROUPS@
 wait
 : >"$d/out/.complete"
@@ -690,8 +688,10 @@ def render_commands(run_dir: Path, round_name: str, stored: List[Dict[str, Any]]
             .replace("@BACKOFF@", _seconds(pacing.backoff) if pacing else "0")
             .replace("@RETRIES@", str(pacing.retries if pacing else 0)))
     body = _TICKET_CHECK if remote else ""
-    hosts = " ".join(shlex.quote(h) for h in accepted if h and "/" not in h) if pacing else ""
-    return head + body + _COMMANDS_TAIL.replace("@ACCEPTED@", hosts).replace("@GROUPS@", "\n".join(lines))
+    # Hosts that accepted a session in an earlier round: a refusal from them may be the rate limit.
+    marks = "\n".join(": >%s" % shlex.quote("rate/%s.ok" % h) for h in accepted if h and "/" not in h) \
+        if pacing else ""
+    return head + body + _COMMANDS_TAIL.replace("@ACCEPTED@", marks).replace("@GROUPS@", "\n".join(lines))
 
 
 def _seconds(value: float) -> str:
