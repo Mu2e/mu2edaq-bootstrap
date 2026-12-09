@@ -11,8 +11,10 @@ key is never used.
 """
 
 import os
+import re
 import shutil
 import stat
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -72,8 +74,19 @@ def verify(tmp_path, clone, tag, pinned, keyfiles=(), shell=None, home=None, arg
     return a5.run(argv + list(args), env)
 
 
+# Contract 1.4 (OD-4): an environment reason is exit 4, a trust reason exit 6.
+ENV_REASONS = ("timeout", "no-clone", "no-git", "no-gpg", "no-pinned", "no-tag", "no-commit", "gnupg-init")
+
+
+def _ok(stdout):
+    """The fingerprint of an "ok <fpr> <tag object> <commit>" answer (contract 1.4), else the
+    raw output (so a comparison shows it)."""
+    m = re.match(r"^ok ([0-9A-F]{40}|[0-9A-F]{64}) [0-9a-f]{40} [0-9a-f]{40}\n$", stdout)
+    return m.group(1) if m else stdout
+
+
 def assert_reject(res, reason):
-    assert res.returncode == 6, (res.returncode, res.stdout, res.stderr)
+    assert res.returncode == (4 if reason in ENV_REASONS else 6), (res.returncode, res.stdout, res.stderr)
     assert res.stdout == "reject %s\n" % reason, (res.stdout, res.stderr)
     assert "rejected (%s)" % reason in res.stderr
 
@@ -97,7 +110,11 @@ def test_good_tag_is_accepted(tmp_path, rel, keys, shell):
     c = rel.commit("1.1.0", keys=a.pub, fprs=[a.fpr])
     rel.tag("v1.1.0", c, signer=a)
     res = verify(tmp_path, rel.work, "v1.1.0", pinfile(tmp_path, a), shell=shell[1])
-    assert (res.returncode, res.stdout, res.stderr) == (0, "ok %s\n" % a.fpr, "")
+    assert (res.returncode, _ok(res.stdout), res.stderr) == (0, a.fpr, "")
+    # The answer names the objects it verified: the install archives exactly that commit.
+    obj = subprocess.run(["git", "-C", str(rel.work), "rev-parse", "refs/tags/v1.1.0", "v1.1.0^{commit}"],
+                         stdout=subprocess.PIPE, check=True).stdout.decode().split()
+    assert res.stdout.split()[2:] == obj
     assert no_leftovers(tmp_path) == []
 
 
@@ -140,7 +157,7 @@ def test_gnupg_home_is_repaired(tmp_path, rel, keys):
     (gh / "gpg.conf").write_text("auto-key-retrieve\nkeyserver hkps://keys.example.invalid\n")
     (gh / "common.conf").write_text("use-keyboxd\n")
     res = verify(tmp_path, rel.work, "v1.1.0", pinfile(tmp_path, a), home=home)
-    assert (res.returncode, res.stdout) == (0, "ok %s\n" % a.fpr), res.stderr
+    assert (res.returncode, _ok(res.stdout)) == (0, a.fpr), res.stderr
     assert stat.S_IMODE(gh.stat().st_mode) == 0o700
     assert (gh / "gpg.conf").read_text() == GPG_CONF
     assert option_lines(gh / "common.conf") == []
@@ -171,7 +188,7 @@ def test_keys_from_key_files_only(tmp_path, rel, keys):
     rel.tag("v1.1.0", c, signer=a)
     res = verify(tmp_path, rel.work, "v1.1.0", pinfile(tmp_path, a),
                  keyfiles=[tmp_path / "absent.asc", keyfile(tmp_path, a.pub)])
-    assert (res.returncode, res.stdout) == (0, "ok %s\n" % a.fpr), res.stderr
+    assert (res.returncode, _ok(res.stdout)) == (0, a.fpr), res.stderr
 
 
 def test_pinned_list_format(tmp_path, rel, keys):
@@ -184,7 +201,7 @@ def test_pinned_list_format(tmp_path, rel, keys):
     pinned = tmp_path / "pinned.fpr"
     pinned.write_bytes(("# comment\r\nnot-a-fingerprint\r\n%s  # the release key\r\n\r\n" % grouped).encode())
     res = verify(tmp_path, rel.work, "v1.1.0", pinned)
-    assert (res.returncode, res.stdout) == (0, "ok %s\n" % a.fpr), res.stderr
+    assert (res.returncode, _ok(res.stdout)) == (0, a.fpr), res.stderr
 
 
 # ---------------------------------------------------------------------------------------------
@@ -251,7 +268,7 @@ def test_revoked_key_via_key_file(tmp_path, rel, keys):
     c = rel.commit("1.1.0", keys=r.pub)
     rel.tag("v1.1.0", c, signer=r)
     pinned = pinfile(tmp_path, r)
-    assert (verify(tmp_path, rel.work, "v1.1.0", pinned).stdout == "ok %s\n" % r.fpr)
+    assert (_ok(verify(tmp_path, rel.work, "v1.1.0", pinned).stdout) == r.fpr)
     res = verify(tmp_path, rel.work, "v1.1.0", pinned, keyfiles=[keyfile(tmp_path, r.revocation, "rev.asc")])
     assert_reject(res, "revoked-key")
 
@@ -314,7 +331,7 @@ def test_version_without_trailing_newline_is_accepted(tmp_path, rel, keys):
     c = rel.commit(None, keys=a.pub, files={"VERSION": "1.1.0"})
     rel.tag("v1.1.0", c, signer=a)
     res = verify(tmp_path, rel.work, "v1.1.0", pinfile(tmp_path, a))
-    assert (res.returncode, res.stdout) == (0, "ok %s\n" % a.fpr), res.stderr
+    assert (res.returncode, _ok(res.stdout)) == (0, a.fpr), res.stderr
 
 
 def test_no_version_file(tmp_path, rel, keys):
@@ -356,7 +373,7 @@ def test_key_rotation_through_a_pinned_key(tmp_path, rel, keys):
     c2 = rel.commit("1.2.0", keys=a.pub + b.pub, fprs=[a.fpr, b.fpr])
     rel.tag("v1.2.0", c2, signer=b)
     pinned_a = pinfile(tmp_path, a)
-    assert verify(tmp_path, rel.work, "v1.1.0", pinned_a).stdout == "ok %s\n" % a.fpr
+    assert _ok(verify(tmp_path, rel.work, "v1.1.0", pinned_a).stdout) == a.fpr
     # Before the rotation is adopted, B is not trusted, whatever v1.2.0 itself claims.
     assert_reject(verify(tmp_path, rel.work, "v1.2.0", pinned_a), "unpinned")
     # The installer pins v1.1.0's config/release-signers.fpr after activating it (A4); with that
@@ -364,7 +381,7 @@ def test_key_rotation_through_a_pinned_key(tmp_path, rel, keys):
     rotated = tmp_path / "rotated.fpr"
     shutil.copy(str(rel.work / "config" / "release-signers.fpr"), str(rotated))
     res = verify(tmp_path, rel.work, "v1.2.0", rotated)
-    assert (res.returncode, res.stdout) == (0, "ok %s\n" % b.fpr), res.stderr
+    assert (res.returncode, _ok(res.stdout)) == (0, b.fpr), res.stderr
 
 
 def test_candidate_pinned_list_is_never_used(tmp_path, rel, keys):
@@ -450,4 +467,4 @@ def test_command_line(tmp_path, rel, keys):
     rel.tag("v1.1.0", c, signer=a)
     res = a5.run([VERIFY, "--keys=%s" % keyfile(tmp_path, a.pub), "--pinned=%s" % pinfile(tmp_path, a),
                   "--", str(rel.work), "v1.1.0"], a5.helper_env(tmp_path / "h", tmp_path / "shim.log"))
-    assert (res.returncode, res.stdout) == (0, "ok %s\n" % a.fpr), res.stderr
+    assert (res.returncode, _ok(res.stdout)) == (0, a.fpr), res.stderr

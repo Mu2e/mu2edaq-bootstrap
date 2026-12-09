@@ -38,15 +38,20 @@
 #                       KEYFILEs (the installed trust/release-signers.asc, ...) and the tagged
 #                       commit's keys/release-signers.asc are imported into the private keyring
 #                       first; trust comes only from PINNED_FPR_FILE, never from the candidate.
-#                       Prints "ok <primary-key fingerprint>" and returns 0, or prints
-#                       "reject <reason>" and returns 6. Reasons, in the order they are checked:
+#                       Prints "ok <primary-key fingerprint> <tag object> <commit>" and returns
+#                       0: the caller installs exactly that commit (a concurrent fetch may move
+#                       the ref after this returns; contract 1.4). Otherwise prints
+#                       "reject <reason>" and returns 6 for a trust reason, 4 for an
+#                       environment reason (df_trust_reason_is_env; OD-4). Reasons, in the
+#                       order they are checked:
 #                         not-strict-tag no-clone no-git no-gpg no-pinned no-tag lightweight
 #                         bad-tag-object name-mismatch not-a-commit no-commit no-version
 #                         version-mismatch unsigned gnupg-init revoked-key expired-key
 #                         expired-sig bad-sig no-pubkey err-sig verify-failed no-validsig
 #                         unpinned, and timeout from any step.
 #                       Left for the caller: _df_vt_why (the reason), _df_vt_detail (a one-line
-#                       explanation) and _df_vt_fpr (the fingerprint on success).
+#                       explanation), and on success _df_vt_fpr (the fingerprint),
+#                       _df_vt_tagobj and _df_vt_commit (the verified objects).
 #   df_trust_reason_is_env REASON
 #                       Status 0 if a reject reason describes the environment (a timeout, a
 #                       missing tool, clone or pinned list) rather than the tag itself; the update
@@ -477,21 +482,39 @@ df_verify_tag() {
   _df_vt_why=
   _df_vt_detail=
   _df_vt_fpr=
+  _df_vt_tagobj=
+  _df_vt_commit=
   _df_vt_tmp=
   _df_vt_check "$@" || :
   [ -z "$_df_vt_tmp" ] || rm -rf "$_df_vt_tmp"
+  if [ -z "$_df_vt_why" ] && [ -n "$_df_vt_fpr" ]; then
+    _df_vt_tagobj=${_df_vt_oid:-}
+    _df_vt_commit=${_df_vt_obj:-}
+    if ! _df_tr_is_oid "$_df_vt_tagobj" || ! _df_tr_is_oid "$_df_vt_commit"; then
+      _df_vt_why=verify-failed
+      _df_vt_detail="the verified tag object or commit is unknown"
+    fi
+  fi
   unset _df_vt_t _df_vt_out _df_vt_st _df_vt_pins _df_vt_oid _df_vt_obj _df_vt_otype \
     _df_vt_tname _df_vt_sig _df_vt_hdr _df_vt_l _df_vt_k _df_vt_nkeys _df_vt_tmp _df_vt_status \
     _df_vt_vrc _df_vt_nvalid _df_vt_flags _df_vt_unpinned _df_vt_noglob _df_vt_ifs _df_vt_ifsset \
     _df_vt_last _df_vt_clone _df_vt_pin _df_vt_tag
-  # Left for the caller: _df_vt_why and _df_vt_detail (empty on success), _df_vt_fpr.
+  # Left for the caller: _df_vt_why and _df_vt_detail (empty on success), _df_vt_fpr,
+  # _df_vt_tagobj and _df_vt_commit.
   if [ -z "$_df_vt_why" ] && [ -n "$_df_vt_fpr" ]; then
-    printf 'ok %s\n' "$_df_vt_fpr"
+    printf 'ok %s %s %s\n' "$_df_vt_fpr" "$_df_vt_tagobj" "$_df_vt_commit"
     return 0
   fi
   _df_vt_fpr=
+  _df_vt_tagobj=
+  _df_vt_commit=
   [ -n "$_df_vt_why" ] || _df_vt_why=verify-failed
   printf 'reject %s\n' "$_df_vt_why"
+  # OD-4: exit 6 is a security finding; an environment reason (timeout, a missing tool, clone,
+  # pinned list, tag or commit) is a precondition failure.
+  if df_trust_reason_is_env "$_df_vt_why"; then
+    return 4
+  fi
   return 6
 }
 

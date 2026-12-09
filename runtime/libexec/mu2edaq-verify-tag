@@ -8,8 +8,10 @@
 # header equals the ref name; VERSION of the tagged commit equals the tag; git verify-tag --raw
 # with the private GNUPGHOME succeeds with a VALIDSIG and none of EXPKEYSIG, REVKEYSIG, EXPSIG,
 # BADSIG, ERRSIG, NO_PUBKEY; the primary-key fingerprint is in the pinned list FILE).
-# stdout: "ok <fingerprint>" (exit 0) or "reject <reason>" (exit 6); a one-line explanation of a
-# rejection goes to stderr. Exit 2 on usage errors. POSIX sh; the work is lib/trust.sh
+# stdout: "ok <fingerprint> <tag object> <commit>" (exit 0; the caller installs exactly that
+# commit), or "reject <reason>": exit 6 for a trust reason, exit 4 for an environment reason
+# (timeout no-clone no-git no-gpg no-pinned no-tag no-commit gnupg-init; OD-4, contract 1.4). A
+# one-line explanation of a rejection goes to stderr. Exit 2 on usage errors. POSIX sh; the work is lib/trust.sh
 # df_verify_tag. Environment: DF_HOME (home whose .mu2edaq/gnupg is used, default $HOME; --home
 # wins), DF_TRUST_TIMEOUT (seconds per git or gpg call, default 20), DF_VERBOSE.
 
@@ -37,7 +39,9 @@ Options:
   -h, --help      this text
   --version       print the version
 
-Output: "ok <fingerprint>" and exit 0, or "reject <reason>" and exit 6. Exit 2: usage.
+Output: "ok <fingerprint> <tag object> <commit>" and exit 0, or "reject <reason>" and exit 6
+(the tag fails a trust rule) or 4 (the environment: timeout, no clone, git, gpg, pinned list,
+tag or commit). Exit 2: usage.
 Environment: DF_TRUST_TIMEOUT (seconds per git or gpg call, default 20), DF_VERBOSE.
 USAGE
 }
@@ -133,6 +137,7 @@ _rc=$?
 if [ "$_rc" -ne 0 ]; then
   printf '%s: %s: rejected (%s): %s\n' "$_me" "$_tag" "${_df_vt_why:-verify-failed}" \
     "${_df_vt_detail:-verification failed}" >&2
+  [ "$_rc" -eq 4 ] && exit 4
   exit 6
 fi
 exit 0

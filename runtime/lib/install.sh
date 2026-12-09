@@ -589,16 +589,28 @@ df_build_pinned() {
   [ -s "$df_pinned" ]
 }
 
-# df_verify CLONE TAG: verify TAG with the verifier of the running runtime
-# ($RT/libexec/mu2edaq-verify-tag, A5). Sets df_signer and df_commit; dies 6 on rejection.
-df_verify() {
+# df_verify_try CLONE TAG: verify TAG with the verifier of the running runtime
+# ($RT/libexec/mu2edaq-verify-tag, A5). On success sets df_signer, df_commit and df_tagobj to
+# what the verifier verified (the install archives exactly that commit: a concurrent "update"
+# or deploy transport may force-fetch the tag ref meanwhile) and returns 0. Otherwise sets
+# df_vf_err and returns 6 for a trust failure or 4 for an environment failure (timeout, no gpg,
+# clone, pinned list, tag or commit: contract 1.4, OD-4).
+df_verify_try() {
   _df_vf_clone=$1
   _df_vf_tag=$2
+  df_vf_err=
   _df_vf_bin=$df_rt/libexec/mu2edaq-verify-tag
-  [ -f "$_df_vf_bin" ] || df_die 4 "verifier missing: $_df_vf_bin"
-  command -v gpg >/dev/null 2>&1 || df_die 4 "gpg is missing: signed tags cannot be verified"
+  if [ ! -f "$_df_vf_bin" ]; then
+    df_vf_err="verifier missing: $_df_vf_bin"
+    return 4
+  fi
+  if ! command -v gpg >/dev/null 2>&1; then
+    df_vf_err="gpg is missing: signed tags cannot be verified"
+    return 4
+  fi
   if ! df_build_pinned; then
-    df_die 6 "no pinned release signers: a first install needs --trust-fingerprint FPR"
+    df_vf_err="no pinned release signers: a first install needs --trust-fingerprint FPR"
+    return 6
   fi
   set -- "$_df_vf_clone" "$_df_vf_tag" --pinned "$df_pinned"
   for _df_vf_k in "$df_cur/trust/release-signers.asc" "$df_state/trust-pinned/release-signers.asc"; do
@@ -623,17 +635,62 @@ df_verify() {
   _df_vf_line=${_df_vf_out%%"$df_nl"*}
   case $_df_vf_rc:$_df_vf_line in
     0:'ok '*)
-      df_signer=$(printf '%s' "${_df_vf_line#ok }" | tr 'abcdef' 'ABCDEF')
-      df_is_fpr "$df_signer" || df_die 6 "verifier printed no fingerprint: $_df_vf_line"
-      grep -qx "$df_signer" "$df_pinned" || df_die 6 "signer $df_signer is not pinned"
+      IFS=' ' read -r _df_vf_f _df_vf_o _df_vf_c _df_vf_x <<EOF
+${_df_vf_line#ok }
+EOF
+      df_signer=$(printf '%s' "$_df_vf_f" | tr 'abcdef' 'ABCDEF')
+      if ! df_is_fpr "$df_signer"; then
+        df_vf_err="verifier printed no fingerprint: $_df_vf_line"
+        return 6
+      fi
+      if ! grep -qx "$df_signer" "$df_pinned"; then
+        df_vf_err="signer $df_signer is not pinned"
+        return 6
+      fi
+      if ! printf '%s\n' "$_df_vf_o" | grep -Eqx '[0-9a-f]{40}([0-9a-f]{24})?' ||
+        ! printf '%s\n' "$_df_vf_c" | grep -Eqx '[0-9a-f]{40}([0-9a-f]{24})?'; then
+        df_vf_err="verifier did not name the verified tag object and commit: $_df_vf_line"
+        return 6
+      fi
+      df_tagobj=$_df_vf_o
+      df_commit=$_df_vf_c
       ;;
-    6:'reject '*) df_die 6 "tag $_df_vf_tag rejected: ${_df_vf_line#reject }" ;;
-    *) df_die 6 "verification of $_df_vf_tag failed (verifier exit $_df_vf_rc): ${_df_vf_line:-no output}" ;;
+    6:'reject '*)
+      df_vf_err="tag $_df_vf_tag rejected: ${_df_vf_line#reject }"
+      return 6
+      ;;
+    4:'reject '*)
+      df_vf_err="cannot verify $_df_vf_tag: ${_df_vf_line#reject } (an environment failure, not a rejection)"
+      return 4
+      ;;
+    124:*)
+      df_vf_err="verification of $_df_vf_tag timed out after 180 s"
+      return 4
+      ;;
+    *)
+      df_vf_err="verification of $_df_vf_tag failed (verifier exit $_df_vf_rc): ${_df_vf_line:-no output}"
+      return 6
+      ;;
   esac
-  df_commit=$(df_git -C "$_df_vf_clone" rev-parse -q --verify "$_df_vf_tag^{commit}" 2>/dev/null) ||
-    df_die 6 "cannot resolve $_df_vf_tag"
   df_verified=1
   df_say "$_df_vf_tag verified (signer $df_signer)"
+  return 0
+}
+
+# df_verify CLONE TAG: df_verify_try or die with its status (6 trust, 4 environment).
+df_verify() {
+  _df_vy_rc=0
+  df_verify_try "$1" "$2" || _df_vy_rc=$?
+  [ "$_df_vy_rc" -eq 0 ] || df_die "$_df_vy_rc" "$df_vf_err"
+}
+
+# df_verify_unmoved CLONE TAG: after the release was taken from df_commit, refs/tags/TAG must
+# still name the verified tag object; a tag that moved during the verification (another
+# process force-fetched a replaced tag) stops the install (exit 6).
+df_verify_unmoved() {
+  _df_vu=$(df_git -C "$1" rev-parse -q --verify "refs/tags/$2" 2>/dev/null) || _df_vu=
+  [ "$_df_vu" = "$df_tagobj" ] ||
+    df_die 6 "refs/tags/$2 changed during the verification (${df_tagobj:-?} -> ${_df_vu:-none}): nothing installed"
 }
 
 # df_extract_commit CLONE COMMIT DEST: unpack the release paths of COMMIT into DEST.
@@ -721,6 +778,7 @@ df_resolve_source() {
   fi
   df_verify "$df_clone" "$df_version"
   df_extract_commit "$df_clone" "$df_commit" "$df_tmp/src" || df_die 4 "cannot unpack $df_version from $df_clone"
+  df_verify_unmoved "$df_clone" "$df_version"
   df_src=$df_tmp/src
   _df_rs_v=$(cat "$df_src/VERSION" 2>/dev/null) || _df_rs_v=
   _df_rs_v=${_df_rs_v%%[[:space:]]*}
@@ -2003,6 +2061,19 @@ df_cmd_update() {
   df_current_state
   df_installed_read "$df_cur/INSTALLED.sh" || :
   df_up_installed=${df_iv_VERSION:-}
+  # install.lock before the fetch: a forced fetch moves tag refs, which another process may be
+  # verifying right now (the lock serialises every reader and writer of the clone's tags).
+  DF_LOCK_PERSON=$df_person
+  DF_LOCK_VERSION=${opt_to:--}
+  DF_LOCK_CMD="$df_prog update"
+  [ "${opt_check:-0}" = 1 ] && DF_LOCK_CMD="$df_prog update --check"
+  _df_cu_rc=0
+  df_lock_acquire install 0 || _df_cu_rc=$?
+  case $_df_cu_rc in
+    0) df_lock_held=1 ;;
+    3) df_die 3 "another install holds the lock: $(df_lock_state install)" ;;
+    *) df_die 4 "cannot take the install lock (status $_df_cu_rc)" ;;
+  esac
   df_say "fetching release tags"
   df_git_net 60 -C "$df_clone" fetch -q --no-recurse-submodules --force origin '+refs/tags/v*:refs/tags/v*' \
     </dev/null 3>&- || df_die 5 "cannot fetch tags from the clone's origin"
@@ -2032,16 +2103,6 @@ df_cmd_update() {
     exit 0
   fi
   if [ "${opt_check:-0}" = 1 ]; then
-    DF_LOCK_PERSON=$df_person
-    DF_LOCK_VERSION=$df_up_candidate
-    DF_LOCK_CMD="$df_prog update --check"
-    _df_cu_rc=0
-    df_lock_acquire install 0 || _df_cu_rc=$?
-    case $_df_cu_rc in
-      0) df_lock_held=1 ;;
-      3) df_die 3 "another install holds the lock: $(df_lock_state install)" ;;
-      *) df_die 4 "cannot take the install lock (status $_df_cu_rc)" ;;
-    esac
     df_verify "$df_clone" "$df_up_candidate"
     if [ "$df_json" = 1 ]; then
       df_update_result 0 >&3

@@ -2,12 +2,15 @@
 # Test fixture of stream A4: an ACCEPTING stand-in for A5's runtime/libexec/mu2edaq-verify-tag.
 #
 # Contract (INTERFACES 7, 11): mu2edaq-verify-tag CLONE TAG --pinned FILE [--keys FILE]...
-# prints "ok <fpr>" and exits 0, or prints "reject <reason>" and exits 6. Usage errors exit 2.
+# prints "ok <fpr> <tag object> <commit>" and exits 0 (contract 1.4), or prints "reject <reason>"
+# and exits 6 (4 for an environment reason, which this stub never finds). Usage errors exit 2.
 #
 # This stub applies rules 1 (strict vX.Y.Z), 2 (annotated tag, tag header = ref name), 3
 # (VERSION = tag without v) and 5 (the signer is in the pinned list) with git; rule 4 (the GPG
 # signature) is replaced by a fixed signer: $STUB_SIGNER_FPR (default 0123...4567).
-# Test controls: STUB_VERIFY_LOG (append "argv: ..." lines), STUB_VERIFY_SLEEP (seconds).
+# Test controls: STUB_VERIFY_LOG (append "argv: ..." lines), STUB_VERIFY_SLEEP (seconds),
+# STUB_VERIFY_HOOK (sh code run after the objects were resolved, before the answer: a
+# concurrent process moving the tag ref inside the verification window).
 if [ -n "${STUB_VERIFY_LOG:-}" ]; then
   {
     printf 'argv:'
@@ -43,5 +46,8 @@ name=$(git -C "$clone" cat-file tag "refs/tags/$tag" 2>/dev/null | sed -n 's/^ta
 version=$(git -C "$clone" show "$tag^{commit}:VERSION" 2>/dev/null | head -n 1)
 [ "v$version" = "$tag" ] || { echo "reject version-mismatch"; exit 6; }
 grep -qx "$fpr" "$pinned" || { echo "reject unpinned"; exit 6; }
-echo "ok $fpr"
+obj=$(git -C "$clone" rev-parse -q --verify "refs/tags/$tag" 2>/dev/null)
+commit=$(git -C "$clone" rev-parse -q --verify "refs/tags/$tag^{commit}" 2>/dev/null)
+if [ -n "${STUB_VERIFY_HOOK:-}" ]; then sh -c "$STUB_VERIFY_HOOK"; fi
+echo "ok $fpr $obj $commit"
 exit 0

@@ -273,8 +273,12 @@ while IFS=' ' read -r _c_tag _c_obj _c_commit; do
     "$_state/trust-pinned/release-signers.asc")
   case $_verdict in
     'ok '*)
-      df_log info "$_c_tag verified (${_verdict#ok })"
-      _write ok-verified "$_c_tag" "$_f_obj" "$_f_commit" ;;
+      # The verifier names the objects it verified; those are what an install of this tag gets.
+      IFS=' ' read -r _v_fpr _v_obj _v_commit <<EOF2
+${_verdict#ok }
+EOF2
+      df_log info "$_c_tag verified ($_v_fpr)"
+      _write ok-verified "$_c_tag" "${_v_obj:-$_f_obj}" "${_v_commit:-$_f_commit}" ;;
     'reject '*)
       _why=${_verdict#reject }
       if df_trust_reason_is_env "$_why"; then
