@@ -221,3 +221,78 @@ def test_an_upgrade_killed_at_trust_pins_the_rotated_list_on_rerun(tmp_path):
     r = h.install(home, tmp_path, version="v0.9.1")
     assert r.rc == 0, r
     assert h.OTHER_FPR in (h.mu(home) / "state" / "trust-pinned" / "signers.fpr").read_text()
+
+
+# BS-004 (mega-review, docs/package.yaml) --------------------------------------------------------
+# state/trust-pinned missing or empty: every update check ends as error:no-pinned and status says
+# E_TRUST. On an account whose release is already the newest the way out is an identical reinstall
+# with an out-of-band --trust-fingerprint (INTERFACES 11, OD-1); it takes the no-op path, which
+# must still pin, by the rule of an activation: the verified signer is pinned (here through the
+# flag), so the release's own trust/ list becomes the pinned list.
+
+def _damage_trust(pinned, damage):
+    if damage == "missing":
+        shutil.rmtree(str(pinned))
+    elif damage == "no-files":
+        for name in ("signers.fpr", "release-signers.asc"):
+            if (pinned / name).exists():
+                (pinned / name).unlink()
+    elif damage == "empty-file":
+        (pinned / "signers.fpr").write_text("")
+    else:
+        (pinned / "signers.fpr").write_text("# a list without a fingerprint\n")
+
+
+@pytest.mark.parametrize("damage", ["missing", "no-files", "empty-file", "comments-only"])
+@pytest.mark.parametrize("tool", ["clone", "current"])
+def test_an_identical_reinstall_repins_a_missing_or_empty_trust_list(damage, tool, tmp_path):
+    repo = h.Repo(tmp_path / "repo")
+    repo.release("0.9.0")
+    home = _home(tmp_path, repo)
+    first = h.install(home, tmp_path)
+    assert first.rc == 0 and first.json["trust_pinned_updated"] is True, first
+    state = h.mu(home) / "state"
+    pinned = state / "trust-pinned"
+    want = {name: (pinned / name).read_bytes() for name in ("signers.fpr", "release-signers.asc")}
+    history = (state / "history.log").read_text()
+    _damage_trust(pinned, damage)
+    script = None if tool == "clone" else h.mu(home) / "current" / "bin" / "mu2edaq-dotfiles"
+    r = h.install(home, tmp_path, script=script)
+    assert r.rc == 0, r
+    assert r.json["changed"] is False and r.json["release_id"] == first.json["release_id"], r.json
+    assert r.json["trust_pinned_updated"] is True and "--trust-fingerprint" in r.json["pinned_from"], r.json
+    assert {name: (pinned / name).read_bytes() for name in want} == want
+    assert h.mode(pinned) & 0o777 == 0o750
+    # Still a no-op: no new release, no backup, no history line (one names this release already).
+    assert h.release_dirs(home) == [first.json["release_id"]] and (state / "history.log").read_text() == history
+    st = h.run_df(home, ["status", "--json", "--no-network"], tmp_path, script=script)
+    assert st.json["trust"]["pinned"] == [h.TEST_FPR], st
+    assert "E_TRUST" not in [i["code"] for i in st.json["issues"]], st.json["issues"]
+
+
+def test_an_identical_reinstall_without_a_fingerprint_cannot_pin(tmp_path):
+    """Nothing in the home vouches for a signer once trust-pinned is gone (the installed release's
+    own list is the candidate's kind of data): the reinstall needs --trust-fingerprint, and
+    without it changes nothing."""
+    repo = h.Repo(tmp_path / "repo")
+    repo.release("0.9.0")
+    home = _home(tmp_path, repo)
+    assert h.install(home, tmp_path).rc == 0
+    pinned = h.mu(home) / "state" / "trust-pinned"
+    shutil.rmtree(str(pinned))
+    before = h.snapshot(home)
+    r = h.run_df(home, ["install", "--version", "v0.9.0", "--json", "--no-packages"], tmp_path)
+    assert r.rc == 6 and "no pinned release signers" in r.json["error"], r
+    assert not pinned.exists() and h.snapshot(home) == before
+
+
+def test_an_intact_trust_list_is_left_alone_by_an_identical_reinstall(tmp_path):
+    repo = h.Repo(tmp_path / "repo")
+    repo.release("0.9.0")
+    home = _home(tmp_path, repo)
+    assert h.install(home, tmp_path).rc == 0
+    signers = h.mu(home) / "state" / "trust-pinned" / "signers.fpr"
+    before = (signers.read_bytes(), signers.stat().st_mtime_ns)
+    r = h.install(home, tmp_path)
+    assert r.rc == 0 and r.json["changed"] is False and r.json["trust_pinned_updated"] is False, r
+    assert (signers.read_bytes(), signers.stat().st_mtime_ns) == before

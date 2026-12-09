@@ -467,25 +467,23 @@ rm ~/.mu2edaq/state/update-snooze                # ask again at the next login
   another host: it clears when a check runs on that host), `no-clone` (`mu2edaq-dotfiles repair` re-clones),
   `no-git`, `no-gpg`, `bad-remote` (`UPDATE_REMOTE`), `state`, `verify`.
 - **`error:no-pinned`**: `~/.mu2edaq/state/trust-pinned/signers.fpr` is missing or empty, so nothing can be
-  verified. Causes: a development install (it never pins), a deleted state directory, an install whose release
-  carried no trust list. Clear it with a signed install that pins:
+  verified. Causes: a development install (it never pins), a deleted state directory, an install killed between its
+  `current` swap and its trust step, an install whose release carried no trust list. Clear it with a signed install
+  that pins, after checking the fingerprint out of band. The installed version works too: an identical reinstall is
+  a no-op (no new release, no backup, no history line) that still pins a missing or empty list (contract 1.5,
+  BS-004):
 
   ```sh
   # [account] FPR checked against config/release-signers.fpr of your own checkout
-  mu2edaq-dotfiles install --version vX.Y.Z --trust-fingerprint "$FPR"     # vX.Y.Z newer than the installed one
-  ```
-
-  When the installed release is already the newest (an identical reinstall is a no-op and does not re-pin), copy
-  the current signed release's trust files, which is exactly what the install's trust step does, after comparing
-  the fingerprint:
-
-  ```sh
-  # [account]
-  grep -v '^#' ~/.mu2edaq/current/trust/signers.fpr       # must equal config/release-signers.fpr of your checkout
-  mkdir -p ~/.mu2edaq/state/trust-pinned && chmod 750 ~/.mu2edaq/state/trust-pinned
-  cp ~/.mu2edaq/current/trust/signers.fpr ~/.mu2edaq/current/trust/release-signers.asc ~/.mu2edaq/state/trust-pinned/
+  mu2edaq-dotfiles install --version vX.Y.Z --trust-fingerprint "$FPR"     # the installed vX.Y.Z, or a newer one
   ~/.mu2edaq/current/libexec/mu2edaq-update-check --force && cat ~/.mu2edaq/state/latest
   ```
+
+  The pin follows the rule of every activation (INTERFACES 11): the release's own `trust/` list becomes the pinned
+  list only because the tag verified with a signer `--trust-fingerprint` pinned. Without the flag nothing in the home
+  vouches for a signer, and the install stops with exit 6 "no pinned release signers", changing nothing. The
+  reinstall replaces the manual copy of `~/.mu2edaq/current/trust/` that this section described before 1.5: it
+  re-verifies the tag against the fingerprint you checked instead of trusting the files in the home.
 
 ### 3.5 Local changes: where they go [account]
 
