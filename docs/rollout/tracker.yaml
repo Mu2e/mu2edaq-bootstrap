@@ -64,11 +64,13 @@ phases:
   - id: P2
     name: Parallel implementation (workflow streams)
     status: in-progress
-    summary: "Phase 1 merged 2026-12-08 (A0, B, E, T into bootstrap main; G1, K, L released; H held). Phase 2 next: A1-A6, C, D, then F and R."
+    summary: "Phase 1 and Phase 2 merged 2026-12-08 (all eight runtime/fleet streams; bootstrap main 095da23). Phase 3a running: X end-to-end integration and K2 contract 1.3; then R review and F docs."
     details:
       - "Each stream works in its own worktree and branch; the merge captain rebases, runs the full tests, merges --ff-only, pushes and bumps the pointer."
       - "R (independent review per changed repo, then a fix pass) closes the phase."
       - "Phase 1 integration: 34 signed commits rebased onto bootstrap main; df_timeout fallback timer leak fixed (63f9167); contract 1.1 folds in the hand-offs."
+      - "Phase 2: six streams were cut off by an account usage limit at 16:20 and resumed by continuation agents; integration fixes: harness ssh-fragment parsing, JSON nulls, EL bash/tcsh parity baseline, A5 test vs .gitconfig.local; contract 1.2."
+      - "GitHub CI: actions pinned by SHA (Mu2e org policy); EL container jobs green; ubuntu/macOS runner jobs being fixed in X (includes a real defect: gh --version writes ~/.config/gh/device-id during read-only probes)."
       - "mu2edaq-kerberos v1.3.0 is held on origin/feat/openbao-mgr01: power-recovery mints tickets through the sibling checkout, so v1.3.0 must wait for the openbao setup and keytab migration (U1, U2)."
   - id: P3
     name: G0 gate and signed v0.9.0
@@ -138,42 +140,42 @@ streams:
     repo: mu2edaq-bootstrap
     worktree: null
     branch: null
-    status: pending
+    status: done
     depends_on: [A0]
   - id: A2
     name: "csh/tcsh parity (stubs, drivers, csh.d, parity tests)"
     repo: mu2edaq-bootstrap
     worktree: null
     branch: null
-    status: pending
+    status: done
     depends_on: [A0, A1]
   - id: A3
     name: "Session helpers (session, identity, secrets, dotenv, krb.sh)"
     repo: mu2edaq-bootstrap
     worktree: null
     branch: null
-    status: pending
+    status: done
     depends_on: [A0]
   - id: A4
     name: "Lifecycle (mu2edaq-dotfiles CLI, manifest, locks, releases, adoption, rollback, packages)"
     repo: mu2edaq-bootstrap
     worktree: null
     branch: null
-    status: pending
+    status: done
     depends_on: [A0]
   - id: A5
     name: "Trust and updates (tail, integrity, update-check, verify-tag, gnupg)"
     repo: mu2edaq-bootstrap
     worktree: null
     branch: null
-    status: pending
+    status: done
     depends_on: [A0]
   - id: A6
     name: "ssh and git (ssh/config.d, ssh-expectations, gitconfig.in, gh-credential)"
     repo: mu2edaq-bootstrap
     worktree: null
     branch: null
-    status: pending
+    status: done
     depends_on: [A0]
   - id: B
     name: "Fleet core (settings, inventory, versions, sshcmd, classify, payload, executor, access)"
@@ -187,14 +189,14 @@ streams:
     repo: mu2edaq-bootstrap
     worktree: null
     branch: null
-    status: pending
+    status: done
     depends_on: [B, E]
   - id: D
     name: "Report (collect, rules, renderers, schema)"
     repo: mu2edaq-bootstrap
     worktree: null
     branch: null
-    status: pending
+    status: done
     depends_on: [B, E]
   - id: E
     name: "Test harness (fakes, pty helpers, almalinux 9/10 container runner, CI)"
@@ -289,29 +291,29 @@ tests:
   - group: H
     name: Hermetic (CI; macOS bash 3.2 subset plus almalinux:9 and almalinux:10 containers)
     items:
-      - {id: H-01, covers: settings precedence, status: pending}
-      - {id: H-02, covers: "inventory: 75 entries -> 69 hosts", status: pending}
-      - {id: H-03, covers: host classes, status: pending}
-      - {id: H-04, covers: strict v-tags, status: pending}
-      - {id: H-05, covers: ssh argv and config, status: pending}
-      - {id: H-06, covers: failure classifier, status: pending}
-      - {id: H-07, covers: "payload under dash, bash --posix and tcsh-exec, with noisy rc files", status: pending}
-      - {id: H-08, covers: domains, status: pending}
-      - {id: H-09, covers: concurrency caps, status: pending}
-      - {id: H-10, covers: "deploy converges, and is a no-op on a second run", status: pending}
-      - {id: H-11, covers: root fallback, status: pending}
-      - {id: H-12, covers: drift policies, status: pending}
-      - {id: H-13, covers: rollback, status: pending}
-      - {id: H-14, covers: print/ingest equivalence, status: pending}
-      - {id: H-15, covers: "report rules, golden outputs, HTML without external URLs, schema", status: pending}
-      - {id: H-16, covers: report is read-only, status: pending}
-      - {id: H-17, covers: no principals or secrets in output, status: pending}
+      - {id: H-01, covers: settings precedence, status: pass}
+      - {id: H-02, covers: "inventory: 75 entries -> 69 hosts", status: pass}
+      - {id: H-03, covers: host classes, status: pass}
+      - {id: H-04, covers: strict v-tags, status: pass}
+      - {id: H-05, covers: ssh argv and config, status: pass}
+      - {id: H-06, covers: failure classifier, status: pass}
+      - {id: H-07, covers: "payload under dash, bash --posix and tcsh-exec, with noisy rc files", status: pass}
+      - {id: H-08, covers: domains, status: pass}
+      - {id: H-09, covers: concurrency caps, status: pass}
+      - {id: H-10, covers: "deploy converges, and is a no-op on a second run", status: pass}
+      - {id: H-11, covers: root fallback, status: pass}
+      - {id: H-12, covers: drift policies, status: pass}
+      - {id: H-13, covers: rollback, status: pass}
+      - {id: H-14, covers: print/ingest equivalence, status: pass}
+      - {id: H-15, covers: "report rules, golden outputs, HTML without external URLs, schema", status: pass}
+      - {id: H-16, covers: report is read-only, status: pass}
+      - {id: H-17, covers: no principals or secrets in output, status: pass}
       - {id: H-18, covers: man pages and docs, status: pending}
       - {id: H-19, covers: CMake/ctest, status: pending}
-      - {id: H-20, covers: "Python 3.9, stdlib + yaml only", status: pending}
-      - {id: H-21, covers: shellcheck, status: pending}
-      - {id: H-22, covers: runtime contract (DESIGN B.14), status: pending}
-      - {id: H-23, covers: H-07 and H-22 inside the almalinux:9 and almalinux:10 containers, status: pending}
+      - {id: H-20, covers: "Python 3.9, stdlib + yaml only", status: pass}
+      - {id: H-21, covers: shellcheck, status: pass}
+      - {id: H-22, covers: runtime contract (DESIGN B.14), status: partial}
+      - {id: H-23, covers: H-07 and H-22 inside the almalinux:9 and almalinux:10 containers, status: pass}
   - group: S
     name: Live sandbox (each run checks zero writes to the real home)
     items:
@@ -471,12 +473,17 @@ ledger:
       - {sha: "768d56c", date: "2026-12-08", phase: P1, subject: "INTERFACES: foundation stream A0 owns the shared libs and config renderer"}
       - {sha: "fb99a37", date: "2026-12-08", phase: P2, subject: "Phase 1 merged: A0 foundation, E harness, B fleet core, T tracker (34 signed commits)"}
       - {sha: "63f9167", date: "2026-12-08", phase: P2, subject: "lib/common.sh: df_timeout fallback kills its timer with KILL"}
+      - {sha: "cb69db3", date: "2026-12-08", phase: P2, subject: "ci: pin actions to full commit SHAs (Mu2e org policy)"}
+      - {sha: "9256048", date: "2026-12-08", phase: P2, subject: "Phase 2: A6 ssh/git and D report merged; contract 1.2"}
+      - {sha: "9c76735", date: "2026-12-08", phase: P2, subject: "Phase 2: A1, A2, A3, A5 runtime and C deploy merged"}
+      - {sha: "095da23", date: "2026-12-08", phase: P2, subject: "Phase 2 complete: A4 installer CLI merged"}
   - repo: mu2edaq-shifter-tools
     commits:
       - {sha: "e83d612", date: "2026-12-08", phase: P2, subject: "1.2.0: install-commands.sh, keyed ~/.mu2edaq/env writes (tag t01.02.00)"}
   - repo: mu2edaq-cluster-tools
     commits:
       - {sha: "1063921", date: "2026-12-08", phase: P2, subject: "1.1.1: MC1 gateways, Farm MC1 proxy_user (tag t01.01.01)"}
+      - {sha: "6f97ffe", date: "2026-12-08", phase: P2, subject: "CI: actions pinned by SHA, ubuntu-24.04 runner; CI green again (was failing at startup since 2026-11-23)"}
   - repo: mu2edaq-controlroom-setup
     commits:
       - {sha: "0deed83", date: "2026-12-08", phase: P2, subject: "Deprecation note; install-controlroom.sh respects mu2edaq-bootstrap stubs"}

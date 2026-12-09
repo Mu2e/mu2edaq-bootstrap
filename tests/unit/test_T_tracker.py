@@ -145,7 +145,7 @@ def test_required_content(data):
     assert all(decisions[d]["status"] == "confirmed" for d in decisions if d not in ("D22", "D23"))
 
 
-def test_test_matrix_complete_and_pending(data):
+def test_test_matrix_complete_and_valid(data):
     ids = [it["id"] for g in data["tests"] for it in g["items"]]
     for i in range(1, 24):
         assert "H-%02d" % i in ids
@@ -154,7 +154,11 @@ def test_test_matrix_complete_and_pending(data):
     for i in range(1, 7):
         assert "C-%02d" % i in ids
     assert any(i.startswith("F-W") for i in ids) and "F-VNC" in ids
-    assert {it["status"] for g in data["tests"] for it in g["items"]} == {"pending"}
+    # Statuses advance as the project runs (the captain updates them at each merge): only the
+    # vocabulary is fixed. Live (S), canary (C) and fleet (F) tests cannot have passed before
+    # the hermetic gate G0.
+    statuses = {it["id"]: it["status"] for g in data["tests"] for it in g["items"]}
+    assert set(statuses.values()) <= set(rt.STATUS_TONES), statuses
 
 
 def test_os_tools_known_facts(data):
