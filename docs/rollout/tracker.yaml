@@ -97,7 +97,7 @@ gates:
       CI green (H-01..H-23); shellcheck and mandoc clean; runtime contract tests pass. Then the signed tag v0.9.0.
   - id: G1
     phase: P4
-    status: done
+    status: pending
     criteria: >-
       Baseline report (S-09) reviewed: domain map, root-needed targets, blockers (root-owned homes via Ansible
       fix_home_ownership), automation that commits as a group account, legacy hand edits listed for adoption.
@@ -217,7 +217,7 @@ streams:
     repo: mu2edaq-shifter-tools
     worktree: "wt/shifter-tools-install-commands"
     branch: "feat/install-commands"
-    status: in-progress
+    status: done
     depends_on: []
   - id: G2
     name: "shifter-tools v2.0.0 (remove login/, install-login.sh, get_krb_*, set_git_env)"
