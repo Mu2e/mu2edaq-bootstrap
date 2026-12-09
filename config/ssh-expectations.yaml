@@ -1,7 +1,8 @@
 # What the managed ssh configuration must do, per ssh class (INTERFACES 13; stream A6).
 #
 # Each row is {class, dest, expect: {keyword: value}}:
-#   class   an ssh class: column 3 of runtime/generated/hostclass.tsv (mc2, mc1, gateway, teststand)
+#   class   an ssh class: column 3 of runtime/generated/hostclass.tsv (mc2, mc1, gateway, teststand),
+#           never a host class (mu2egateway* is host class gateway with ssh class mc2)
 #   dest    the host name given to ssh (lower case; short names and FQDNs behave differently)
 #   expect  lower-case keywords as "ssh -G" prints them, with the value it must print:
 #             user, hostname, port, proxyjump, gssapiauthentication, gssapidelegatecredentials,
@@ -21,7 +22,8 @@
 # class's concatenated fragments, alone and through ~/.ssh/config, and requires that every Host
 # block of every class is exercised here. Values are quoted: YAML would read yes/no as booleans.
 expectations:
-  # ---- mc2: mu2e-mgr-01 and the MC-2 hosts on its NFS home ---------------------------------------
+  # ---- mc2: mu2e-mgr-01, the MC-2 hosts on its NFS home and the mu2egateway* hosts ---------------
+  # (mu2egateway01 mounts mgr-01's /home: the ssh class follows the home domain, captain 2026-12-09)
   # Live mgr-01 options (10-mgr01-live).
   - {class: mc2, dest: mu2e-cfo-01, expect: {warnweakcrypto: "no", gssapidelegatecredentials: "no", proxyjump: none}}
   - {class: mc2, dest: mu2e-cfo-01-data.fnal.gov, expect: {warnweakcrypto: "no", gssapiauthentication: "no", gssapikeyexchange: "no", pubkeyauthentication: "yes", gssapidelegatecredentials: "no"}}
@@ -91,7 +93,7 @@ expectations:
   - {class: mc1, dest: mu2edaq13.fnal.gov, expect: {proxyjump: mu2edaq-gateway.fnal.gov}}
   - {class: mc1, dest: mu2edaq-gateway.fnal.gov, expect: {proxyjump: none, warnweakcrypto: "no"}}
 
-  # ---- gateway: mu2egateway01-03 and mu2edaq-gateway ---------------------------------------------
+  # ---- gateway: mu2edaq-gateway (the mu2egateway* hosts take mc2 since 2026-12-09) ---------------
   - {class: gateway, dest: mu2e-cfo-01, expect: {warnweakcrypto: "no", gssapidelegatecredentials: "no", proxyjump: none}}
   - {class: gateway, dest: mu2e-cfo-01-data.fnal.gov, expect: {warnweakcrypto: "no", gssapiauthentication: "no", gssapikeyexchange: "no", pubkeyauthentication: "yes", gssapidelegatecredentials: "no"}}
   - {class: gateway, dest: mu2e-trk-01-data, expect: {gssapiauthentication: "no", gssapikeyexchange: "no", pubkeyauthentication: "yes", gssapidelegatecredentials: "no", warnweakcrypto: "no", proxyjump: none}}

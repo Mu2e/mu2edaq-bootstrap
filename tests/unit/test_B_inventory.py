@@ -223,6 +223,39 @@ def test_repo_host_class_rules_on_tricky_names():
     assert {name: rules.classify(name) for name in expected} == expected
 
 
+def test_repo_ssh_class_follows_the_home_domain():
+    """Captain decision 2026-12-09 (INTERFACES 17.1): mu2egateway* is host class gateway with ssh class mc2 (it
+    mounts mu2e-mgr-01's /home); mu2edaq-gateway* keeps ssh class gateway. ssh_class_of resolves like the
+    installer's df_host_class: with a class, the matching rule of that class, else the class's own ssh class."""
+    rules = inventory.load_host_classes(CLASSES)
+    expected = {
+        "mu2egateway01": "mc2", "mu2egateway03": "mc2", "mu2edaq-gateway": "gateway", "mu2edaq-gateway02": "gateway",
+        "mu2e-mgr-01": "mc2", "mu2e-trk-01": "mc2", "mu2e-mc1-worker-05": "mc1", "mu2e-mc1-cr-01": "mc1",
+        "g2gateway01": "mc1", "mu2edaq04": "teststand", "something-new": "mc2",
+    }
+    assert {name: rules.ssh_class_of(name) for name in expected} == expected
+    assert rules.ssh_class_of("mu2egateway02", "gateway") == "mc2"
+    assert rules.ssh_class_of("laptop", "gateway") == "gateway"  # no rule of gateway matches: ssh_class.gateway
+    assert rules.ssh_class_of("mu2egateway01", "mgr") == "mc2"
+    assert rules.ssh_class_of("x", "no-such-class") is None
+
+
+def test_rule_ssh_class_in_a_small_file(tmp_path):
+    rules_file = write(tmp_path / "classes.yaml", """
+classes:
+  - {class: gw, patterns: [plain-gw*]}
+  - {class: gw, patterns: [shared-gw*], ssh_class: home}
+default_class: home
+ssh_class: {gw: gw, home: home}
+""")
+    rules = inventory.load_host_classes(rules_file)
+    assert rules.classify("shared-gw1") == rules.classify("plain-gw1") == "gw"
+    assert (rules.ssh_class_of("shared-gw1"), rules.ssh_class_of("plain-gw1")) == ("home", "gw")
+    bad = write(tmp_path / "bad.yaml", "classes: [{class: a, patterns: [x], ssh_class: 3}]\ndefault_class: a\n")
+    with pytest.raises(inventory.InventoryError):
+        inventory.load_host_classes(bad)
+
+
 @pytest.mark.parametrize("doc", ["classes: []\n", "classes: [{class: a}]\ndefault_class: x\n", "default_class: 3\n"])
 def test_bad_host_class_files(tmp_path, doc):
     with pytest.raises(InventoryError):

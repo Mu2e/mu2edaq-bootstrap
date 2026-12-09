@@ -451,26 +451,33 @@ df_manifest_hash() {
 # ---------------------------------------------------------------------------------------------
 # Host class and ssh fragments (INTERFACES 13)
 # ---------------------------------------------------------------------------------------------
-# df_host_class TSV SHORTHOST [CLASS]: set df_hc_class and df_hc_ssh. With CLASS, the first row
-# of that class gives the ssh class; otherwise the first pattern matching SHORTHOST wins.
+# df_host_class TSV SHORTHOST [CLASS]: set df_hc_class and df_hc_ssh. Without CLASS the first
+# pattern matching SHORTHOST wins. With CLASS, the first row of that class whose pattern matches
+# SHORTHOST gives the ssh class (a rule can carry its own: mu2egateway* is class gateway, ssh class
+# mc2), else the first row of that class (which carries ssh_class[CLASS], render-config.py).
 df_host_class() {
   df_hc_class=
   df_hc_ssh=
+  _df_hc_fs=
   [ -r "$1" ] || return 1
   while IFS=$df_tab read -r _df_hc_p _df_hc_c _df_hc_s _df_hc_rest || [ -n "$_df_hc_p" ]; do
     [ -n "$_df_hc_p" ] || continue
     if [ -n "${3:-}" ]; then
       [ "$_df_hc_c" = "$3" ] || continue
-    else
-      # shellcheck disable=SC2254  # the TSV holds glob patterns on purpose
-      case $2 in $_df_hc_p) ;; *) continue ;; esac
+      [ -n "$_df_hc_fs" ] || _df_hc_fs=${_df_hc_s:--}
     fi
+    # shellcheck disable=SC2254  # the TSV holds glob patterns on purpose
+    case $2 in $_df_hc_p) ;; *) continue ;; esac
     df_hc_class=$_df_hc_c
     df_hc_ssh=${_df_hc_s:-$_df_hc_c}
     [ "$df_hc_ssh" = - ] && df_hc_ssh=$_df_hc_c
     return 0
   done <"$1"
-  return 1
+  [ -n "$_df_hc_fs" ] || return 1
+  df_hc_class=$3
+  df_hc_ssh=$_df_hc_fs
+  [ "$df_hc_ssh" = - ] && df_hc_ssh=$3
+  return 0
 }
 
 # df_ssh_fragments TSV SSHCLASS: print the fragment names (one per line) of SSHCLASS. Status 1
@@ -1228,10 +1235,11 @@ df_smoke() {
       fi
       [ -f "$_df_sm_rt/ssh/config" ] && cat "$_df_sm_rt/ssh/config" >>"$_df_sm_cfg"
       # The expectations describe the fragments: without them (no ssh-classes.tsv row, a
-      # tolerated case) only the parse is checked.
-      # shellcheck disable=SC2086  # the two classes: one word each, dropped when empty
+      # tolerated case) only the parse is checked. Rows are keyed by the ssh class only
+      # (INTERFACES 13): a host class can share its name with another ssh class (gateway).
+      # shellcheck disable=SC2086  # one word, dropped when empty
       if [ -f "$_df_sm_rt/ssh/config" ] &&
-        df_ssh_expect "$_df_sm_cfg" "$_df_sm_rt/generated/ssh-expectations.tsv" $df_ssh_class $df_host_class_v &&
+        df_ssh_expect "$_df_sm_cfg" "$_df_sm_rt/generated/ssh-expectations.tsv" $df_ssh_class &&
         [ -n "$df_sx_dests" ]; then
         df_smoke_n=$((df_smoke_n + $(printf '%s\n' "$df_sx_dests" | wc -l)))
         _df_sm_rest=$df_sx_fail

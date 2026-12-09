@@ -329,6 +329,17 @@ BAD = [
      "host class 'alpha-class' has no ssh_class entry"),
     ("class-unused-ssh", "host-classes.yaml", "  other: shared", "  other: shared\n  ghost: shared",
      "ssh_class.ghost: is not a host class"),
+    # A rule's own ssh_class (the ssh class follows the home domain, INTERFACES 17.1, 2026-12-09).
+    ("class-rule-ssh-first", "host-classes.yaml", "patterns: [box-mgr-*]}", "patterns: [box-mgr-*], ssh_class: alpha}",
+     "the first rule of class 'mgr' cannot carry an ssh_class"),
+    ("class-rule-ssh-same", "host-classes.yaml", "patterns: [box-m*]}", "patterns: [box-m*], ssh_class: shared}",
+     "'shared' is already ssh_class.mgr"),
+    ("class-rule-ssh-no-fragments", "host-classes.yaml", "patterns: [box-m*]}",
+     "patterns: [box-m*], ssh_class: ghost}", "ssh class 'ghost' has no fragment list"),
+    ("class-rule-ssh-name", "host-classes.yaml", "patterns: [box-m*]}", 'patterns: [box-m*], ssh_class: "Bad X"}',
+     "invalid ssh class name 'Bad X'"),
+    ("class-rule-unknown-key", "host-classes.yaml", "patterns: [box-m*]}", "patterns: [box-m*], sshclass: alpha}",
+     "unknown key 'sshclass' (allowed: class, patterns, ssh_class)"),
     ("top-level-key", "hosts.yaml", "groups:", "extra: 1\ngroups:", "unknown top-level key 'extra'"),
     ("vault-addr", "vault.yaml", 'addr: "https://vault.example.org:8200"',
      'addr: "https://other.example.org:8200"', "differs from config/vault.yaml vault.addr"),
@@ -349,6 +360,19 @@ def test_invalid_config_is_rejected(tmp_path, fname, old, new, message):
     assert message in res.stderr, res.stderr
     assert "render-config: error: config/" in res.stderr
     assert not out.exists(), "nothing may be written when the configuration is invalid"
+
+
+def test_a_rule_can_carry_its_own_ssh_class(tmp_path):
+    """mu2egateway* is host class gateway with ssh class mc2 (INTERFACES 13, 17.1): a later rule of a class can
+    name its own ssh class, which hostclass.tsv carries in column 3 for that rule's patterns only."""
+    cfg = _copy_config(tmp_path)
+    _mutate(cfg, "host-classes.yaml", "patterns: [box-m*]}", "patterns: [box-m*], ssh_class: alpha}")
+    out = tmp_path / "out"
+    res = h.render(cfg, out)
+    assert res.returncode == 0, res.stderr
+    rows = [line.split("\t") for line in (out / "hostclass.tsv").read_text().splitlines()]
+    assert ["box-mgr-*", "mgr", "shared"] in rows and ["box-m*", "mgr", "alpha"] in rows
+    assert rows[0] == ["box-mgr-*", "mgr", "shared"], "the class's first row stands for ssh_class.mgr"
 
 
 def test_missing_input_file(tmp_path):

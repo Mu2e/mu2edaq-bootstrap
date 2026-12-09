@@ -121,10 +121,17 @@ class Inventory:
 
 @dataclass(frozen=True)
 class HostClassRules:
-    """Ordered host-class rules: ``(class, patterns)`` pairs, first match wins, else ``default``."""
+    """Ordered host-class rules: ``(class, patterns)`` pairs, first match wins, else ``default``.
+
+    ``ssh_classes`` is the ``ssh_class`` map (host class -> ssh class) and ``rule_ssh`` the optional ``ssh_class`` of
+    each rule, which overrides the map for the hosts that rule matches (the ssh class follows the home domain:
+    ``mu2egateway*`` is class ``gateway`` with ssh class ``mc2``; INTERFACES 13, 17.1).
+    """
 
     rules: Tuple[Tuple[str, Tuple[str, ...]], ...]
     default: str
+    ssh_classes: Tuple[Tuple[str, str], ...] = ()
+    rule_ssh: Tuple[Optional[str], ...] = ()
 
     def classify(self, short: str) -> str:
         """Return the class of a short hostname."""
@@ -134,6 +141,22 @@ class HostClassRules:
                 if fnmatch.fnmatchcase(name, pattern.lower()):
                     return cls
         return self.default
+
+    def ssh_class_of(self, short: str, host_class: Optional[str] = None) -> Optional[str]:
+        """The ssh class a host's install takes, as the installer's ``df_host_class`` resolves it: the first rule
+        of ``host_class`` (default: the class of ``short``) whose pattern matches ``short`` gives it (its own
+        ``ssh_class``, else the map's), otherwise the map's entry for the class; ``None`` when the class has none."""
+        name = short.lower()
+        cls = host_class or self.classify(short)
+        for index, (rule_class, patterns) in enumerate(self.rules):
+            if rule_class != cls:
+                continue
+            if any(fnmatch.fnmatchcase(name, pattern.lower()) for pattern in patterns):
+                own = self.rule_ssh[index] if index < len(self.rule_ssh) else None
+                if own:
+                    return own
+                break
+        return dict(self.ssh_classes).get(cls)
 
     @property
     def classes(self) -> Tuple[str, ...]:
@@ -164,9 +187,11 @@ def normalize_hostname(name: Any, where: str = "hostname") -> str:
 
 
 def load_host_classes(path: Path) -> HostClassRules:
-    """Read ``config/host-classes.yaml`` (``classes: [{class, patterns}]``, ``default_class``)."""
+    """Read ``config/host-classes.yaml`` (``classes: [{class, patterns[, ssh_class]}]``, ``default_class``,
+    ``ssh_class``)."""
     doc = _read_mapping(Path(path))
     rules: List[Tuple[str, Tuple[str, ...]]] = []
+    rule_ssh: List[Optional[str]] = []
     for index, item in enumerate(doc.get("classes") or []):
         where = "%s: classes[%d]" % (path, index)
         if not isinstance(item, dict) or not isinstance(item.get("class"), str) or not item["class"]:
@@ -178,10 +203,18 @@ def load_host_classes(path: Path) -> HostClassRules:
             if not isinstance(pattern, str) or not pattern:
                 raise InventoryError("%s: invalid pattern %r" % (where, pattern))
         rules.append((item["class"], tuple(patterns)))
+        own = item.get("ssh_class")
+        if own is not None and (not isinstance(own, str) or not own):
+            raise InventoryError("%s: ssh_class must be a non-empty string" % where)
+        rule_ssh.append(own)
     default = doc.get("default_class")
     if not isinstance(default, str) or not default:
         raise InventoryError("%s: default_class must be a non-empty string" % (path,))
-    return HostClassRules(tuple(rules), default)
+    ssh_map = doc.get("ssh_class") or {}
+    if not isinstance(ssh_map, dict):
+        raise InventoryError("%s: ssh_class must be a mapping of host class to ssh class" % (path,))
+    ssh_classes = tuple(sorted((str(k), str(v)) for k, v in ssh_map.items() if v))
+    return HostClassRules(tuple(rules), default, ssh_classes, tuple(rule_ssh))
 
 
 def find_inventory(cli: Optional[str], env: Mapping[str, str], repo_root: Path) -> Path:

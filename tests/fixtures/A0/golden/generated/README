@@ -21,7 +21,8 @@ Files
   hostgroups.csh          Sets the word list _mu2edaq_groups from $HOST:ar.
   hostclass.tsv           pattern, class, sshclass (config/host-classes.yaml). Rules are in
                           YAML order and the first matching pattern wins; the last row, "*",
-                          carries default_class.
+                          carries default_class. sshclass is the rule's own ssh_class, else
+                          ssh_class[class].
   accounts.tsv            account, kind, keytab, expected_on (config/accounts.yaml).
                           keytab "-" means the account name; expected_on is a comma-separated
                           list of host classes, "-" when empty.

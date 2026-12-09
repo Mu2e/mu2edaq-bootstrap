@@ -179,7 +179,8 @@ def _expected_class(cfg, host):
     short = host.split(".")[0]
     for rule in doc["classes"]:
         if any(fnmatch.fnmatchcase(short, p) for p in rule["patterns"]):
-            return "%s %s" % (rule["class"], doc["ssh_class"][rule["class"]])
+            # a rule's own ssh_class wins (mu2egateway*: gateway, ssh class mc2; INTERFACES 13)
+            return "%s %s" % (rule["class"], rule.get("ssh_class") or doc["ssh_class"][rule["class"]])
     return "%s %s" % (doc["default_class"], doc["ssh_class"][doc["default_class"]])
 
 

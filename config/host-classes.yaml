@@ -1,16 +1,24 @@
 # Host class rules (first match wins; shell-style globs on the SHORT hostname). Used by the
 # fleet tools (inventory classification) and, rendered to runtime/generated/hostclass.tsv,
 # by the installer to pick ssh fragments (INTERFACES section 13).
+# A rule may carry its own ssh_class, which overrides the class's entry in the ssh_class map for
+# the hosts it matches: the ssh class follows the home domain (captain decision 2026-12-09,
+# INTERFACES 17.1). The first rule of a class never carries one, so that "install --host-class C"
+# on a host no rule of C matches takes ssh_class[C].
 classes:
   - {class: mgr,         patterns: [mu2e-mgr-*]}
   - {class: mc1-worker,  patterns: [mu2e-mc1-worker-*]}
   - {class: mc1-console, patterns: [mu2e-mc1-cr-*]}
   - {class: mc1-gateway, patterns: [g2gateway*]}
-  - {class: gateway,     patterns: [mu2egateway*, mu2edaq-gateway*]}
+  - {class: gateway,     patterns: [mu2edaq-gateway*]}
+  # mu2egateway01 mounts mu2e-mgr-01's /home (2026-12-09 baseline), so its homes carry mgr-01's ssh
+  # configuration: the mc2 routes, which are right from any MC-2 gateway (02 and 03 included).
+  - {class: gateway,     patterns: [mu2egateway*], ssh_class: mc2}
   - {class: teststand,   patterns: ["mu2edaq[0-9]*"]}
   - {class: mc2,         patterns: [mu2e-dl-*, mu2e-cfo-*, mu2e-dcs-*, mu2e-trk-*, mu2e-calo-*, mu2e-crv-*, mu2e-stm-*, mu2e-worker-*]}
 default_class: mc2
-# ssh class per host class: mgr and mc2 share mgr-01's NFS home, so they must share one ssh config.
+# ssh class per host class: mgr and mc2 share mgr-01's NFS home, so they must share one ssh config
+# (and so do the mu2egateway* hosts, through their rule's ssh_class above).
 ssh_class:
   mgr: mc2
   mc2: mc2

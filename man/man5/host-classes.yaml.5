@@ -16,10 +16,35 @@ fragments of the release's
 .TP
 .B classes
 A list of
-.BR "{class, patterns}" ;
+.BR "{class, patterns}" ,
+optionally with
+.BR ssh_class ;
 shell globs on the short host name, first match wins.
 Classes:
 .BR "mgr mc2 mc1\-worker mc1\-console gateway mc1\-gateway teststand" .
+A rule's own
+.B ssh_class
+overrides the
+.B ssh_class
+map for the hosts that rule matches: the ssh class follows the home domain
+(captain decision 2026-12-09).
+.B mu2egateway*
+is class
+.B gateway
+with ssh class
+.BR mc2 ,
+because mu2egateway01 mounts mu2e-mgr-01's
+.BR /home ;
+.B mu2edaq\-gateway*
+keeps ssh class
+.BR gateway .
+The first rule of a class never carries one:
+.B "install \-\-host\-class"
+.I C
+on a host that no rule of
+.I C
+matches takes the class's first row, which must stand for
+.BI ssh_class. C\fR.
 .TP
 .B default_class
 The class of a host no pattern matches
@@ -32,11 +57,21 @@ and
 .B mc2
 share the ssh class
 .B mc2
-because they share mu2e-mgr-01's NFS home; the others are
+because they share mu2e-mgr-01's NFS home (as do the
+.B mu2egateway*
+hosts, through their rule); the others are
 .BR mc1 ,
 .B gateway
 and
 .BR teststand .
+.B mu2edaq\-dotfiles\-deploy
+refuses a home domain whose member hosts have different ssh classes
+.RB ( E_DOMAIN_MIXED_SSH_CLASS ),
+and the report flags it
+.RB ( W_DOMAIN_MIXED_SSH_CLASS ):
+one install writes one
+.B \(ti/.ssh
+for every host of the domain.
 .TP
 .B ssh_fragments
 ssh class to the list of fragments, in concatenation order (ascending
@@ -57,7 +92,9 @@ the routes.
 Rendered to
 .B runtime/generated/hostclass.tsv
 .RI ( "pattern class sshclass" ,
-in YAML order, a final
+in YAML order,
+.I sshclass
+the rule's own or the map's, a final
 .B *
 row for
 .BR default_class )
@@ -78,10 +115,13 @@ would fail.
 .EX
 classes:
   \- {class: mgr, patterns: [mu2e\-mgr\-*]}
+  \- {class: gateway, patterns: [mu2edaq\-gateway*]}
+  \- {class: gateway, patterns: [mu2egateway*], ssh_class: mc2}
 default_class: mc2
-ssh_class: {mgr: mc2, mc2: mc2}
+ssh_class: {mgr: mc2, mc2: mc2, gateway: gateway}
 ssh_fragments:
   mc2: [00\-ignore\-unknown, 10\-mgr01\-live, 20\-routes\-mc2]
+  gateway: [00\-ignore\-unknown, 10\-mgr01\-live, 20\-routes\-gateway]
 .EE
 .SH SEE ALSO
 .BR ssh\-expectations.yaml (5),

@@ -641,6 +641,30 @@ def test_deploy_options_are_recorded(tmp_path, a4repo):
     assert bad.rc == 2, bad
 
 
+def test_ssh_class_follows_the_home_domain(tmp_path):
+    """Captain decision 2026-12-09 (INTERFACES 13, 17.1): mu2egateway* is host class gateway with ssh class mc2,
+    because mu2egateway01 mounts mu2e-mgr-01's /home; mu2edaq-gateway* keeps ssh class gateway. The smoke test
+    checks the expectation rows of the ssh class only: a gateway row (here one no configuration meets) applies to
+    mu2edaq-gateway, never to a mu2egateway host whose host class happens to be called gateway."""
+    rows = (h.TREE / "runtime" / "generated" / "ssh-expectations.tsv").read_text()
+    repo = h.Repo(tmp_path / "repo")
+    repo.release("0.9.0", edits={"runtime/generated/ssh-expectations.tsv":
+                                 rows + "gateway\tmu2e-trk-02.fnal.gov\tuser\tgateway-only-x\n"})
+    cases = [("mu2egateway01.fnal.gov", [], 0, "mc2", ["00-base", "10-mc2"]),
+             ("mu2egateway02.fnal.gov", ["--host-class", "gateway"], 0, "mc2", ["00-base", "10-mc2"]),
+             ("mu2edaq-gateway.fnal.gov", [], 7, "gateway", ["00-base"])]
+    for index, (fqdn, extra, rc, ssh_class, fragments) in enumerate(cases):
+        work = tmp_path / ("case%d" % index)
+        work.mkdir()
+        home = _home_with_clone(work, repo)
+        r = h.install(home, work, extra_args=extra, env={"SHIM_HOSTNAME_FQDN": fqdn})
+        assert r.rc == rc, (fqdn, r)
+        assert (r.json["host_class"], r.json["ssh_class"], r.json["ssh_fragments"]) == (
+            "gateway", ssh_class, fragments), (fqdn, r.json)
+        failures = [f for f in r.json["smoke"]["failures"] if "gateway-only-x" in f.get("detail", "")]
+        assert bool(failures) is (rc == 7), (fqdn, r.json["smoke"])
+
+
 def test_missing_ssh_classes_table_installs_no_fragments(tmp_path):
     repo = h.Repo(tmp_path / "repo")
     repo.release("0.9.0", edits={"runtime/generated/ssh-classes.tsv": None})

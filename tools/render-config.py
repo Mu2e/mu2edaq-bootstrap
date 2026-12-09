@@ -429,6 +429,8 @@ class Model:
         self.class_rules: List[Tuple[str, List[str]]] = []
         self.default_class = ""
         self.ssh_class: Dict[str, str] = {}
+        # per rule of class_rules: its own ssh_class (overrides ssh_class[class] for its patterns), or None
+        self.class_rule_ssh: List[Optional[str]] = []
         self.ssh_fragments: Dict[str, List[str]] = {}
         self.ssh_expectations: List[Tuple[str, str, str, str]] = []
         self.fingerprints: List[Tuple[str, str, str, str, str, str]] = []
@@ -550,14 +552,25 @@ def _load_host_classes(doc: Any, model: Model, probs: Problems) -> None:
         where = "config/%s: classes[%d]" % (fname, i)
         rmap = _mapping(rule, where, probs)
         for key in rmap:
-            if key not in ("class", "patterns"):
-                probs.add(where, "unknown key %r (allowed: class, patterns)" % key)
+            if key not in ("class", "patterns", "ssh_class"):
+                probs.add(where, "unknown key %r (allowed: class, patterns, ssh_class)" % key)
         cls = _scalar_str(rmap.get("class"), where + ".class", probs, allow_none=False)
         if cls is None:
             continue
         if not CLASS_RE.match(cls):
             probs.add(where + ".class", "invalid class name %r" % cls)
             continue
+        rule_ssh = None
+        if "ssh_class" in rmap:
+            rule_ssh = _scalar_str(rmap.get("ssh_class"), where + ".ssh_class", probs, allow_none=False)
+            if rule_ssh is not None and not CLASS_RE.match(rule_ssh):
+                probs.add(where + ".ssh_class", "invalid ssh class name %r" % rule_ssh)
+                rule_ssh = None
+            elif rule_ssh is not None and cls not in [c for c, _ in model.class_rules]:
+                # "install --host-class C" on a host that no rule of C matches takes the first row of C.
+                probs.add(where + ".ssh_class", "the first rule of class %r cannot carry an ssh_class (it "
+                          "stands for ssh_class.%s)" % (cls, cls))
+                rule_ssh = None
         pats = _str_list(rmap.get("patterns"), where + ".patterns", probs)
         if not pats:
             probs.add(where + ".patterns", "needs at least one hostname pattern")
@@ -566,6 +579,7 @@ def _load_host_classes(doc: Any, model: Model, probs: Problems) -> None:
                 probs.add(where + ".patterns", "pattern %r: only letters, digits, '.', '_', '-' "
                           "and the glob characters * ? [ ] are allowed" % pat)
         model.class_rules.append((cls, pats))
+        model.class_rule_ssh.append(rule_ssh)
     ssh = _mapping(top.get("ssh_class"), "config/%s: ssh_class" % fname, probs)
     for cls, sshcls in ssh.items():
         where = "config/%s: ssh_class.%s" % (fname, cls)
@@ -586,7 +600,16 @@ def _load_host_classes(doc: Any, model: Model, probs: Problems) -> None:
         if cls not in known and cls != default:
             probs.add("config/%s: ssh_class.%s" % (fname, cls), "is not a host class used by any "
                       "rule or by default_class")
+    for i, ((cls, _pats), rule_ssh) in enumerate(zip(model.class_rules, model.class_rule_ssh)):
+        if rule_ssh is not None and rule_ssh == model.ssh_class.get(cls):
+            probs.add("config/%s: classes[%d].ssh_class" % (fname, i), "%r is already ssh_class.%s: drop it"
+                      % (rule_ssh, cls))
     _load_ssh_fragments(top, model, probs)
+
+
+def _used_ssh_classes(model: Model) -> List[str]:
+    """Every ssh class a host can get: the ssh_class map's values and the rules' own ssh_class."""
+    return sorted(set(model.ssh_class.values()) | {c for c in model.class_rule_ssh if c})
 
 
 def _load_ssh_fragments(top: Dict[str, Any], model: Model, probs: Problems) -> None:
@@ -597,7 +620,7 @@ def _load_ssh_fragments(top: Dict[str, Any], model: Model, probs: Problems) -> N
         probs.add("config/%s" % fname, "ssh_fragments is required: the ssh/config.d fragments "
                   "of every ssh class (INTERFACES 13)")
         return
-    used = sorted(set(model.ssh_class.values()))
+    used = _used_ssh_classes(model)
     frags = _mapping(top.get("ssh_fragments"), "config/%s: ssh_fragments" % fname, probs)
     for sshcls, value in frags.items():
         where = "config/%s: ssh_fragments.%s" % (fname, sshcls)
@@ -704,7 +727,7 @@ def _load_ssh_expectations(doc: Any, model: Model, probs: Problems) -> None:
         probs.add("config/%s: expectations" % fname, "expected a non-empty list of "
                   "{class, dest, expect}")
         rows = []
-    used = sorted(set(model.ssh_class.values()))
+    used = _used_ssh_classes(model)
     seen: Dict[Tuple[str, str], int] = {}
     covered = set()
     for i, row in enumerate(rows):
@@ -1188,9 +1211,9 @@ def _tsv(rows: List[List[str]], where: str, probs: Problems) -> str:
 
 def render_hostclass(model: Model, probs: Problems) -> str:
     rows = []
-    for cls, pats in model.class_rules:
+    for (cls, pats), rule_ssh in zip(model.class_rules, model.class_rule_ssh):
         for pat in pats:
-            rows.append([pat, cls, model.ssh_class.get(cls, "")])
+            rows.append([pat, cls, rule_ssh or model.ssh_class.get(cls, "")])
     rows.append(["*", model.default_class, model.ssh_class.get(model.default_class, "")])
     return _tsv(rows, "hostclass.tsv", probs)
 
@@ -1277,7 +1300,8 @@ Files
   hostgroups.csh          Sets the word list _mu2edaq_groups from $HOST:ar.
   hostclass.tsv           pattern, class, sshclass (config/host-classes.yaml). Rules are in
                           YAML order and the first matching pattern wins; the last row, "*",
-                          carries default_class.
+                          carries default_class. sshclass is the rule's own ssh_class, else
+                          ssh_class[class].
   accounts.tsv            account, kind, keytab, expected_on (config/accounts.yaml).
                           keytab "-" means the account name; expected_on is a comma-separated
                           list of host classes, "-" when empty.

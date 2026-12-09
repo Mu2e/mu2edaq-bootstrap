@@ -1018,6 +1018,16 @@ the selection from `generated/ssh-classes.tsv` (`sshclass<TAB>frag,frag,...`, fr
 rendered from an `ssh_fragments: {<sshclass>: [<fragment>, ...]}` map in `config/host-classes.yaml` (A6 defines it). Host classes are `mgr mc2 mc1-worker mc1-console gateway mc1-gateway teststand`; `mgr` and
 `mc2` share one ssh class because they share the NFS home.
 
+**The ssh class follows the home domain** (captain decision 2026-12-09, 17.1): a rule of `classes` may carry its
+own `ssh_class`, which overrides the `ssh_class` map for the hosts it matches, and `hostclass.tsv` column 3 carries
+it. `mu2egateway*` is host class `gateway` with ssh class **`mc2`** (mu2egateway01 mounts mgr-01's `/home`, so one
+`~/.ssh` serves both; the mc2 routes are right from any MC-2 gateway); `mu2edaq-gateway*` keeps ssh class `gateway`
+(no `50-ierc-teststands-via-gateway`: no self-jump). The first rule of a class carries no override (render-config
+checks it). `df_host_class TSV SHORT CLASS` (`install --host-class C`, `status` of an installed home) takes the
+first row of CLASS whose pattern matches SHORT, else the first row of CLASS. Deploy refuses a home domain whose
+member hosts have different ssh classes (`E_DOMAIN_MIXED_SSH_CLASS`, §14.4) and the report flags it
+(`W_DOMAIN_MIXED_SSH_CLASS`, §14.5).
+
 **The first release must reproduce the live mgr-01 options verbatim:**
 - `WarnWeakCrypto no` for `*.fnal.gov mu2e-* 10.226.*` and the `mu2e-cfo-01*` names;
 - `*-data*`: GSSAPI off, pubkey on;
@@ -1056,7 +1066,9 @@ a terminal, and stderr is never empty. A dest passes with exit 0, **empty stderr
   OpenSSH 10.1, `gssapikeyexchange` without the GSSAPI patch); it is not counted as checked.
 A failure is reported as `{"check":"ssh -G <dest>","detail":"<keyword>: expected <v>, got <w>"}` or
 `"exit N: <first stderr line>"`. The **install smoke test** evaluates the configuration ssh would read after the swap
-(the rendered `ssh_config` without its `Include` lines, then the staged release's `ssh/config`); with no rows for the
+(the rendered `ssh_config` without its `Include` lines, then the staged release's `ssh/config`), with the rows of
+the ssh class only (before 1.6 (report) it also took the rows named like the host class, which for `mu2egateway*`
+would be the `gateway` rows); with no rows for the
 class, or no fragments, `localhost` must still give exit 0 and empty stderr. **`status`** evaluates the same rows
 with `-F ~/.ssh/config`, so `config.local` counts and a user's override shows as `W_SSH_EXPECTATION`, by design.
 The shared checker is `df_ssh_expect` (`lib/install.sh`). Reference implementation: `tests/fixtures/A6/a6_helpers.py`.
@@ -1791,3 +1803,14 @@ budget every user of the gateway shares. Login stays the fallback, tried only wh
 or the reserved 103/104 on the root path), so a host that refuses root to an operator still works through the
 accounts' own `~/.k5login`; the fallback rule itself is unchanged (never after a timeout, a refusal, a dead jump or
 a throttled session). Supersedes the captain's earlier "do not change the default access order". [done in 1.6]
+
+**Captain decision (2026-12-09): the ssh class follows the home domain; `mu2egateway*` -> `mc2`.** The 2026-12-09
+baseline report showed mu2egateway01 mounting mu2e-mgr-01's `/home` (same inode for `~mu2edaq`), so mgr-01's
+domain install writes one `~/.ssh` for both and the gateway's own routes could never apply there. `mu2egateway*`
+hosts get the mc2 fragments and the mc2 ssh expectations (direct inside MC-2, MC-1 via g2gateway01, IERC test
+stands via mu2edaq-gateway); this is right for mu2egateway02/03 too even if they turn out not to share the home,
+because the routes from any MC-2 gateway are the mc2 routes. `mu2edaq-gateway*` keeps the gateway fragments (no
+`50-ierc-teststands-via-gateway`: no self-jump). The host class stays `gateway` (accounts' `expected_on`, access
+order, domain rank unchanged); a per-rule `ssh_class` in `config/host-classes.yaml` carries the mapping (§13).
+Guard: deploy refuses, and the report flags, a home domain whose member hosts map to different ssh classes.
+[done in 1.6 (report)]
