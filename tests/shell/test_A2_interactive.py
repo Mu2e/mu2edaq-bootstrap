@@ -200,9 +200,9 @@ def test_error_in_local_interactive_file(home, env):
     """tcsh semantics: the error unwinds the rest of the startup, so the TAIL does not run; the
     shell is usable and _mu2edaq_frag names the file that failed."""
     bad = a2.write(home / ".mu2edaq" / "local" / "interactive.csh", "echo $no_such_var_a2\n")
-    t = a2.run_interactive("tcsh", home, 'echo "FRAG=$_mu2edaq_frag"', env=env, login=True)
+    t = a2.run_interactive("tcsh", home, 'echo "FRAG=$_mu2edaq_frag RC=$?_mu2edaq_rc"', env=env, login=True)
     assert "no_such_var_a2: Undefined variable." in t
-    assert "FRAG=%s" % bad in t
+    assert "FRAG=%s RC=1" % bad in t, "the re-entry guard stays set after an aborted startup"
     assert a2.stub_calls(env, "tail") == []
     assert len(a2.stub_calls(env, "session")) == 1, "everything before the file ran"
 
