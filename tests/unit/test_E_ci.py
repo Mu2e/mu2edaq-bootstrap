@@ -71,6 +71,15 @@ def test_unit_job(jobs):
     text = json.dumps(job)
     assert "tcsh dash" in text and "python -m pytest" in text
     assert '\\"PyYAML>=5.4\\" \\"pytest>=7\\"' in text, "stdlib + PyYAML only (and pytest)"
+    # Shell behaviour runs on the targets (EL containers) and macOS; ubuntu runs tests/unit (stream X).
+    assert step_script(job, "python -m pytest").split()[-1] == "tests/unit"
+
+
+def test_every_action_is_pinned_by_sha():
+    """Mu2e org policy: every "uses:" names a full 40-hex commit."""
+    import re
+    uses = re.findall(r"^\s*-?\s*uses:\s*(\S+)", WORKFLOW.read_text(), re.MULTILINE)
+    assert uses and all(re.fullmatch(r"[\w.-]+/[\w.-]+@[0-9a-f]{40}", u) for u in uses), uses
 
 
 def test_macos_job(jobs):
