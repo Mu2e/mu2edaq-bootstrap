@@ -4,7 +4,8 @@ This file defines the boundaries between the components and the parallel work st
 When `docs/DESIGN.md` and this file disagree, **this file wins**. Change it only through the merge captain,
 and update every consumer named in the affected section in the same change.
 
-Contract version: **1.2** (the 0.9.x/1.x series; 1.1 and 1.2 fold in the Phase-1 and Phase-2 hand-offs, see §16). "Stub API 1" (§3) stays frozen for the whole 1.x major series.
+Contract version: **1.3** (the 0.9.x/1.x series; 1.1, 1.2 and 1.3 fold in the Phase-1 and Phase-2 hand-offs, see §16;
+decisions still open are in §17). "Stub API 1" (§3) stays frozen for the whole 1.x major series.
 
 ---------------------------------------------------------------------------------------------------------
 
@@ -245,7 +246,7 @@ reference (a one-line `if` expands its whole line first), `>> /dev/stderr` rathe
 interactive shells show the error, skip the rest of the startup and the TAIL, and keep `_mu2edaq_frag` naming the
 file that failed. `exit` in a sourced file only ends that file, so there is no exit shadowing in csh (`logout` is
 linted out). The managed csh files are therefore written, and tested with every knob unset, empty and set, not to
-fail; helper output is only evaluated through `lib/evalcode.csh` (§7).
+fail, and at startup a helper's output is only evaluated through `lib/evalcode.csh` (§7).
 
 ## 5. Configuration knobs
 
@@ -403,10 +404,11 @@ Further rules for the A3 helpers (A3 §1.1), which their consumers rely on:
 
 **Consumer convention** (A1-C3, A2 §2.3). The status of `eval "$(helper …)"` is eval's, not the helper's.
 - sh/bash: the code of `mu2edaq-session` and `mu2edaq-secrets` is evaluated **only on exit 0** (they exit 0, or 2
-  with an empty stdout). sh/bash never call `mu2edaq-dotenv` at login (`lib/core.sh` parses `dotfiles.env`). `mu2e-identity`, `mu2e-krb` and `mu2e-vault-login` evaluate the code of
-  `mu2edaq-identity` **whatever its status** (a failing subcommand may already have changed something and prints
-  the matching code) and return the helper's status when it is non-zero, else eval's:
-  `_c=$(helper --sh …); _r=$?; eval "$_c"`. `mu2e-whoami` runs the helper without eval.
+  with an empty stdout). sh/bash never call `mu2edaq-dotenv` at login (`lib/core.sh` parses `dotfiles.env`).
+  `mu2e-identity`, `mu2e-krb` and `mu2e-vault-login` evaluate the code of `mu2edaq-identity` **whatever its
+  status** (a failing subcommand may already have changed something and prints the matching code) and return the
+  helper's status when it is non-zero, else eval's: `_c=$(helper --sh …); _r=$?; eval "$_c"`. `mu2e-whoami` runs
+  the helper without eval.
 - csh: the startup calls (`mu2edaq-dotenv`, `mu2edaq-session`, `mu2edaq-secrets`) are evaluated through
   `lib/evalcode.csh`, which evaluates the output only if every non-empty line ends in `;`; otherwise nothing is
   evaluated and one line `mu2edaq-dotfiles: <helper> printed something that is not csh code; ignored` goes to
@@ -474,7 +476,7 @@ tool's version.
 | 6 | trust/verification failed |
 | 7 | smoke test failed (nothing was activated) |
 
-Per command (A4 §5): `status` exits 0 without warn/error issues, 1 with them, 2 usage, 4 when the home is
+Per command (A4 §2.1, §2.4 and the `--help` texts): `status` exits 0 without warn/error issues, 1 with them, 2 usage, 4 when the home is
 unusable; `verify` 0 clean, 1 drift, 4 not installed; `install --on-drift abort` with drift exits 1 with
 `aborted:"drift"` and changes nothing; a downgrade without `--allow-downgrade` is 4 (use `rollback`); an unsigned
 dev install into the real `$HOME` without `--yes` is **2** (usage); `repair` exits 5 when it must re-clone and
@@ -625,7 +627,7 @@ The release's `home/` holds the rendered stubs under the repo names without `.in
   `uninstall`, `disable`, `enable`; the deploy tool's root-path switch also appends `disable`/`enable` lines when
   `state/` exists (C §2.14).
 - **`home-id`:** the key=value lines `uuid= host= path= inode= created=` (`host` the FQDN, `inode` from `stat`,
-  `created` ISO-8601 UTC with `Z`; A4 R3). Written once, at the first install.
+  `created` ISO-8601 UTC with `Z`; A4 R3). Written by an install only when absent.
 - **`trust-pinned/signers.fpr`:** the same format as `config/release-signers.fpr`. Also `trust-pinned/release-signers.asc`.
 - **`tty/<shorthost>.<tty>`** (A5 R4): one line, the id of the terminal session that already saw the full integrity
   list (`<tty>` is the `tty` name without `/dev/`, other characters mapped to `-`). One small file per terminal
@@ -652,9 +654,8 @@ Every issue has the form `{"code","severity":"error|warn|info","detail","hint"}`
 There is **one issue per code**: the details of a repeated code are joined with `"; "` (at most 1000 characters)
 (A4 R14). The status command derives its own issues with the rules it shares with the report (DESIGN C.2), so the
 local command and the report agree, apart from A4's deliberate differences (§17 OD-11); the codes that need the
-fleet view (`E_UNREACHABLE E_AUTH_DENIED
-E_HOME_MISSING E_TAG_MISMATCH W_KEYTAB_KINIT_FAILED I_ACCOUNT_ABSENT I_NO_HOME I_ROOT_PATH_USED I_SHARED_HOME
-I_ACTIVE_SESSIONS`) are never emitted locally.
+fleet view (`E_UNREACHABLE E_AUTH_DENIED E_HOME_MISSING E_TAG_MISMATCH W_KEYTAB_KINIT_FAILED I_ACCOUNT_ABSENT
+I_NO_HOME I_ROOT_PATH_USED I_SHARED_HOME I_ACTIVE_SESSIONS`) are never emitted locally.
 - `exit_code` is the status command's own exit status (§8).
 - `safe_mode.reason` is the first matching switch of §3 that can be seen from outside a login: `env`, `file`,
   `host-file`, `no-runtime` (`cmdline` and `no-bashrc` are never reported).
@@ -981,7 +982,8 @@ group-writable included file: every ssh of the account would fail).
 `pyproject.toml` declares the package `mu2edaq_bootstrap` under `src/`, with entry points
 `mu2edaq-dotfiles-deploy = mu2edaq_bootstrap.deploy:main` and
 `mu2edaq-dotfiles-report = mu2edaq_bootstrap.report.cli:main`. `bin/` holds bash launchers that use
-`./venv/bin/python` when it exists, and otherwise `python3` with `PYTHONPATH=<repo>/src`.
+`./venv/bin/python` when it exists, and otherwise `python3` with `PYTHONPATH=<repo>/src` prepended; symlinks to
+them are resolved; they exit 3 without Python >= 3.9 and PyYAML (B).
 
 ### 14.2 Core API (B), consumed by C and D
 
@@ -1044,11 +1046,137 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
 - **Per-run ssh_config** additionally sets `ControlMaster no` (jump hosts: `auto`), `RequestTTY no` and `LogLevel INFO`
   (INFO is required: OpenSSH reports a dead jump only as `Connection closed by UNKNOWN port 65535` at INFO).
   `ControlPath` is absolute; its directory may be at most 45 (macOS) / 49 (Linux) characters. `per_jump > 8` is refused.
+  The run-directory path must not contain spaces or shell metacharacters: OpenSSH pastes `-F <path>` unquoted into
+  the jump's ProxyCommand (B).
+- **Remote time limit:** `build_payload(account_timeout=N)` adds a remote `timeout -k 10` (exit 124), so a hung
+  remote install cannot hold `install.lock` after the operator's ssh died (B).
+- **Test hooks:** `MU2EDAQ_PAYLOAD_PATH` and `MU2EDAQ_PAYLOAD_TMPDIR` are read from the remote session's environment;
+  only root's own rc files (root mode) or the account's own (login mode) could set them, so no privilege boundary is
+  crossed (B open issue 4).
+- **Account scripts** (C §2.12): POSIX sh; arguments are `key=value` words (an unknown one: exit 2); each prints one
+  JSON object on stdout (logs on stderr; schemas in §14.4); the tools' own exit statuses 0–7 or 124 pass through,
+  anything else, the reserved 100–105 included, becomes 4.
 - **Payload kinds:**
-  - `probe`: discovery facts (OS, tools, accounts, homes, filesystems, home-id) as JSON;
-  - `status`: a staged `mu2edaq-dotfiles status --json --source <staged>`;
-  - `install`: git transport (clone or fetch into `~/.mu2edaq/bootstrap`, then install `--version`), or bundle transport;
-  - `sandbox`, `verify`, `disable`, `enable`.
+  - `probe`: discovery facts (OS, kernel, SELinux, Puppet, tool versions, default ccache, `/tmp` noexec, repository
+    reachability; per account `getent`, home, `stat`, `findmnt -T` after the stat, sessions, and, only in the
+    account's own view, `home-id`, installed version, lock, kill switches, clone, legacy rc files) as JSON
+    (`mu2edaq-bootstrap/probe/1`);
+  - `status`: a staged `mu2edaq-dotfiles status --json [--source <staged>] --no-network [--operator-principal P]`.
+    The report passes `--source "$MU2EDAQ_PAYLOAD_TREE"`; deploy's self-contained `share/remote/status.sh` omits it,
+    which selects the same tables (the staged tool's own tree; C §2.11). The report sends its own account script
+    instead (§14.5);
+  - `install`: git transport (clone or fetch into `~/.mu2edaq/bootstrap`, `checkout --detach` of the tag, HEAD must
+    equal the release commit, else exit 6 `E_TAG_MISMATCH`), or bundle transport (the clone from the shipped bundle,
+    then `origin` points at GitHub); a `~/.mu2edaq/bootstrap` that is not a work tree is moved aside to
+    `bootstrap.broken.<UTC>`, never deleted; then the clone's `mu2edaq-dotfiles install --version V --yes --json
+    --on-drift P --deploy-run ID [--host-class C] [--allow-downgrade] --trust-fingerprint F...` (which runtime runs
+    it: §17 OD-2). `dry_run=1` clones nothing and runs the staged `install --dry-run --json --yes --source <tree>
+    --allow-unsigned-dev --no-network`;
+  - `sandbox`, `verify`, `uninstall`, `disable`, `enable` (DESIGN C.1). `disable`/`enable` need no release and no
+    discovery: the root path where the class has one, else (or when root is refused) one login session per account
+    whose remote command is `exec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 /bin/sh -s`, which triggers the bash stub's
+    `cmdline` switch (§3) and parses in every login shell (C §2.14). The switch itself uses only `mkdir`, a
+    redirection and `rm`.
+
+### 14.4 Deploy tool (`mu2edaq-dotfiles-deploy`, C; C-1, C-2)
+
+- **Subcommands and options:** DESIGN C.1, plus `--checkout DIR`, `--runs-dir DIR`, `uninstall --restore
+  latest|<UTC>` (passed through to the tool), `disable|enable --host-only` (writes `disable.<shorthost>`) and
+  `canary --resume ID --decision go|no-go|rollback`.
+- **Exit codes:**
+
+  | Code | Meaning |
+  |---|---|
+  | 0 | every target at the target version, or the operation done everywhere |
+  | 1 | some targets blocked, skipped or with a warning code |
+  | 2 | failures (a run with a failure is 2 even if others are blocked) |
+  | 3 | precondition failed (before a run directory exists) |
+  | 4 | aborted: declined, interrupted, canary `no-go` |
+  | 5 | **waiting for the operator**: `--print-commands` printed its `! bash` line; `canary` paused for a decision |
+  | 64 | usage |
+
+- **Target statuses** (`result.json`, `show-run`): `in-scope blocked skipped absent current installed would-install
+  failed verified passed uninstalled rolled-back disabled enabled would-rollback would-disable would-enable`. A
+  missing account or home is `absent` (info), or `skipped` where `config/accounts.yaml` `expected_on` covers the
+  host's class (§17 OD-12).
+- **Codes:** DESIGN C.2 codes where one fits. Deploy-local codes appear in `result.json` and the journal only, never
+  in a status or report document: `E_DOWNGRADE` (installed newer than the target: use rollback), `E_LOCK_HELD`,
+  `E_SANDBOX_LEAK`, `E_ROLLBACK_MANUAL` (the previous install was a dev tree), `E_SWITCH_FAILED`,
+  `E_NOT_PROCESSED`, `E_PRECONDITION`, `E_PAYLOAD`, `E_NETWORK`, `E_TICKET`, `E_CHECKOUT`, `E_CONFIG`,
+  `E_INVENTORY`, `E_SSH_CONFIG`, `E_REPLAY`, `W_VERSION` (installed version differs, not older).
+- **Settings:** B's `FLEET_DEFAULTS` plus the deploy-only `checkout` (release source checkout, default this
+  repository), `runs_dir` (default `<repo>/runs`, git-ignored), `lock_retries` (3) and `lock_retry_delay` (15 s);
+  environment `MU2EDAQ_DOTFILES_{CHECKOUT,RUNS_DIR,LOCK_RETRIES,LOCK_RETRY_DELAY}`. They are kept out of the shared
+  `config/fleet.yaml` (§17 OD-10). `meta.json` stores a snapshot of every setting, so `--resume`, `ingest` and
+  `rollback` act with the settings of the original run.
+- **Run directory:** `<runs_dir>/<id>/`, mode 0700, files 0600. The id is `<UTCcompact>-<command>[-<wave>]-<4 hex>`
+  (e.g. `20261208T150405Z-install-W1-3fa2`; a wave label matches `[A-Za-z0-9_]{1,16}`) and is also the
+  `--deploy-run` recorded in `INSTALLED.*` and `history.log`. Files:
+
+  | File | Content |
+  |---|---|
+  | `meta.json` | `mu2edaq-bootstrap/run-meta/1`: command, selection, settings, release, trust list, run options |
+  | `plan.json` | `mu2edaq-bootstrap/plan/1`: targets, domains, release |
+  | `journal.jsonl` | the journal (below) |
+  | `ssh_config` | the per-run ssh configuration (§14.3) |
+  | `tree.tar.gz`, `tree-bundle.tar.gz` | the staged payload tree (`git archive <tag> VERSION runtime home ssh config keys`, deterministic gzip); the bundle tree adds `bundle/mu2edaq-bootstrap.bundle` with every strict tag |
+  | `rounds/<NN>-<name>/` | one directory per round of sessions: `tasks.json`, `out/<i>.{stdout,stderr,rc,secs,timedout}` (and `payload/<i>` in print mode) |
+  | `commands.sh` | `--print-commands`: the commands of the round that waits for the operator |
+  | `result.json` | `mu2edaq-bootstrap/deploy-result/1`: summary, per-target results, exit code; also the `--json` output |
+  | `canary.json` | `canary` runs: the pause state and the decision |
+
+  `show-run --json` prints `mu2edaq-bootstrap/show-run/1`.
+- **Journal** (`journal.jsonl`, append-only, one JSON object per line): every record has `seq`, `t` (ISO-8601 UTC)
+  and `event` ∈ `run preflight session discovery plan confirm step decision end`; `session` records come one per
+  session, in spec order after their round; `discovery` one per host. A `step` record has `step` ∈ `pre-state install
+  member-verify split verify sandbox uninstall rollback disable enable`, the fields `target host account domain label
+  outcome code detail access`, `attempts[{mode reach rc frame_rc}]`, and `before`/`after` states `{installed version
+  release_id drift legacy backups home_id}` (`after.backup`: the backup set the install wrote). Rollback reads only
+  `step` records with `step=install, outcome=installed`. `ingest` re-runs the logic over the recorded rounds and
+  writes only the records past those already in the file (replay numbering from 1), so no record appears twice.
+- **Account-script documents** (`share/remote/*.sh`; `lib.sh` is prepended to all but `status.sh`):
+  `mu2edaq-bootstrap/{probe,install-session,verify-session,uninstall-session,sandbox,switch}/1`, the tools' own JSON
+  embedded as strings; `status.sh` prints the tool's status document unchanged (and
+  `mu2edaq-bootstrap/error/1` with exit 4 when the payload has no staged tool).
+
+### 14.5 Report tool (`mu2edaq-dotfiles-report`, D; D-10)
+
+- **Settings:** B's `FLEET_DEFAULTS` plus `report_checks` (YAML `report.checks`, environment
+  `MU2EDAQ_DOTFILES_REPORT_CHECKS`) and `report_fail_on` (`report.fail_on`, `MU2EDAQ_DOTFILES_REPORT_FAIL_ON`);
+  `--out`, `--source`, `--operator-principal`, `--run-id` and `--ssh-probe-dest` are command line only.
+  `SOURCE_DATE_EPOCH` fixes the run timestamps (golden tests). The `report.*` keys in `config/fleet.yaml`: §17 OD-10.
+- **Exit codes:** DESIGN C.2 (0 clean, 1 warnings, 2 errors, 3 incomplete coverage, 64 usage). Usage and
+  configuration errors are found before any session starts. An internal error or Ctrl-C before a report exists is 3
+  (never 1); Ctrl-C during collection still writes the partial report (3).
+- **Account script** `share/report/collect.sh` (payload kind `status`; read-only: it writes nothing anywhere). Its
+  stdout, in order (anything else goes to stderr):
+  - `@@mu2edaq-report 1`;
+  - `@@facts`, then `key=value` lines (host facts, collected only as `--facts-account`);
+  - `@@exists` (only with `--exists LIST`), then one line per account: `ACCOUNT<TAB>1<TAB>HOME<TAB>SHELL`,
+    `ACCOUNT<TAB>0` or `ACCOUNT<TAB>?` (no getent);
+  - `@@status rc=N`, then the staged status document verbatim (`rc=127` when the payload carries no tool);
+    omitted with `--skip-status`;
+  - `@@end`.
+
+  Options: `--facts-account NAME --checks LIST --vault-addr URL --github-url URL --realm REALM
+  --operator-principal P --exists LIST --skip-status --ssh-probe DEST --probe-timeout N`. The staged status runs as
+  `/bin/sh "$MU2EDAQ_PAYLOAD_TREE/runtime/bin/mu2edaq-dotfiles" status --json --source "$MU2EDAQ_PAYLOAD_TREE"
+  --no-network [--operator-principal P]`. The Vault probe uses only the staged tree's `generated/config.sh`
+  address.
+- **`--out DIR`** (created 0700, files 0600, written atomically): `report.json` (`mu2edaq-dotfiles/fleet-report/1`,
+  `share/schema/fleet-report-v1.json`), `report.txt`, `report.html`, and `raw/` with one redacted raw record per
+  target (`raw/<account>@<fqdn>.json`) plus `raw/_run.json`; raw records of targets that are not in the run are
+  removed, nothing else is touched.
+- **Raw record** `mu2edaq-dotfiles/report-raw/1` (observations only; issues, symbol and domain are re-evaluated on
+  load, so old raw data gets new rules): `schema key ("<account>@<fqdn>") host{fqdn short class groups jump
+  jump_user} account kind expected attempts[{mode login reach rc secs}] reach absent payload_rc error facts{}
+  status (the status/1 document or null) status_rc stderr collected_at collector{via (ssh|local|file), mode
+  (login|root), run}`. `reach` is one of B's `REACH` values or `skipped`.
+- **Run file** `mu2edaq-dotfiles/report-run/1` (`raw/_run.json`): `schema id started_at finished_at mode
+  (fleet|local|from-dir) tool tool_version collector_host checks fail_on access source from_dir compare interrupted
+  warnings repo{url latest releases error} inventory{source sha256 hosts overrides warnings}`.
+- **`--from-dir DIR`** reads `DIR/raw/*.json` (or `DIR/*.json`): raw records, the run file and bare `status/1`
+  documents; anything else is skipped with a run warning; selection options are refused (64).
 
 ## 15. Test harness (E)
 
@@ -1057,7 +1185,8 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
     `~/.mu2edaq/releases/<id>` from `runtime/`, renders `@RT@` and `@HOME@`, copies the `home/` stubs, writes a
     MANIFEST and the `current` symlink. It is independent of A4, so the runtime streams can test before the installer lands.
   - `run_shell(kind, home, cmd=None, interactive=False, login=False, env=None, stdin=b"", timeout=10) -> Result(rc, out, err, secs)`,
-    where `kind` is one of `bash`, `sh`, `posix`, `dash`, `tcsh`.
+    where `kind` is one of `bash`, `sh`, `posix`, `dash`, `tcsh`. For tcsh, `interactive=True` is **not**
+    interactive for this runtime (no terminal on stdin, §3): interactive tcsh tests use `run_pty` (A2 §2.1, R8).
   - `run_pty(kind, home, script, env, timeout, *, login=False)`; a step is `(expect, send)` or
     `(expect, send, step_timeout)`; returns a `Transcript` (str) with `.raw`, `.rc`, `.secs`.
 - **`tests/fakes/bin/`:** recording shims for `kinit`, `klist`, `kdestroy`, `curl`, `gpg`, `bao`, `ssh`, `getent`, `findmnt`,
@@ -1066,7 +1195,9 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   - Behaviour is controlled by `SHIM_<NAME>_RC`, `SHIM_<NAME>_STDOUT_FILE`, `SHIM_<NAME>_STDERR_FILE`,
     `SHIM_<NAME>_SLEEP` and `SHIM_<NAME>_PASSTHROUGH=1`; also `SHIM_RECORD_ENV`, `SHIM_KRB5_ROOT` (relocates
     `/tmp/krb5cc*`), `SHIM_ID_UID`/`SHIM_ID_USER`. A 13th shim, `stat`, emulates GNU `stat` on fake-fleet hosts.
-  - `ssh`/`getent`/`findmnt` read the fake fleet topology from `$FAKE_FLEET` (YAML).
+  - `ssh`/`getent`/`findmnt` read the fake fleet topology from `$FAKE_FLEET` (YAML). Known limit (C-5, D-7): a
+    login-mode payload runs its account scripts under `env -i … PATH=/usr/bin:/bin`, which drops `FAKE_FLEET_*` and
+    the fakes; C works around it with `tests/fixtures/C/bin/env` first on `MU2EDAQ_PAYLOAD_PATH`.
 - **pytest markers:**
   - `shell`, `csh`, `pty`, `slow`;
   - `container`: runs inside `tests/container/run.sh alma9|alma10`;
@@ -1076,6 +1207,11 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   krb5-workstation gnupg2 git openssh-clients util-linux coreutils procps-ng diffutils findutils dnf-plugins-core
   epel-release hostname tar gawk sed grep file`, plus `dash ShellCheck mandoc` from EPEL. Builds behind a
   TLS-inspecting proxy need `MU2EDAQ_TEST_CA_FILE` (see `tests/helpers/README.md`).
+- **CI (`.github/workflows/*`): every `uses:` names an action by its full 40-hex commit SHA**, with the version in a
+  trailing comment (`actions/checkout@11d5960a…  # v4.4.0`). This is the Mu2e organisation's policy
+  (`sha_pinning_required`): a tag or branch reference ends the whole run in `startup_failure` (cb69db3, decided). Pins
+  today: `actions/checkout` v4.4.0, `actions/setup-python` v5.6.0. A version bump changes the SHA and the comment
+  together.
 
 ## 16. Revision log
 
@@ -1100,3 +1236,250 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   (`mu2edaq-dotfiles/report-raw/1`, `report-run/1`) and account-script protocol (`@@facts`, `@@exists`,
   `@@status rc=N`, `@@end`) are specified in `docs/rollout/handoff/D.md`. Open for integration: `report.*` keys in
   `config/fleet.yaml` must not warn in deploy (D-5).
+- **1.3 (2026-12-08, Phase 2 merged: A1–A6, C, D).** Folds in every request to the captain, and every request for a
+  contract or DESIGN change, of the twelve hand-offs (`docs/rollout/handoff/{A0,A1,A2,A3,A4,A5,A6,B,C,D,E,T}.md`)
+  that 1.2 did not contain; DESIGN changed with it (B.1–B.4, B.6, B.7, B.9–B.15, C.1–C.5). Source tags in brackets.
+  - **Corrections of what 1.2 stated wrongly:**
+    - §3 the out-of-band line: 1.2's `'MU2EDAQ_DOTFILES_DISABLE=1 exec bash -l'` is `Command not found` in a tcsh
+      login shell; now `'exec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 bash -l'` [C-3].
+    - §3, §4 csh "interactive" is `$?prompt` **and** `-t 0`; non-interactive csh redirects `< /dev/null >& /dev/null`
+      [A2 R2, §2.1].
+    - §4 "under 00–19 nothing may fork" now names its one exception, `14-env.csh`'s interactive `getconf` [A2 R7].
+    - §4 "one fragment failing never stops the next" holds for sh/bash only: tcsh unwinds the whole startup [A2 R1].
+    - §4 the guards are not bash-only: the sh flavour neutralises `exit`/`logout` with aliases [A1-C2b].
+    - §4 `14-env`, `30-identity`, `40-tools`, `50-aliases` rows [A1-C2c–e].
+    - §8 smoke-test ssh form `ssh -G -T -F <file> <dest> true </dev/null` (stderr is never empty without it on
+      OpenSSH >= 9.9) [A4 R1]; the dangling "§12.3" reference.
+    - §13 the MC-1 console route is A6's choice (direct, unverified), no longer "A6 picks" [A6 §4].
+    - §14.3 the payload kind `uninstall` was missing [C §1].
+  - §0: only tcsh, and only builds that read `.cshrc` before `.login` [A2 §4].
+  - §2: `state/tty/` [A5 R4]; the backup index `.mu2edaq-backup`, `packages/<name>.installed` [A4 R3]; `current` swap
+    with BSD `mv -h` and its pre-flight, `releases/*.tmp`, dev release ids of a plain tree, GC as implemented
+    [A4 §1, §3.9, §3.11]; `gnupg/` contents [A5 R6].
+  - §3: reasons `env cmdline file host-file no-runtime no-bashrc`, `/proc/sys/kernel/hostname` under dash,
+    `.bash_logout` honours the switches, `command . … || :`, `set -u` lifted around `/etc/bashrc` [A1-C1]; `.logout`
+    re-checks the switches at logout, `.login` redirect, csh `no-runtime` = unreadable [A2 §2.6, §1].
+  - §4: one driver for bash and sh, its flavours, `sh.sh`/`shrc.sh` [A1-C2a]; driver guards incl. `-u`/`-f`, `-x`/`-v`,
+    SIGINT trap, `_mu2edaq_noexit` [A1-C2b] and their known limit in subshells [A1 open issue 8]; SKIP and `.bash`
+    twins beyond `sh.d` [A1-C2f]; the login flag [A1 §1.2; OD-14]; the `14-env`/`40-tools` semantics of A2 §2.6, which
+    both streams implement (A1 open issue 6 offers the earlier ones) [A1-C2e]; the csh driver order, `frag.csh`,
+    spelled-out digit sets, `login.csh` [A2 §2.2, §2.5, §2.6]; csh lint rules [A2 §2.5]; no csh error containment
+    [A2 §2.4, R1].
+  - §5: non-interactive csh skips `dotfiles.env`, csh list knobs with blanks [A2 §2.2, §2.6]; timeouts of `0` fall
+    back in the helpers [A3 R2]; `NO_PROMPT` [A5 R5] and `NO_NETWORK` [A4 §3.13] are not rendered knobs; fleet
+    settings never reuse a knob name [B]; relative `KRB_FALLBACK_KEYTAB` [A3 §1.6].
+  - §6: `df_rt`, the `df_lock_state` owner form, `df_vercmp` status 2 [A0 §1.3]; `lib/krb.sh` details [A3 §1.6];
+    `lib/trust.sh` functions, `DF_TRUST_TIMEOUT`, `DF_NET_TIMEOUT` [A5 R1]; A4's `df_integrity_scan` and
+    `df_ssh_expect` [A4 §2.2, §2.3]; the csh libraries [A2 §1].
+  - §7: helper output rules (code printed at the end, csh line form, `--version` form, usage exit 2) [A3 §1.1];
+    consumer convention: sh evaluates session/secrets only on exit 0, identity whatever the status; csh through
+    `lib/evalcode.csh` [A1-C3, A2 §2.3, R4, A3 R3]; the TAIL calling convention [A1 §1.4, A2 R5, A5 §2]; `whoami`
+    without a mode prints on stdout [A3 R2]; `mu2edaq-verify-tag --home`, `mu2edaq-integrity` exit 4 and its
+    `integrity/1` document, `mu2edaq-update-check` exits 0/2/3/4 [A5 R2]; `mu2e-krb` needs get-kerberos-ticket
+    >= 1.3.0 [A3 §1.3, R8].
+  - §8: the options every command accepts, `--home` isolation, exit 2 for a refused dev install [A4 R2, §2.1];
+    `--source` with and without `--version`; default `--on-drift backup` [A4 R3]; the `--json` schemas incl. the
+    `backup` key [A4 §2.1, C-4]; idempotence; the detailed install steps and smoke tests [A4 §1, §2.3, R1]; drift vs
+    legacy, `uninstall` and `--restore latest`, `repair`, `rollback` [A4 §3.2, §3.5–§3.8, R3].
+  - §9.1: MANIFEST paths through `releases/<id>/` [A5 R11]; both scanners' rules and the `integrity.status` mapping
+    [A4 §2.2, R6; A5 §1.3, §2; OD-3]. §9.2: `COMMIT` null for a plain-tree dev install, `INSTALLED_AT` = the release
+    id's stamp [A4 §3.10, §3.14; OD-7]. §9.3: `latest` vocabularies, tag fields on errors and the due rules, the
+    snooze covers older tags [A5 R3]; `history.log` `<who>` [A4 §3.10] and deploy's switch lines [C §2.14];
+    `home-id` values [A4 R3]; `tty/` [A5 R4]; the backup index and package records [A4 R3]. §9.4: one issue per code
+    [A4 R14]; fleet-only codes, `safe_mode.reason`, read-only rules [A4 §2.4; D-3]. §9.5: the update check holds
+    `install.lock`, the TAIL's lock display [A5 §1.4, §2]; deploy never breaks a lock [C §2.10, open issue 4].
+    §9.6: the complete grammar [A0 §1.5, A3 R5]. §9.7: the generic grammar, the Vault rows, the curl path, csh drops
+    [A3 §1.4, §1.5].
+  - §10: binding also with `KRB=off`, no `klist`, unknown uid, the cache name made before anything is destroyed,
+    the row "delegated without a person" [A3 R1, §1.2]; `MU2EDAQ_IDENTITY_CC`, `MU2EDAQ_KRB_PREV` and the
+    `MU2EDAQ_PERSON_SRC` values [A3 R1]; the four `GIT_*` variables always together, csh-unquotable `people.tsv`
+    values ignored in every shell [A3 R11, A6 §1.3]; the identity commands [A3 §1.3, R5].
+  - §11: the VERSION newline rule [A5 R6]; no OpenPGP signature = `unsigned`, the gpg configuration git cannot
+    override, every `VALIDSIG` pinned, the reject and environment reasons, git isolation [A5 §1.1, R2]; the pinned
+    list = `trust-pinned` + `--trust-fingerprint`, and the `--source` fallback [A4 §3.1, R4; OD-1]; keys read from
+    the tagged commit [A5 §1.1, A4 §2.2]; the installer's verifier call [A4 §2.2; OD-2, OD-4]; `common.conf`, the
+    one-time `trustdb.gpg`, dotlocks [A5 R6, R8; OD-6].
+  - §12: tool pins, https only, `DF_PLATFORM`, foreign files in `~/.local/bin` [A4 §1, §3.12]; package records,
+    bounds and states [A4 §2.4, §3.12]; `~/.aliases` left in place [A4 §3.3]; adoption: literal values only, the
+    `.gitconfig` carry-over with `safe.directory`, the legacy `.ssh/config` [A4 §3.4, A6 §1.2 items 6–7].
+  - §13: `config.local` and `IgnoreUnknown`, no tokens [A6 §1.1, §4]; the evaluation form, the comparison rules,
+    smoke versus status [A4 R1, §2.3; A6 §1.2 items 3–4]; the MC-1 console routes [A6 §4].
+  - §14: launcher exit 3 [B]; §14.3 run-directory charset, `account_timeout`, test hooks [B], account scripts,
+    payload kinds and the disable/enable login fallback [C §2.11, §2.12, §2.14]; **§14.4** deploy exit 5 and target
+    statuses [C-1], run directory, journal and account-script documents [C-2], deploy-local codes and settings
+    [C §2.3, §2.4]; **§14.5** the report's settings and exit codes, the `collect.sh` protocol, the `--out` layout,
+    `report-raw/1`, `report-run/1` and `--from-dir` [D-10, D §3].
+  - §15: tcsh needs `run_pty` [A2 §2.1, R8]; the fake fleet's `env -i` limit [C-5, D-7]; CI actions pinned by SHA.
+  - **Decisions recorded** (already taken, not open):
+    - mu2edaq-kerberos **v1.3.0 is held** on `origin/feat/openbao-mgr01` (174913c) until the openbao setup and the
+      keytab migration (U1, U2): power-recovery mints tickets through the sibling checkout. Merging and tagging wait
+      for the user's approval after U2 (U6). Until then `mu2e-krb <id>` refuses the older tool with one line and
+      changes nothing; nothing else in this repository depends on it [A3 R8; §7; DESIGN C.3].
+    - **CI actions are pinned by full commit SHA** (Mu2e organisation policy `sha_pinning_required`; cb69db3) [§15].
+  - **Open for integration** (code owned elsewhere; the contract text already says what is wanted):
+    - `generated/hostgroups.csh` uses `$HOST:ar:q`, which tcsh 6.21 strips to one domain; render
+      `set _mu2edaq_hg_h="$HOST:ar"`, and drop the renderer comment "a quoted pattern is compared literally" (quoted
+      `=~` patterns glob on 6.21–6.24) [A2 R3; A6/captain].
+    - The 1.2 out-of-band line is still printed by the stub comments (`home/bashrc`) and `mu2edaq-dotfiles --help`
+      [C-3; A1, A2, A4].
+    - CI's `tag-version` job strips all white space from VERSION; apply the §11 rule [A5 R6; E].
+    - `df_timeout`'s fallback (no `timeout(1)`, i.e. macOS only) signals CMD but not its children; two load-dependent
+      test failures were seen; consider running CMD in its own process group [A2 R11, A3 R4; captain, `lib/common.sh`].
+    - One interactive login per shell through the real A3/A5 helpers (all tests so far used stand-ins), then the
+      canary on a real terminal [A1-C4, A1 open issue 1, A2 open issue 2; DESIGN B.14 item 14].
+  - **Open decisions:** §17, OD-1 to OD-16. The interpretations A4 §3.2–§3.15, C §2 and D §2–§3 asked to be
+    confirmed are recorded here as implemented: they fill gaps of 1.2 and contradict no other hand-off, except where
+    §17 says so.
+
+## 17. Open decisions
+
+Items the hand-offs left for the captain or the user, or on which two hand-offs disagree. Each has the behaviour
+that is implemented today, a recommended default and the reason. Until decided, the implemented behaviour stands
+and the sections that depend on it point here.
+
+- **OD-1. The pinned list of an existing install, and the `--source` fallback** [A4 §3.1, R4; A4 §2.2; §11].
+  Implemented: `install` pins `state/trust-pinned/signers.fpr` **plus** every `--trust-fingerprint` (1.2 named
+  `trust-pinned` alone). For a first install without either, it falls back to `DIR/config/release-signers.fpr` of
+  `--source DIR`; with `--version`, DIR is the candidate clone, so the candidate chooses its own trust, which §11
+  forbids. Deploy always passes `--trust-fingerprint` (C §2.7) and never reaches the fallback; a person running
+  `install --source <clone> --version V` on a fresh account does.
+  **Recommended:** confirm the union; remove the fallback for `--version` installs, so a first install needs
+  `--trust-fingerprint` (exit 6 "no pinned release signers" otherwise, as today without `--source`).
+  **Why:** the union is what DESIGN B.15's recovery from an expired or rotated key needs (an out-of-band
+  `--trust-fingerprint`), whoever can pass the flag already runs code as the account, and re-pinning stays tied to a
+  verified install whose signer is in the list. No legitimate flow uses the fallback: deploy hands the checkout's
+  list over as `--trust-fingerprint`.
+- **OD-2. Which `mu2edaq-dotfiles` runs a deploy install** [A4 R7 to C; DESIGN C.1 step 4b; §14.3].
+  Implemented: `share/remote/install.sh` runs the candidate clone's `runtime/bin/mu2edaq-dotfiles`, so the verifier
+  that checks the candidate comes from the candidate's work tree. `install.sh` checks HEAD = release commit, but
+  `git checkout --detach` without `-f` keeps local modifications of files that are equal in both commits, so the
+  code that runs is not necessarily the commit's (the release itself is clean: `git archive` of the verified
+  commit). Updates from the login prompt already run the installed release's code.
+  **Recommended:** where a release is installed, deploy runs `~/.mu2edaq/current/bin/mu2edaq-dotfiles install
+  --source ~/.mu2edaq/bootstrap --version V …` (A4's proposal; §8: with `--version`, `--source` names the clone in
+  which the tag is verified); for a first install it keeps the clone's tool and `install.sh` refuses a clone whose
+  work tree is not clean after the checkout.
+  **Why:** an already verified release, integrity-checked at every login, then verifies the next one, as on the
+  prompt path; the change is confined to C's account script. It is defence in depth, not a privilege boundary:
+  whatever can write the home can also edit its stubs. The cost is the one the prompt path already has: the
+  installed, older installer installs the newer release, so a release that needs a newer installer must say so in
+  its release notes and be installed with the clone's tool.
+- **OD-3. Two integrity scanners with different rules** [A4 §2.2, R6 vs A5 §1.3; §9.1].
+  Implemented: the TAIL and `mu2e-whoami` use `mu2edaq-integrity` (A5); `status`, `verify`, `repair` and the
+  install no-op check use `df_integrity_scan` (A4). (1) Only A4 compares `INSTALLED.json` `manifest_sha256`, so only
+  A4 catches an edited but well-formed MANIFEST. (2) Only A5 reports a symlink in a scanned release directory as
+  `unexpected`; A4 lists regular files only, yet the drivers' `[ -f ]` test follows symlinks and sources them.
+  (3) A5 never opens a non-regular file; A4 runs `xargs sha256sum` over every listed path, which blocks on a FIFO, and
+  nothing bounds it in `status`/`verify`. (4) Only A5 rejects absolute, `.` and `..` MANIFEST paths.
+  **Recommended:** one rule set, the stricter side of each point, implemented once (A4's commands call
+  `mu2edaq-integrity --json` under `df_timeout`, or A4 ports points 2–4 and A5 adds point 1), with one shared test
+  corpus.
+  **Why:** the login notice and `mu2edaq-dotfiles verify` must agree, and each scanner misses a case the other
+  catches.
+- **OD-4. Exit status of an install whose verification failed for an environment reason** [A4 §2.2 vs A5 §2; §11].
+  Implemented: every `reject <reason>` (and any other verifier outcome) is exit 6, also `timeout`, `no-tag`,
+  `no-commit`, `gnupg-init`; deploy turns exit 6 into `E_TRUST`. A5 asked consumers to split on
+  `df_trust_reason_is_env`.
+  **Recommended:** environment reasons exit 4 (5 for a failed network fetch, as today); only trust reasons exit 6.
+  **Why:** exit 6 is a security finding; a slow NFS home or the GnuPG lock of OD-6 would otherwise page as a trust
+  failure. The update check already makes this split (`error:` vs `rejected:`).
+- **OD-5. A dev install counts as v0.0.0 in the update check** [A5 R7; A4 §2.4, D §3].
+  Implemented (A5's default): every signed release is offered to a `dev-*` install (notice or prompt); `status`
+  (`update.available`) and the report (`W_UPDATE_AVAILABLE`) never flag one for a dev install, they show the `dev-*`
+  version. Alternative: no update check for dev installs.
+  **Recommended:** keep the default.
+  **Why:** dev installs are refused into a real HOME without `--yes`, so they live in sandboxes and on developer
+  accounts, where the newest signed release is the way back to a verified state; accepting re-verifies everything and
+  needs a human "y", and `UPDATE_MODE=notify|off` in `dotfiles.env` silences it.
+- **OD-6. GnuPG's own dotlocks on NFS homes** [A5 R8; §11].
+  Implemented (A5's default): on. A gpg killed by a timeout on host A leaves `pubring.kbx.lock` naming A; gpg on host
+  B cannot judge it and waits, so checks from B end as `error:timeout` (retried every 4 h; no prompt, no security
+  notice) until a check runs on A, where gpg removes the stale lock. `lock-never` removes the wait but needs every gpg
+  user of the home, manual `mu2edaq-verify-tag` runs included, serialised by `install.lock`.
+  **Recommended:** keep the dotlocks on, together with OD-4.
+  **Why:** the failure is bounded, visible (`W_UPDATE_CHECK_FAILING`) and heals itself, whereas `lock-never` relies on
+  a serialisation that manual runs cannot be held to, and a damaged keyring is worse than a late check.
+- **OD-7. `commit: null` in INSTALLED.json** [A4 §3.11, §3.14, R11 vs D `share/schema/installed-v1.json`; §9.2].
+  Implemented: A4 writes `null` for the `commit` of a dev install from a plain tree; D's schema requires a hex string,
+  so that document does not validate (A4 pins this in `test_installed_json_of_a_plain_tree_has_a_null_commit`).
+  **Recommended:** D's schema allows `null` when `version` is `dev-*`.
+  **Why:** there is no commit to record, `null` is §9.2's convention for an empty value, and a made-up value would
+  look like a real object id; only dev installs are concerned.
+- **OD-8. Automation that commits as a group account** [A6-C6; DESIGN D5, B.15].
+  Implemented: the managed `.gitconfig` sets `user.useConfigOnly=true` without an identity, so `git commit` fails
+  unless the four `GIT_*` variables are set or `~/.gitconfig.local` has a `[user]` section; the `c` alias refuses
+  without the variables in any case. DESIGN B.15's "exception in `account.d`" cannot reach automation: `account.d`
+  runs in the INTERACTIVE phase, and cron jobs, `ssh host cmd` and otsdaq scripts never get there. Options: (a) a
+  `[user]` in that account's `~/.gitconfig.local` (every git process sees it; a person's `GIT_*` still win; a shell
+  without a captured person then commits silently as the group); (b) the automation sets `GIT_AUTHOR_*` and
+  `GIT_COMMITTER_*` itself.
+  **Recommended:** (b) for automation we control, (a) only for an account whose sole committer is automation; decide
+  per account from the baseline report (gate G1, S-09).
+  **Why:** (b) keeps `useConfigOnly`'s protection against a silent group identity for every person who logs in.
+- **OD-9. Home-domain keys and class ranks differ between deploy and report** [C §2.9 and its D-6 section, D §3].
+  Implemented: deploy keys on `marker:<uuid>` (a valid `home-id`) unified with `fs:<owner>:<inode>:<basename of the
+  home>`, never merges two valid markers, and ranks primaries in the §13 class order; the report keys on `(home
+  server, inode, full home path)`, uses the marker only without an inode, and ranks `mgr mc2 mc1-gateway gateway
+  mc1-worker mc1-console teststand`. They agree on MC-2 and MC-1 as they are. DESIGN C.1 describes the full-path key.
+  **Recommended:** one implementation for both tools, deploy's `domains.build_domains`, with the §13 order; DESIGN C.1
+  follows. D-6 (a) and (b) (deploy's pre-state through `collect.sh`; `report-raw/1` records in run directories) can
+  come with it.
+  **Why:** deploy acts on its domains and its mistakes are cheap (a wrong merge is caught by member verification and
+  split; a wrong split costs a no-op install); the basename survives an export mounted elsewhere; the report should
+  show the domains deploy will use.
+- **OD-10. Tool-specific keys in the shared `config/fleet.yaml`** [D-5, C-6].
+  Implemented: `load_settings` warns about unknown keys, so `report.checks`/`report.fail_on` in the shared file would
+  warn in deploy; neither tool writes the file, so nothing warns today. Options: (a) both `report_*` options in B's
+  `FLEET_DEFAULTS`; (b) `load_settings(…, foreign=("report",))`.
+  **Recommended:** (a).
+  **Why:** two keys; one table keeps the rule "never reuse a knob name" (§5) testable in one place, and `--show-config`
+  of either tool shows every key of the shared file.
+- **OD-11. Local status and the report derive three codes differently** [A4 §2.4, R12 vs D §3; §9.4].
+  Implemented: `status` raises `W_K5LOGIN_MISSING` and `W_KEYTAB_MISSING` only for accounts of
+  `generated/accounts.tsv`, `W_SSH_SELECTOR` only when `packages.tsv` releases mu2edaq-cluster-tools, and keeps
+  `~/.tcshrc` out of `W_DRIFT` (it is `W_TCSHRC_SHADOW`); the report raises all of them unconditionally (and
+  `W_DRIFT` for `.tcshrc` as well).
+  **Recommended:** the report adopts A4's three conditions.
+  **Why:** the fleet result does not change (the report collects only accounts of `config/accounts.yaml`, and
+  packages.tsv releases cluster-tools), one code is not reported twice, and §9.4's "the local command and the report
+  agree" becomes true.
+- **OD-12. Expected but absent accounts** [DESIGN C.1 step 3 vs C §2.2 vs D §3].
+  Implemented: DESIGN C.1 asks for "a warning when `expected_on` covers that host's class". Deploy marks such a
+  target `skipped` (run exit 1); the report keeps `I_ACCOUNT_ABSENT` at info (C.2 fixes its severity) with the detail
+  "config/accounts.yaml expects it on <class> hosts". A missing home is `E_HOME_MISSING` where expected, else
+  `I_NO_HOME`.
+  **Recommended:** keep both tools as they are and make DESIGN C.1 say so; add no new code.
+  **Why:** D10 acts on accounts only where they exist, so absences are normal (mu2epro on mgr-01) and a warning per
+  wave would be noise; the absence stays visible in both outputs.
+- **OD-13. A Ctrl-C in the payload's first moments** [A2 R12; B].
+  Observed once under load: `test_B_payload.py::test_signal_removes_the_work_directory[posix-2-130]` timed out because
+  `bash --posix -s` did not exit within 20 s of a SIGINT sent a fixed 0.3 s after `run.sh` appeared; the payload ran
+  its `sleep 30`. It passed 3 of 3 runs in isolation. A2 asks whether a SIGINT before the payload's handling is in
+  place may be lost.
+  **Recommended:** no; make the test wait for a readiness marker instead of the fixed delay, reproduce, and fix the
+  start-up order in B if the loss is real.
+  **Why:** remote runs never receive the operator's SIGINT (no tty; the local ssh is killed and `account_timeout`
+  bounds the remote side), so only `--local` runs and the test are exposed, but an interrupt that is silently lost must
+  not be designed in.
+- **OD-14. How the sh driver tells a login shell** [A1 §1.2 and A1-A3 vs A3 §1.2].
+  A3's documentation tells callers to pass `--login` for sh when `$0` starts with `-`; A1's driver uses `.profile`'s
+  `_mu2edaq_login=1`, because `$0` misses `sh -l`.
+  **Recommended:** A1's rule, as §4 and §7 state; A3 updates its header comment and §1.2.
+  **Why:** the caller decides, and A1's rule is the one tested for `sh -l`.
+- **OD-15. Rollout tracker** [T-5.1, T-5.4, T-5.5].
+  (a) The scopes of streams G2, I, J and M come from DESIGN C.3 and still carry a `note`; (b) the `mc1-console` and
+  `teststand` rows of the compatibility matrix are provisional until the G1 baseline lists the accounts present;
+  (c) the tracker artifact of P1 step 4 was not published (T may only write files). Also, `tracker.yaml` marks gate
+  **G1** `done` while P4 and S-09 are pending, which looks like a confusion with stream G1 (shifter-tools 1.2.0).
+  **Recommended:** (a) confirm the C.3 scopes and drop the notes; (b) re-derive both rows from S-09; (c) publish
+  `docs/rollout/ROLLOUT-TRACKER.html` (self-contained) as a private artifact; set gate G1 back to `pending`.
+  **Why:** (a) the scopes are DESIGN C.3's rows; (b) only the baseline knows which accounts exist; (c) the plan calls
+  for it; G1 is where OD-8 and the root-owned homes are decided.
+- **OD-16. D22 and D23** [DESIGN A.1; A3 §4; tracker U5].
+  Defaults taken while the user was away: `KRB_PURGE_SHARED=always`, `KRB_GROUP_KINIT=login`, `IDENTITY_BIND=tty`. A3
+  notes that `always` purges the shared cache at every interactive start whose `KRB5CCNAME` is shared, VNC xterms
+  included, which is the legacy behaviour.
+  **Recommended:** keep the defaults through the canaries and re-confirm them at the G3 pause, with the VNC-xterm
+  purge put to the user explicitly.
+  **Why:** they reproduce the legacy behaviour, and each can be reversed per account through `dotfiles.env` without a
+  release.
