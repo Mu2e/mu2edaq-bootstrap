@@ -223,8 +223,9 @@ def test_fleet_defaults_against_the_repo_fleet_yaml():
 
 
 def test_tool_keys_are_known_to_every_tool(tmp_path):
-    """C-6/D-5: the fleet YAML files are shared, so neither tool warns about the other's keys: deploy reads
-    report.* without a warning, the report reads deploy's keys without one; typos still warn in both."""
+    """C-6/D-5 and INTERFACES 17.1 OD-10: the fleet YAML files are shared. report.* is part of FLEET_DEFAULTS, so
+    deploy reads it (and shows it) like every fleet key; deploy's own keys are known to the report as well, so
+    neither tool warns about the other's keys; typos still warn in both."""
     shared = write(tmp_path / "shared.yaml", "\n".join([
         "report: {checks: [dotfiles, kerberos], fail_on: error}",
         "checkout: /srv/checkout",
@@ -233,26 +234,30 @@ def test_tool_keys_are_known_to_every_tool(tmp_path):
         "lock_retry_delay: 2.5",
         "limits: {total: 8}",
     ]) + "\n")
+    assert {"report_checks", "report_fail_on"} <= set(FLEET_DEFAULTS)
     deploy_table = dict(FLEET_DEFAULTS, **st.DEPLOY_OPTIONS)
-    report_table = dict(FLEET_DEFAULTS, **st.REPORT_OPTIONS)
     d = load_settings(None, deploy_table, {}, (), [shared])
-    r = load_settings(None, report_table, {}, (), [shared])
+    r = load_settings(None, FLEET_DEFAULTS, {}, (), [shared])
     assert d.warnings == [] and r.warnings == []
     assert (d.checkout, d.runs_dir, d.lock_retries, d.lock_retry_delay, d.parallel) == (
         "/srv/checkout", "/srv/runs", 5, 2.5, 8)
-    assert not hasattr(d, "report_checks") and not hasattr(r, "checkout")
+    assert (d.report_checks, d.report_fail_on) == (("dotfiles", "kerberos"), "error")
+    assert not hasattr(r, "checkout")
     assert (r.report_checks, r.report_fail_on, r.parallel) == (("dotfiles", "kerberos"), "error", 8)
+    env = {"MU2EDAQ_DOTFILES_REPORT_FAIL_ON": "never", "MU2EDAQ_DOTFILES_REPORT_CHECKS": "ssh"}
+    r = load_settings(None, FLEET_DEFAULTS, env, (), [shared])
+    assert (r.report_checks, r.report_fail_on, r.sources["report_fail_on"]) == (("ssh",), "never", "env")
     typo = write(tmp_path / "typo.yaml", "report: {chekcs: [all]}\nrun_dir: /x\n")
-    for table in (deploy_table, report_table):
+    for table in (deploy_table, FLEET_DEFAULTS):
         joined = "\n".join(load_settings(None, table, {}, (), [typo]).warnings)
         assert "'report.chekcs'" in joined and "'run_dir'" in joined
-    assert set(st.TOOL_OPTIONS) == {"deploy", "report"}
 
 
 def test_tool_tables_never_collide():
-    """Each tool table adds names, environment variables and YAML keys of its own."""
+    """Deploy's table adds names, environment variables and YAML keys of its own; within FLEET_DEFAULTS every
+    environment name and YAML key is unique too ("never reuse a knob name")."""
     seen_env, seen_yaml = {}, {}
-    for table_name, table in [("fleet", FLEET_DEFAULTS)] + sorted(st.TOOL_OPTIONS.items()):
+    for table_name, table in (("fleet", FLEET_DEFAULTS), ("deploy", st.DEPLOY_OPTIONS)):
         for name, opt in table.items():
             env = opt.env or name.upper()
             ypath = opt.yaml or name

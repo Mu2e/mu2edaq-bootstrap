@@ -86,8 +86,9 @@ _FPR_RE = re.compile(r"[0-9A-Fa-f]{40}")
 _UTC_RE = re.compile(r"[0-9]{8}T[0-9]{6}Z")
 _LEGACY_NAMES = (".bashrc", ".bash_profile", ".bash_logout", ".aliases", ".profile")
 
-#: Deploy-only settings (environment / .env / command line; kept out of the shared fleet.yaml). The table lives
-#: in settings.py, next to the report's, so neither tool warns about the other's YAML keys (C-6/D-5).
+#: The fleet table (which includes the report's two settings, INTERFACES 17.1 OD-10) plus the deploy-only settings
+#: (environment / .env / command line; kept out of the shared fleet.yaml). DEPLOY_OPTIONS lives in settings.py, so
+#: the report does not warn about deploy's keys either (C-6/D-5).
 DEPLOY_DEFAULTS: Dict[str, Option] = dict(FLEET_DEFAULTS, **DEPLOY_OPTIONS)
 
 CHECKLIST = (

@@ -18,9 +18,9 @@ Modes:
   of bare ``status --json`` documents (``*.json``) collected some other way. Nothing is contacted.
 
 Settings precedence (DESIGN C.1): command line > ``MU2EDAQ_DOTFILES_*`` environment > ``.env`` > YAML
-(``--config``, ``~/.config/mu2edaq/bootstrap/fleet.yaml``, ``config/fleet.yaml``) > built-in. The report adds two
-settings to deploy's table: ``report.checks`` (``MU2EDAQ_DOTFILES_REPORT_CHECKS``) and ``report.fail_on``
-(``MU2EDAQ_DOTFILES_REPORT_FAIL_ON``).
+(``--config``, ``~/.config/mu2edaq/bootstrap/fleet.yaml``, ``config/fleet.yaml``) > built-in. The report's two
+settings are part of the shared fleet table (``settings.FLEET_DEFAULTS``, INTERFACES 17.1 OD-10):
+``report.checks`` (``MU2EDAQ_DOTFILES_REPORT_CHECKS``) and ``report.fail_on`` (``MU2EDAQ_DOTFILES_REPORT_FAIL_ON``).
 
 Output: the text summary on stdout (``--json``: the JSON document instead); with ``--out DIR`` also
 ``report.json``, ``report.txt``, ``report.html`` and ``raw/`` (one redacted raw record per target plus
@@ -56,7 +56,7 @@ from ..accounts import AccountsError, load_accounts
 from ..executor import Limits
 from ..inventory import Host, Inventory, InventoryError, find_inventory, load_host_classes, load_inventory
 from ..selectors import SelectionError, add_arguments, select
-from ..settings import FLEET_DEFAULTS, REPORT_OPTIONS, SettingsError, describe, load_settings, standard_paths
+from ..settings import FLEET_DEFAULTS, SettingsError, describe, load_settings, standard_paths
 from ..sshcmd import SshConfigError, write_ssh_config
 from ..versions import VersionsError, latest, remote_releases
 from . import aggregate, render_html, render_json, render_text, rules
@@ -83,12 +83,11 @@ EXIT_INCOMPLETE = 3
 EXIT_USAGE = 64
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
-#: deploy's option table plus the report's own settings (settings.REPORT_OPTIONS: the tables live together in
-#: settings.py, so neither tool warns about the other's YAML keys, C-6/D-5).
+#: The fleet option table, which holds report_checks and report_fail_on as well (INTERFACES 17.1 OD-10); only the
+#: help text of report_checks is the report's own (it names the checks of rules.py).
 REPORT_DEFAULTS: Dict[str, Any] = dict(FLEET_DEFAULTS)
-REPORT_DEFAULTS.update(REPORT_OPTIONS)
 REPORT_DEFAULTS["report_checks"] = dataclasses.replace(
-    REPORT_OPTIONS["report_checks"],
+    FLEET_DEFAULTS["report_checks"],
     help="checks: all (= %s) plus the opt-ins %s" % (",".join(rules.DEFAULT_CHECKS), ",".join(rules.OPT_IN_CHECKS)))
 _ACCOUNT_RE = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
 _DEST_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._@-]{0,252}")
