@@ -126,7 +126,7 @@ def test_required_content(data):
     assert [p["id"] for p in data["phases"]] == ["P%d" % i for i in range(7)]
     assert phases["P0"]["status"] == "done" and phases["P0"]["date"] == "2026-12-08"
     assert phases["P1"]["status"] == "done"
-    assert phases["P2"]["status"] == "in-progress"
+    assert phases["P2"]["status"] == "done" and phases["P2"]["date"] == "2026-12-09"
     p0 = " ".join(phases["P0"]["details"])
     for needle in ("d50cfad", "18", "otsdaq-mu2e-config", "phone-notification-system"):
         assert needle in p0
@@ -135,7 +135,7 @@ def test_required_content(data):
         assert needle in p1
     assert [g["id"] for g in data["gates"]] == ["G0", "G1", "G2", "G3", "G4.n", "G5"]
     want_streams = {"A0", "A1", "A2", "A3", "A4", "A5", "A6", "B", "C", "D", "E", "F", "G1", "G2",
-                    "H", "I", "J", "K", "L", "M", "R", "T"}
+                    "H", "I", "J", "K", "L", "M", "R", "T", "X"}
     assert {s["id"] for s in data["streams"]} == want_streams
     decisions = {d["id"]: d for d in data["decisions"]}
     assert sorted(decisions, key=lambda x: int(x[1:])) == ["D%d" % i for i in range(1, 25)]

@@ -17,7 +17,7 @@ schema: mu2edaq-bootstrap/tracker/1
 project:
   name: mu2edaq-bootstrap
   repo: github.com/Mu2e/mu2edaq-bootstrap (public; submodule of Mu2e/mu2edaq-main)
-  updated: "2026-12-08"
+  updated: "2026-12-09"
   version: "0.0.0 (pre-release; first signed tag will be v0.9.0 at G0)"
   summary: >-
     Managed, signed, hash-manifested login environment (bash primary; sh and csh/tcsh at parity)
@@ -63,8 +63,9 @@ phases:
       - "Submodule registered in mu2edaq-main 5311a9b."
   - id: P2
     name: Parallel implementation (workflow streams)
-    status: in-progress
-    summary: "Phase 1 and Phase 2 merged 2026-12-08 (all eight runtime/fleet streams; bootstrap main 095da23). Phase 3a running: X end-to-end integration and K2 contract 1.3; then R review and F docs."
+    status: done
+    date: "2026-12-09"
+    summary: "Phase 1 and Phase 2 merged 2026-12-08 (all eight runtime/fleet streams; bootstrap main 095da23). Phase 3 merged 2026-12-09: X end-to-end integration (a1c4f9e), K2 contract 1.3, R adversarial review and fix pass with contract 1.4 (4878107), F docs and man pages (063f64a)."
     details:
       - "Each stream works in its own worktree and branch; the merge captain rebases, runs the full tests, merges --ff-only, pushes and bumps the pointer."
       - "R (independent review per changed repo, then a fix pass) closes the phase."
@@ -72,10 +73,15 @@ phases:
       - "Phase 2: six streams were cut off by an account usage limit at 16:20 and resumed by continuation agents; integration fixes: harness ssh-fragment parsing, JSON nulls, EL bash/tcsh parity baseline, A5 test vs .gitconfig.local; contract 1.2."
       - "GitHub CI: actions pinned by SHA (Mu2e org policy); EL container jobs green; ubuntu/macOS runner jobs being fixed in X (includes a real defect: gh --version writes ~/.config/gh/device-id during read-only probes)."
       - "mu2edaq-kerberos v1.3.0 is held on origin/feat/openbao-mgr01: power-recovery mints tickets through the sibling checkout, so v1.3.0 must wait for the openbao setup and keytab migration (U1, U2)."
+      - "Phase 3a: X ran a REAL install of the tree end to end (27 defects fixed, among them three SECURITY ones: the candidate's own verifier vouching for itself, the --source trust fallback, a dirty clone); K2 folded the Phase-2 hand-offs into contract 1.3 and the captain decided OD-1..OD-16 (INTERFACES 17.1)."
+      - "Phase 3b: R reviewed adversarially (31 confirmed findings); R-FIX fixed each with a regression test, did OD-3, OD-4, OD-9 and OD-14 and wrote contract 1.4; interactive logins 22-33 ms cheaper (DESIGN B.13). F wrote README, INSTALL, CHANGELOG, ARCHITECTURE, OPERATIONS, TESTING, OPENBAO, 42 man pages, CMake and bootstrap.sh in parallel; its findings BS-001..BS-005 went to the v0.9.0 preparation (P3)."
   - id: P3
     name: G0 gate and signed v0.9.0
-    status: pending
+    status: in-progress
     summary: Hermetic suite green on almalinux:9, almalinux:10 and macOS; shellcheck, tcsh -n and mandoc clean; signed tag v0.9.0.
+    details:
+      - "Release preparation on release/0.9.0-prep (from main 063f64a): docs and DESIGN synced with the review fixes (RFIX 4), BS-001..BS-005 (releases ship the man pages, contract 1.5), VERSION 0.9.0."
+      - "Still to do for G0: CI green on GitHub (no push from the preparation branch), then the signed tag v0.9.0 by the release manager (docs/OPERATIONS.md 4.1)."
   - id: P4
     name: Live checks (G1 baseline, G2 sandbox)
     status: pending
@@ -210,7 +216,7 @@ streams:
     repo: mu2edaq-bootstrap
     worktree: null
     branch: null
-    status: pending
+    status: done
     depends_on: [A1, A2, A3, A4, A5, A6, C, D]
   - id: G1
     name: "shifter-tools 1.2.0 (install-commands.sh, daq_env_set/unset; tag t01.02.00)"
@@ -277,8 +283,15 @@ streams:
     repo: all changed repos
     worktree: null
     branch: null
-    status: pending
+    status: done
     depends_on: [A1, A2, A3, A4, A5, A6, B, C, D, E, F, G1, H, K, L]
+  - id: X
+    name: "End-to-end integration (a real install of the tree; OD-1, OD-2, OD-7, OD-10, OD-11, OD-13)"
+    repo: mu2edaq-bootstrap
+    worktree: null
+    branch: null
+    status: done
+    depends_on: [A1, A2, A3, A4, A5, A6, B, C, D, E]
   - id: T
     name: "Rollout tracker and legacy fingerprints"
     repo: mu2edaq-bootstrap
@@ -308,11 +321,11 @@ tests:
       - {id: H-15, covers: "report rules, golden outputs, HTML without external URLs, schema", status: pass}
       - {id: H-16, covers: report is read-only, status: pass}
       - {id: H-17, covers: no principals or secrets in output, status: pass}
-      - {id: H-18, covers: man pages and docs, status: pending}
-      - {id: H-19, covers: CMake/ctest, status: pending}
+      - {id: H-18, covers: man pages and docs, status: pass}
+      - {id: H-19, covers: CMake/ctest, status: pass}
       - {id: H-20, covers: "Python 3.9, stdlib + yaml only", status: pass}
       - {id: H-21, covers: shellcheck, status: pass}
-      - {id: H-22, covers: runtime contract (DESIGN B.14), status: partial}
+      - {id: H-22, covers: runtime contract (DESIGN B.14), status: pass}
       - {id: H-23, covers: H-07 and H-22 inside the almalinux:9 and almalinux:10 containers, status: pass}
   - group: S
     name: Live sandbox (each run checks zero writes to the real home)
@@ -477,6 +490,9 @@ ledger:
       - {sha: "9256048", date: "2026-12-08", phase: P2, subject: "Phase 2: A6 ssh/git and D report merged; contract 1.2"}
       - {sha: "9c76735", date: "2026-12-08", phase: P2, subject: "Phase 2: A1, A2, A3, A5 runtime and C deploy merged"}
       - {sha: "095da23", date: "2026-12-08", phase: P2, subject: "Phase 2 complete: A4 installer CLI merged"}
+      - {sha: "a1c4f9e", date: "2026-12-09", phase: P2, subject: "Phase 3a: X end-to-end integration merged (27 defects, OD-1/2/7/10/11/13)"}
+      - {sha: "4878107", date: "2026-12-09", phase: P2, subject: "Phase 3b: R-FIX review fixes merged (31 findings, OD-3/4/9/14, contract 1.4)"}
+      - {sha: "063f64a", date: "2026-12-09", phase: P2, subject: "Phase 3: F docs, man pages, CMake and bootstrap.sh merged"}
   - repo: mu2edaq-shifter-tools
     commits:
       - {sha: "e83d612", date: "2026-12-08", phase: P2, subject: "1.2.0: install-commands.sh, keyed ~/.mu2edaq/env writes (tag t01.02.00)"}
