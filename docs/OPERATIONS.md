@@ -367,7 +367,7 @@ I_ACCOUNT_ABSENT I_NO_HOME I_ROOT_PATH_USED I_SHARED_HOME I_ACTIVE_SESSIONS I_TH
 |---|---|---|
 | `E_UNREACHABLE` | host or account not reachable (also: root path without `runuser`, or not uid 0, and no login fallback; or every attempt throttled, reach `throttled`) | check the host (`ssh -v`), the jump host and `--jump-user`; rerun with `--hosts HOST`; throttled: wait a minute, rerun in root mode (1.12) |
 | `E_AUTH_DENIED` | every access mode was denied | valid ticket; your principal in the account's `~/.k5login`; `--access root` where the class allows it |
-| `E_HOME_MISSING` | the home does not exist where the account is expected | create it with the right owner (Ansible `fix_home_ownership`, or `mkhomedir_helper ACCOUNT`); deploy skips the target until then |
+| `E_HOME_MISSING` | the home does not exist where the account is expected (the staged status describes it and exits 4; no other issue is reported for the target) | create it with the right owner (Ansible `fix_home_ownership`, or `mkhomedir_helper ACCOUNT`); deploy skips the target until then |
 | `E_HOME_NOT_OWNED` | the home is not owned by the account | `chown ACCOUNT: HOME` (Ansible `fix_home_ownership`); until then only the root path works |
 | `E_HOME_NOT_WRITABLE` | the account cannot write its home | mode, read-only mount, full filesystem (`df -h HOME`) |
 | `E_SHELL_INVALID` | missing or `nologin` login shell | a valid shell (`/bin/bash`) in passwd/LDAP |
@@ -404,7 +404,7 @@ I_ACCOUNT_ABSENT I_NO_HOME I_ROOT_PATH_USED I_SHARED_HOME I_ACTIVE_SESSIONS I_TH
 | `W_TOOL_MISSING` | a required tool, or a released package, is missing | `mu2edaq-dotfiles install --packages-only`, or the OS package |
 | `W_SECRET_IN_DOTFILE` | secret-looking exports in login files, or a `secrets.env` wider than 0600 | move them to `~/.mu2edaq/secrets.env` (0600) or Vault, remove them from the file, **rotate the secret** |
 | `W_SHARED_VAULT_TOKEN` | a shared `~/.vault-token` exists | remove it; `mu2e-vault-login` keeps the token in the shell only |
-| `W_VAULT_UNREACHABLE` | OpenBao on mu2e-mgr-01:8200 not reachable | is openbao up; is port 8200 reachable from the host |
+| `W_VAULT_UNREACHABLE` | OpenBao on mu2e-mgr-01:8200 not reachable; the report's detail ends with the reason from curl's exit status (host record `vault.reason`, `vault.curl_rc`) | by reason: `refused` (7) or `timeout` (28): port 8200/tcp on mu2e-mgr-01 is not open to this host, fix firewalld on mu2e-mgr-01 or the network ACL between them (a REJECT gives refused, a DROP timeout); `tls` (35, 51, 53, 54, 58, 59, 60, 64, 66, 77, 80, 82, 83, 90, 91): this host does not trust the server certificate, install the issuing CA (`/etc/pki/ca-trust/source/anchors/`, `update-ca-trust`); `dns` (6): the host's resolver; `other:<rc>`: curl(1) EXIT CODES. Check from the host with `curl -sv https://mu2e-mgr-01.fnal.gov:8200/v1/sys/health`; without a reason (an older collector): is openbao up, is port 8200 reachable |
 | `W_UPDATE_CHECK_FAILING` | the background update check fails (`error:*` in `state/latest`) | GitHub reachability, then `mu2edaq-dotfiles update --check`; `error:no-pinned`: 3.4 |
 | `W_BACKUPS_LARGE` | `~/.mu2edaq/backups` above 256 MiB or 30 sets | prune old sets after review (never automatic) |
 | `W_HOME_ID_CONFLICT` | the `home-id` marker belongs to another home (copied home) | `rm ~/.mu2edaq/state/home-id`; the next install writes a new one |
@@ -418,7 +418,7 @@ I_ACCOUNT_ABSENT I_NO_HOME I_ROOT_PATH_USED I_SHARED_HOME I_ACTIVE_SESSIONS I_TH
 | Code | Reading | Fix |
 |---|---|---|
 | `I_ACCOUNT_ABSENT` | the account does not exist on the host | none, unless `config/accounts.yaml` expects it on this class (the detail says so): then create it |
-| `I_NO_HOME` | no home on this host, not expected | none; deploy skips the target |
+| `I_NO_HOME` | no home on this host, not expected (a passwd entry without a home, as mu2ecrv and mu2ecr01..06 on mu2e-mc1-worker-05 in the 2026-12-09 baseline) | none; deploy skips the target |
 | `I_ROOT_PATH_USED` | login was denied; the root path was used | add your principal to `~/.k5login` if login access is wanted |
 | `I_SHARED_HOME` | the home is one domain over several hosts | none; one install per domain |
 | `I_K5LOGIN_OPERATOR_ABSENT` | the `--operator-principal` is not in `~/.k5login` | add it if that operator needs login access |

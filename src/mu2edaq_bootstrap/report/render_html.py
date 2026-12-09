@@ -233,12 +233,15 @@ def _hosts(hosts: Sequence[Mapping[str, Any]]) -> str:
     for h in hosts:
         tools = ", ".join("%s %s" % (k, v) for k, v in (h.get("tools") or {}).items() if v) or ""
         vault = h.get("vault") or {}
+        vault_state = vault.get("health")
+        if vault_state and vault.get("reason"):
+            vault_state = "%s (%s)" % (vault_state, vault["reason"])
         rows.append('<tr><td class="mono">%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td>'
                     '<td>%s</td><td class="mono">%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>'
                     % (_e(h["fqdn"]), _e(h.get("class")), _e(", ".join(h.get("groups") or [])),
                        _e(("%s@%s" % (h.get("jump_user") or "", h["jump"])) if h.get("jump") else ""),
                        _e(h["reach"]), _e(h.get("via")), _e(h.get("os")), _e(tools),
-                       _e(vault.get("health")), _e(h.get("github")), _e(", ".join(h.get("accounts_seen") or [])),
+                       _e(vault_state), _e(h.get("github")), _e(", ".join(h.get("accounts_seen") or [])),
                        _e(", ".join(h.get("accounts_absent") or []))))
     return "<h2>Hosts (%d)</h2>" % len(hosts) + _table(
         ["host", "class", "groups", "jump", "reach", "via", "os", "tools", "vault", "github", "accounts seen",

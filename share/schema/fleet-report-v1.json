@@ -160,7 +160,10 @@
           "required": ["addr", "health"],
           "properties": {
             "addr": {"type": ["string", "null"]},
-            "health": {"enum": [null, "ok", "standby", "sealed", "uninitialized", "unreachable", "error", "skipped"]}
+            "health": {"enum": [null, "ok", "standby", "sealed", "uninitialized", "unreachable", "error", "skipped"]},
+            "reason": {"type": ["string", "null"], "pattern": "^(dns|refused|timeout|tls|http:[1-9][0-9]{2}|other:[0-9]+)$",
+                       "description": "why the health probe failed (unreachable or error only): curl's exit status 6 dns, 7 refused, 28 timeout, 35 51 53 54 58 59 60 64 66 77 80 82 83 90 91 tls, an unexpected HTTP answer, other:<rc>"},
+            "curl_rc": {"type": ["integer", "null"], "minimum": 0, "description": "curl's exit status (unreachable or error only)"}
           }
         },
         "github": {"enum": [null, "ok", "unreachable", "skipped"]},

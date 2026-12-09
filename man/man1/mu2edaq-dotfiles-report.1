@@ -52,6 +52,15 @@ default this checkout) inside the payload and runs it as
 so every target answers with the same schema
 .RB ( share/schema/status-v1.json )
 and never-installed homes work.
+A home that does not exist is described by that status too (exit 4,
+.B home_stat.exists
+false) and reported as
+.B E_HOME_MISSING
+where
+.B config/accounts.yaml
+expects the account on the host's class, else
+.BR I_NO_HOME ,
+with no other issue for that target.
 The payload's temporary directory under
 .B /tmp
 is the only trace, removed when the session ends.
@@ -227,6 +236,26 @@ With
 .BR network ,
 one account per host probes Vault health (the staged tree's address only) and
 GitHub.
+When the Vault probe gets no answer (or an unexpected one), the host record's
+.B vault.reason
+says why, from curl's exit status
+.RB ( vault.curl_rc ):
+.B dns
+(6),
+.B refused
+(7: refused or rejected),
+.B timeout
+(28: dropped),
+.B tls
+(35, 51, 53, 54, 58, 59, 60, 64, 66, 77, 80, 82, 83, 90, 91: handshake or
+certificate trust),
+.BI http: CODE
+or
+.BI other: RC ;
+.B W_VAULT_UNREACHABLE
+carries it in its detail, and its hint names who fixes it: the port on the
+Vault server (firewalld or a network ACL) for refused and timeout, the host's
+CA trust store for tls, its resolver for dns.
 .TP
 .BR \-\-fail\-on " never|warn|error"
 Exit-code threshold (default

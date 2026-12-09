@@ -35,7 +35,7 @@ and refuses to render when they disagree (exit 3).
 | `mu2e-vault-login` | on demand: kinit the person into a temporary cache (password on `/dev/tty`), SPNEGO login, destroy the temporary cache; emits the same three variables | always available |
 | `mu2e-krb <identity>` | `get-kerberos-ticket <identity> --addr ... --kv-mount mu2edaq --base-path kerberos --no-auto-login --cache <private cache>` with the shell's token; needs mu2edaq-kerberos >= 1.3.0 | refuses until v1.3.0 |
 | `mu2e-whoami` | Vault address and whether a token is present (never the token), and whether a `~/.vault-token` exists | |
-| `status`, report | `vault.addr`, `vault.reachable` (`status` without `--no-network`; the report's `network` check probes `/v1/sys/health` once per host), `W_VAULT_UNREACHABLE`, `W_SHARED_VAULT_TOKEN` | |
+| `status`, report | `vault.addr`, `vault.reachable` (`status` without `--no-network`; the report's `network` check probes `/v1/sys/health` once per host and, when it gets no answer, records why from curl's exit status: `vault.reason` `dns`, `refused`, `timeout`, `tls`, `http:<code>` or `other:<rc>`, and `vault.curl_rc`), `W_VAULT_UNREACHABLE` (its detail names the reason, its hint who fixes it: docs/OPERATIONS.md section 2), `W_SHARED_VAULT_TOKEN` | |
 | packages step | `bao` 2.6.6 (same as the server) installed in `~/.local/bin` when missing | |
 
 Properties that hold in every path: the token lives only in the shell environment, bound to the tty (a shell on

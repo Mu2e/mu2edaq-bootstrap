@@ -361,6 +361,66 @@ def test_opt_in_and_network_facts():
     assert "W_VAULT_UNREACHABLE" not in no_net
 
 
+@pytest.mark.parametrize("reason, rc, words", [
+    ("refused", 7, ("Port 8200/tcp on mu2e-mgr-01.fnal.gov refuses", "firewalld", "network ACL")),
+    ("timeout", 28, ("port 8200/tcp of mu2e-mgr-01.fnal.gov", "drops the packets", "firewalld")),
+    ("tls", 60, ("does not trust the certificate", "update-ca-trust")),
+    ("dns", 6, ("mu2e-mgr-01.fnal.gov does not resolve on mu2e-trk-01", "resolv.conf")),
+    ("other:56", 56, ("curl exited 56",)),
+])
+def test_vault_unreachable_says_why_and_who_fixes_it(reason, rc, words):
+    """Live baseline: Vault "ok" on mu2e-mgr-01 itself, "unreachable" from trk-01, mu2egateway01, mc1-worker-05 and
+    mc1-cr-01. The detail carries the collector's reason and curl's exit status; the hint is the reason's: the
+    network path (firewalld on the server or an ACL) for refused and timeout, the host's CA trust for tls, its
+    resolver for dns."""
+    trk = "mu2e-trk-01.fnal.gov"
+    t = target(healthy(), host=trk, cls="mc2")
+    facts = {"os": "AlmaLinux 9.9", "vault.addr": "https://mu2e-mgr-01.fnal.gov:8200", "vault.health": "unreachable",
+             "vault.reason": reason, "vault.curl_rc": str(rc)}
+    (issue,) = [i for i in rules.evaluate(t, ctx(host_facts={trk: facts})) if i.code == "W_VAULT_UNREACHABLE"]
+    assert issue.detail == "https://mu2e-mgr-01.fnal.gov:8200 not reachable from mu2e-trk-01: %s (curl exit %d)" % (
+        reason, rc)
+    for word in words:
+        assert word in issue.hint, (word, issue.hint)
+    assert issue.hint != rules.RULES["W_VAULT_UNREACHABLE"].hint and issue.hint.endswith(".")
+    assert rules.vault_reason(facts) == (reason, rc)
+
+
+def test_vault_reason_without_a_reason_or_when_reachable():
+    """A collector before 1.6 (report) sends no reason: the old detail and the table's hint. A reason is only read
+    for an unreachable or erroring probe, and a malformed one is ignored."""
+    trk = "mu2e-trk-01.fnal.gov"
+    old = {"vault.addr": "https://mu2e-mgr-01.fnal.gov:8200", "vault.health": "unreachable"}
+    (issue,) = rules.evaluate(target(healthy(), host=trk, cls="mc2"), ctx(host_facts={trk: old}))
+    assert issue.detail == "https://mu2e-mgr-01.fnal.gov:8200 not reachable from mu2e-trk-01"
+    assert issue.hint == rules.RULES["W_VAULT_UNREACHABLE"].hint
+    assert rules.vault_reason(old) == (None, None)
+    assert rules.vault_reason({"vault.health": "ok", "vault.reason": "tls", "vault.curl_rc": "60"}) == (None, None)
+    assert rules.vault_reason({"vault.health": "error", "vault.reason": "http:404", "vault.curl_rc": "0"}) == (
+        "http:404", 0)
+    assert rules.vault_reason({"vault.health": "unreachable", "vault.reason": "tls; rm -rf /",
+                               "vault.curl_rc": "x"}) == (None, None)
+
+
+def test_host_record_carries_the_vault_reason():
+    trk, mgr = "mu2e-trk-01.fnal.gov", "mu2e-mgr-01.fnal.gov"
+    a = target(healthy(), host=trk, cls="mc2", facts={"os": "AlmaLinux 9.9", "vault.addr": "https://v:8200",
+                                                       "vault.health": "unreachable", "vault.reason": "refused",
+                                                       "vault.curl_rc": "7"})
+    b = target(healthy(), host=mgr, cls="mgr", facts={"os": "AlmaLinux 9.9", "vault.addr": "https://v:8200",
+                                                       "vault.health": "ok"})
+    hosts = {h["fqdn"]: h for h in aggregate._host_records([a, b])}
+    assert hosts[trk]["vault"] == {"addr": "https://v:8200", "health": "unreachable", "reason": "refused",
+                                   "curl_rc": 7}
+    assert hosts[mgr]["vault"] == {"addr": "https://v:8200", "health": "ok", "reason": None, "curl_rc": None}
+    schema = d.schema("fleet-report-v1")
+    host_schema = schema["definitions"]["host_record"]["properties"]["vault"]
+    for h in hosts.values():
+        assert d.jsonschema_lite.validate(h["vault"], host_schema) == []
+    bad = dict(hosts[trk]["vault"], reason="firewall")
+    assert d.jsonschema_lite.validate(bad, host_schema)
+
+
 def test_issues_sorted_by_severity_then_table_order():
     doc = healthy()
     doc["shells"]["tcshrc"] = True

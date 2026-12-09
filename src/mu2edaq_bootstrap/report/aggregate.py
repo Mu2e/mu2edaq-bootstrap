@@ -431,6 +431,7 @@ def _host_records(targets: Sequence[Target]) -> List[Dict[str, Any]]:
             if key.startswith("tool."):
                 tools[key[5:]] = tool_version(facts[key])
         health = facts.get("vault.health") or None
+        vault_reason, vault_rc = rules.vault_reason(facts)
         github = facts.get("github") or None
         out.append(OrderedDict([
             ("fqdn", fqdn), ("short", host.short), ("class", host.host_class), ("groups", list(host.groups)),
@@ -440,7 +441,8 @@ def _host_records(targets: Sequence[Target]) -> List[Dict[str, Any]]:
             ("krb5", {"default_ccache": facts.get("krb5.default_ccache") or None}),
             ("vault", {"addr": facts.get("vault.addr") or None,
                        "health": health if health in ("ok", "standby", "sealed", "uninitialized", "unreachable",
-                                                      "error", "skipped") else None}),
+                                                      "error", "skipped") else None,
+                       "reason": vault_reason, "curl_rc": vault_rc}),
             ("github", github if github in ("ok", "unreachable", "skipped") else None),
             ("accounts_seen", sorted({t.account for t in group if t.collected or (t.reach == "ok" and not t.absent)})),
             ("accounts_absent", sorted({t.account for t in group if t.absent})),

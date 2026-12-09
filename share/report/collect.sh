@@ -18,6 +18,13 @@
 #   @@status rc=N                 then the status JSON, verbatim
 #   @@end
 #
+# Vault facts (network check, facts account only): vault.addr; vault.health ok | standby | sealed |
+# uninitialized | unreachable | error | skipped (no curl); and only when unreachable or error, vault.curl_rc (curl's
+# exit status) and vault.reason: dns (6), refused (7: refused or rejected, e.g. a firewalld REJECT), timeout (28,
+# or timeout(1) fired: a dropped packet), tls (35 51 53 54 58 59 60 64 66 77 80 82 83 90 91: handshake or
+# certificate trust), http:<code> (an answer that is not openbao's), other:<rc>. The request stays bounded by
+# --probe-timeout and prints nothing.
+#
 # Options (all optional):
 #   --facts-account NAME   collect host facts (os, kernel, tools, krb5, network probes) only as NAME
 #   --checks LIST          comma list; "network", "keytab-kinit" and "ssh-probe" enable those probes
@@ -173,8 +180,9 @@ if [ -n "$facts_account" ] && [ "$me" = "$facts_account" ]; then
     if [ -n "$vault_addr" ]; then
       kv vault.addr "$vault_addr"
       if command -v curl >/dev/null 2>&1; then
+        crc=0
         code=$(tmo $((ptimeout + 2)) curl -s -o /dev/null -w '%{http_code}' --connect-timeout "$ptimeout" \
-          --max-time "$ptimeout" "$vault_addr/v1/sys/health" </dev/null 2>/dev/null) || :
+          --max-time "$ptimeout" "$vault_addr/v1/sys/health" </dev/null 2>/dev/null) || crc=$?
         case $code in
           200) health=ok ;;
           429 | 472 | 473) health=standby ;;
@@ -184,6 +192,26 @@ if [ -n "$facts_account" ] && [ "$me" = "$facts_account" ]; then
           *) health=error ;;
         esac
         kv vault.health "$health"
+        # Why, for whoever must fix it: curl's exit status (curl(1) EXIT CODES; 124 and 137: timeout(1) fired).
+        case $health in
+          unreachable | error)
+            case $crc in
+              0)
+                case $code in
+                  [1-9][0-9][0-9]) reason=http:$code ;;
+                  *) reason=other:0 ;;
+                esac
+                ;;
+              6) reason=dns ;;
+              7) reason=refused ;;
+              28 | 124 | 137) reason=timeout ;;
+              35 | 51 | 53 | 54 | 58 | 59 | 60 | 64 | 66 | 77 | 80 | 82 | 83 | 90 | 91) reason=tls ;;
+              *) reason=other:$crc ;;
+            esac
+            kv vault.reason "$reason"
+            kv vault.curl_rc "$crc"
+            ;;
+        esac
       else
         kv vault.health skipped
       fi

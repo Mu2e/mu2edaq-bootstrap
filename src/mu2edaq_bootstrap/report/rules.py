@@ -30,9 +30,11 @@ apply.
 
 from __future__ import annotations
 
+import re
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
+from urllib.parse import urlsplit
 
 from ..versions import parse_vtag
 from .model import SEVERITY_RANK, Issue, Target
@@ -51,6 +53,7 @@ __all__ = [
     "make_issue",
     "parse_checks",
     "target_severity",
+    "vault_reason",
 ]
 
 #: Check groups that ``all`` selects.
@@ -160,7 +163,8 @@ RULES: "OrderedDict[str, Rule]" = OrderedDict((r.code, r) for r in (
     _R("W_SHARED_VAULT_TOKEN", "warn", "vault", "a shared ~/.vault-token exists in the group account",
        "Remove ~/.vault-token; mu2e-vault-login keeps the token in the shell environment only."),
     _R("W_VAULT_UNREACHABLE", "warn", "vault", "Vault (openbao on mu2e-mgr-01:8200) is not reachable",
-       "Check that openbao is up and that port 8200 on mu2e-mgr-01 is reachable from the host."),
+       "Check that openbao is up and that port 8200 on mu2e-mgr-01 is reachable from the host; the network check's "
+       "detail names the reason (dns, refused, timeout, tls) and its hint who fixes it."),
     _R("W_UPDATE_CHECK_FAILING", "warn", "dotfiles", "the background update check fails",
        "Check GitHub reachability from the host, then run mu2edaq-dotfiles update --check."),
     _R("W_BACKUPS_LARGE", "warn", "dotfiles", "~/.mu2edaq/backups is large",
@@ -617,8 +621,58 @@ def _derive_facts(out: _Issues, t: Target, ctx: EvalContext) -> None:
         out.add("W_SSH_EXPECTATION", "ssh-probe %s" % _join(probes), check="ssh-probe")
     host = ctx.host_facts.get(t.host.fqdn, {})
     if host.get("vault.health") == "unreachable":
-        out.add("W_VAULT_UNREACHABLE", "%s not reachable from %s" % (host.get("vault.addr") or "Vault", t.host.short),
-                check="network")
+        addr = host.get("vault.addr") or ""
+        reason, rc = vault_reason(host)
+        detail = "%s not reachable from %s" % (addr or "Vault", t.host.short)
+        if reason:
+            detail += ": %s%s" % (reason, " (curl exit %d)" % rc if rc is not None else "")
+        out.add("W_VAULT_UNREACHABLE", detail, hint=_vault_hint(reason, rc, addr, t.host.short), check="network")
+
+
+#: ``vault.reason`` values of the collector (share/report/collect.sh).
+_VAULT_REASON = re.compile(r"^(dns|refused|timeout|tls|http:[1-9][0-9]{2}|other:[0-9]+)$")
+
+
+def vault_reason(facts: Mapping[str, str]) -> Tuple[Optional[str], Optional[int]]:
+    """``(vault.reason, vault.curl_rc)`` of a host's collector facts: why the Vault health probe failed (curl's exit
+    status mapped to ``dns``, ``refused``, ``timeout``, ``tls``, ``http:<code>`` or ``other:<rc>``). Both are
+    ``None`` unless the health is ``unreachable`` or ``error``, and each is ``None`` when absent or malformed (an
+    older collector)."""
+    if facts.get("vault.health") not in ("unreachable", "error"):
+        return None, None
+    reason = facts.get("vault.reason") or ""
+    rc = facts.get("vault.curl_rc") or ""
+    return (reason if _VAULT_REASON.match(reason) else None), (int(rc) if rc.isdigit() else None)
+
+
+def _vault_hint(reason: Optional[str], rc: Optional[int], addr: str, short: str) -> Optional[str]:
+    """The remediation of an unreachable Vault, by reason: refused and timeout are the network path (firewalld on
+    the server, or a network ACL), tls is the host's CA trust, dns its resolver. ``None`` (the table's hint) without
+    a reason."""
+    if not reason:
+        return None
+    try:
+        parts = urlsplit(addr)
+        server = parts.hostname or "the Vault server"
+        port = parts.port or {"https": 443, "http": 80}.get(parts.scheme, 8200)
+    except ValueError:
+        server, port = "the Vault server", 8200
+    check = "test from %s with curl -sv %s/v1/sys/health" % (short, addr or "VAULT_ADDR")
+    if reason == "refused":
+        return ("Port %s/tcp on %s refuses or rejects connections from %s: open it to this host in the server's "
+                "firewalld (or the network ACL between the two) and check that openbao listens on it; then %s."
+                % (port, server, short, check))
+    if reason == "timeout":
+        return ("Nothing answered on port %s/tcp of %s in time: a firewall drops the packets from %s (firewalld on "
+                "the server, or a network ACL): open the port to this host; then %s." % (port, server, short, check))
+    if reason == "tls":
+        return ("The TLS handshake or certificate check failed: %s does not trust the certificate of %s. Install "
+                "the issuing CA in the host's trust store (/etc/pki/ca-trust/source/anchors/, then update-ca-trust) "
+                "or fix the server certificate; %s." % (short, server, check))
+    if reason == "dns":
+        return ("%s does not resolve on %s: fix the host's resolver (/etc/resolv.conf; getent hosts %s)."
+                % (server, short, server))
+    return ("curl exited %s (curl(1), EXIT CODES); %s." % (rc if rc is not None else reason, check))
 
 
 # --------------------------------------------------------------------------------------------------------------

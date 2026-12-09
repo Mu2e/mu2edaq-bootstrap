@@ -9,6 +9,9 @@ deterministically.
 import gzip
 import io
 import json
+import os
+import shutil
+import subprocess
 import sys
 import tarfile
 import threading
@@ -336,3 +339,59 @@ def test_options_script_args():
     assert args[args.index("--probe-timeout") + 1] == "30"  # capped
     assert args[args.index("--exists") + 1] == "a,b" and "--skip-status" in args
     assert "--operator-principal" not in args and "--vault-addr" not in args
+
+
+# --------------------------------------------------------------------------------------------------------------
+# share/report/collect.sh: why the Vault health probe failed (live baseline 2026-12-09: "unreachable" from
+# mu2e-trk-01, mu2egateway01, mu2e-mc1-worker-05 and mu2e-mc1-cr-01, "ok" on mu2e-mgr-01 itself)
+# --------------------------------------------------------------------------------------------------------------
+VAULT = "https://mu2e-mgr-01.fnal.gov:8200"
+
+
+def _collect_sh(tmp_path, shell, curl_env):
+    env = {"PATH": "%s:/usr/bin:/bin" % d.FAKES_BIN, "LC_ALL": "C", "HOME": str(tmp_path), "TMPDIR": str(tmp_path),
+           "MU2EDAQ_PAYLOAD_ACCOUNT": "mu2eshift", "SHIM_LOG": str(tmp_path / "shim.log"),
+           "SHIM_PYTHON": sys.executable}
+    env.update(curl_env)
+    proc = subprocess.run(list(shell) + [str(REPO / "share" / "report" / "collect.sh"), "--facts-account",
+                                         "mu2eshift", "--checks", "network", "--vault-addr", VAULT, "--skip-status",
+                                         "--probe-timeout", "2"],
+                          env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                          timeout=120, cwd="/")
+    assert proc.returncode == 0, proc
+    facts = parse_body(proc.stdout.decode())["facts"]
+    calls = [json.loads(line) for line in (tmp_path / "shim.log").read_text().splitlines()
+             if line.strip() and json.loads(line).get("cmd") == "curl" and "--version" not in json.loads(line)["argv"]]
+    assert len(calls) == 1 and calls[0]["argv"][-1] == VAULT + "/v1/sys/health", "one bounded probe"
+    assert os.listdir(str(tmp_path)) == ["shim.log"], "the probe left files behind"
+    return facts
+
+
+def _shells():
+    found = [("sh", ["/bin/sh"])]
+    if shutil.which("dash"):
+        found.append(("dash", [shutil.which("dash")]))
+    return found
+
+
+@pytest.mark.shell
+@pytest.mark.parametrize("shell", _shells(), ids=[s[0] for s in _shells()])
+@pytest.mark.parametrize("curl_env, health, reason, rc", [
+    ({}, "unreachable", "refused", "7"),  # the fake's default: "Failed to connect", rc 7
+    ({"SHIM_CURL_RC": "7"}, "unreachable", "refused", "7"),
+    ({"SHIM_CURL_RC": "28"}, "unreachable", "timeout", "28"),
+    ({"SHIM_CURL_RC": "6"}, "unreachable", "dns", "6"),
+    ({"SHIM_CURL_RC": "60"}, "unreachable", "tls", "60"),
+    ({"SHIM_CURL_RC": "35"}, "unreachable", "tls", "35"),
+    ({"SHIM_CURL_RC": "77"}, "unreachable", "tls", "77"),
+    ({"SHIM_CURL_RC": "56"}, "unreachable", "other:56", "56"),
+    ({"SHIM_CURL_RC": "0", "SHIM_CURL_HTTP_CODE": "404"}, "error", "http:404", "0"),
+    ({"SHIM_CURL_RC": "0"}, "ok", None, None),
+    ({"SHIM_CURL_RC": "0", "SHIM_CURL_HTTP_CODE": "503"}, "sealed", None, None),
+    ({"SHIM_CURL_RC": "0", "SHIM_CURL_HTTP_CODE": "473"}, "standby", None, None),
+], ids=["default", "refused", "timeout", "dns", "tls-60", "tls-35", "tls-77", "other", "http-404", "ok", "sealed",
+        "standby"])
+def test_vault_probe_records_why_it_failed(tmp_path, shell, curl_env, health, reason, rc):
+    facts = _collect_sh(tmp_path, shell[1], curl_env)
+    assert facts["vault.addr"] == VAULT and facts["vault.health"] == health
+    assert facts.get("vault.reason") == reason and facts.get("vault.curl_rc") == rc, facts

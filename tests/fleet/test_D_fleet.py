@@ -33,7 +33,7 @@ GROUP_PRINCIPAL = "mu2eshift/mu2edaq/mu2e.fnal.gov@FNAL.GOV"
 CHECKS = "dotfiles,home,packages,shells,kerberos,ssh,git,vault,secrets"  # no network probes
 
 
-def make_fleet(tmp_path, gateway_reach="ok", w05_accounts=None):
+def make_fleet(tmp_path, gateway_reach="ok", w05_accounts=None, host_env=None):
     root = tmp_path / "fleet-root"
     hosts = {
         MGR: {"logins": ["mu2edaq", "mu2eshift", "mu2etrk", "root"], "accounts": ALL3,
@@ -47,6 +47,8 @@ def make_fleet(tmp_path, gateway_reach="ok", w05_accounts=None):
         TS: {"reach": "timeout"},
     }
     hosts[W05]["accounts"].update(w05_accounts or {})
+    for fqdn, env in (host_env or {}).items():
+        hosts[fqdn]["env"] = dict(env)
     fleet_file = write_fleet(tmp_path / "fleet.yaml", d.fleet_topology(hosts, root=root))
     inventory = d.write_inventory(tmp_path / "mu2e_daq.yaml", [
         (MGR, "DAQ Control", None), (TRK, "Tracker", None), (W05, "Farm MC1", GW), (TS, "Test Stand", None)])
@@ -195,6 +197,44 @@ def test_missing_homes_with_the_real_staged_status(tmp_path):
         assert record["status"]["home_stat"]["exists"] is False and record["status"]["issues"] == []
         assert not home(f, W05, account).exists(), "%s: the report created the home" % account
     assert "home directory does not exist" not in stderr
+
+
+def test_vault_unreachable_names_the_reason_per_host(tmp_path):
+    """Live baseline: Vault "ok" on mu2e-mgr-01 (the server) and "unreachable" from the other hosts, with nothing to
+    tell a firewall from DNS or TLS trust. The network check now records curl's exit status per host
+    (vault.reason, vault.curl_rc), the host record and the HTML carry it, and W_VAULT_UNREACHABLE's detail and hint
+    name it: here refused on mu2e-trk-01, tls on mu2e-mc1-worker-05."""
+    f = make_fleet(tmp_path, host_env={MGR: {"SHIM_CURL_RC": "0"}, TRK: {"SHIM_CURL_RC": "7"},
+                                       W05: {"SHIM_CURL_RC": "60"}})
+    try:
+        argv = ["--inventory", f.inventory, "--source", d.REPO, "--exclude-hosts", "g2gateway02", "--out",
+                f.tmp / "out", "--access", "root", "--hosts", "mu2e-mgr-01,mu2e-trk-01,mu2e-mc1-worker-05",
+                "--accounts", "mu2eshift", "--checks", CHECKS + ",network"]
+        rc, _stdout, stderr = d.run_report(argv, f.env)
+        doc = json.loads((f.tmp / "out" / "report.json").read_text())
+    finally:
+        shutil.rmtree(str(f.control), ignore_errors=True)
+    assert rc in (1, 2), stderr
+    assert d.validate(doc, "fleet-report-v1") == []
+    hosts = {h["fqdn"]: h for h in doc["hosts"]}
+    vault = "https://mu2e-mgr-01.fnal.gov:8200"
+    assert hosts[MGR]["vault"] == {"addr": vault, "health": "ok", "reason": None, "curl_rc": None}
+    assert hosts[TRK]["vault"] == {"addr": vault, "health": "unreachable", "reason": "refused", "curl_rc": 7}
+    assert hosts[W05]["vault"] == {"addr": vault, "health": "unreachable", "reason": "tls", "curl_rc": 60}
+    t = targets(doc)
+
+    def vault_issue(host):
+        found = [i for i in t["mu2eshift@%s" % host]["issues"] if i["code"] == "W_VAULT_UNREACHABLE"]
+        return found[0] if found else None
+
+    assert vault_issue(MGR) is None
+    assert vault_issue(TRK)["detail"] == "%s not reachable from mu2e-trk-01: refused (curl exit 7)" % vault
+    assert "Port 8200/tcp on mu2e-mgr-01.fnal.gov" in vault_issue(TRK)["hint"]
+    assert "firewalld" in vault_issue(TRK)["hint"]
+    assert vault_issue(W05)["detail"].endswith(": tls (curl exit 60)")
+    assert "update-ca-trust" in vault_issue(W05)["hint"]
+    html = (f.tmp / "out" / "report.html").read_text()
+    assert "unreachable (refused)" in html and "unreachable (tls)" in html
 
 
 def test_jump_host_down(tmp_path):
