@@ -19,7 +19,10 @@
 #      - no complete release in the home (a first install, or a reinstall after uninstall): the clone's
 #        own ~/.mu2edaq/bootstrap/runtime/bin/mu2edaq-dotfiles install --version vX.Y.Z ..., as for any
 #        first install; trust comes from the pinned list uninstall kept, else from --trust-fingerprint
-#        FPR... (the deploy checkout's config/release-signers.fpr: the only case it is used);
+#        FPR... (the deploy checkout's config/release-signers.fpr: the only case it is used). The work
+#        tree must be clean (no modified, deleted or untracked file; else exit 4, E_CLONE_BROKEN):
+#        "checkout --detach" keeps local changes to files the commits share, and the tool that runs
+#        here is the work tree's, not the verified commit's (INTERFACES 17.1 OD-2);
 #      common options: --yes --json --on-drift P --deploy-run ID [--host-class C] [--allow-downgrade];
 #   4. the staged status --json --no-network (post-state) and the installed verify --json.
 # Dry-run mode (dry_run=1): no clone and no change; the staged tool runs
@@ -198,6 +201,17 @@ if [ -n "$_i_rel" ]; then
 else
     _i_installer=candidate
     _i_tool=$_i_clone/runtime/bin/mu2edaq-dotfiles
+    # The clone's own tool runs: its work tree must be the release commit, byte for byte (step 3).
+    if ! _i_dirty=$(_mdq_git 120 --no-optional-locks -C "$_i_clone" status --porcelain --untracked-files=all 2>/dev/null); then
+        _i_out failed E_CLONE_BROKEN "cannot read the state of the work tree of ~/.mu2edaq/bootstrap"
+        exit 4
+    fi
+    if [ -n "$_i_dirty" ]; then
+        _i_n=$(printf '%s\n' "$_i_dirty" | wc -l | tr -d ' ')
+        _mdq_log "local changes in $_i_clone: $(printf '%s\n' "$_i_dirty" | head -n 5 | tr '\n' ' ')"
+        _i_out failed E_CLONE_BROKEN "the work tree of ~/.mu2edaq/bootstrap has $_i_n locally changed or untracked path(s); a first install runs the clone's own tool, which must be the release commit: move the clone aside and deploy again"
+        exit 4
+    fi
 fi
 [ -z "$_i_run" ] || set -- "$@" --deploy-run "$_i_run"
 [ -z "$_i_class" ] || set -- "$@" --host-class "$_i_class"

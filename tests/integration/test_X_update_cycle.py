@@ -335,3 +335,55 @@ def test_a_broken_current_and_a_reinstall_after_uninstall(tmp_path, tampered, ke
     install = json.loads(session["install"]["json"])
     assert install["pinned_from"] == "state/trust-pinned" and install["signer_fpr"] == a.fpr
     assert rig.installed_json()["version"] == "v0.9.0"
+
+
+def test_a_first_install_refuses_a_dirty_clone_and_runs_no_clone_hook(tmp_path, release, keys):
+    """OD-2 (INTERFACES 17.1): a first install runs the clone's own tool, so the clone's work tree must be the release
+    commit. "checkout --detach" keeps local changes to files both commits share, and runs no hook of the clone.
+    Once a release is installed, its tooling verifies and a dirty clone no longer matters (the release is git
+    archive of the verified commit)."""
+    a = keys.signers["A"]
+    rig = _rig(tmp_path, release)
+    mu = rig.home / ".mu2edaq"
+    clone = mu / "bootstrap"
+    mu.mkdir(mode=0o750)
+    genv = dict(release.env)
+
+    def git(*args):
+        return subprocess.run([A5.GIT, "-C", str(clone)] + list(args), check=True, env=genv, stdout=subprocess.PIPE,
+                              universal_newlines=True).stdout
+
+    subprocess.run([A5.GIT, "clone", "-q", "--no-checkout", release.url, str(clone)], check=True, env=genv)
+    git("-c", "advice.detachedHead=false", "checkout", "-q", "--detach", "v0.9.1^{commit}")
+    # A local change to a file v0.9.0 and v0.9.1 share (the verifier), an untracked file, and a planted hook.
+    verifier = clone / "runtime" / "libexec" / "mu2edaq-verify-tag"
+    assert git("diff", "--quiet", "v0.9.0", "v0.9.1", "--", "runtime/libexec/mu2edaq-verify-tag") == ""
+    verifier.write_text(TAMPERED_VERIFIER.replace("@FPR@", a.fpr))
+    (clone / "runtime" / "lib" / "extra.sh").write_text(": untracked\n")
+    hook = clone / ".git" / "hooks" / "post-checkout"
+    hook.write_text("#!/bin/sh\ntouch \"$HOME/HOOK-RAN\"\n")
+    os.chmod(str(hook), 0o755)
+
+    proc, session = _deploy_install(rig, release, keys, "v0.9.0")
+    assert proc.returncode == 4, (proc.stdout, proc.stderr)
+    assert (session["result"], session["code"], session["installer"]) == ("failed", "E_CLONE_BROKEN", "candidate")
+    assert "has 2 locally changed or untracked path(s)" in session["error"], session
+    assert session["clone"]["action"] == "fetched" and session["clone"]["head"] == release.commits["v0.9.0"]
+    assert session["install"]["rc"] is None and not (mu / "current").exists()
+    assert not (rig.home / "HOOK-RAN").exists(), "the transport ran a hook of the unverified clone"
+    assert "vouches for any tag" in verifier.read_text(), "the refusal leaves the clone as it is (the operator decides)"
+
+    # Clean: the first install goes through with the clone's tool.
+    git("checkout", "-q", "-f", "--detach", "v0.9.0^{commit}")
+    os.unlink(str(clone / "runtime" / "lib" / "extra.sh"))
+    proc, session = _deploy_install(rig, release, keys, "v0.9.0")
+    assert proc.returncode == 0 and session["installer"] == "candidate", (proc.stdout, proc.stderr)
+    assert rig.installed_json()["version"] == "v0.9.0"
+
+    # Installed: the release's own tooling verifies v0.9.1 and the dirty clone does not reach the release.
+    verifier.write_text(TAMPERED_VERIFIER.replace("@FPR@", a.fpr))
+    proc, session = _deploy_install(rig, release, keys, "v0.9.1")
+    assert proc.returncode == 0 and session["installer"] == "installed", (proc.stdout, proc.stderr)
+    assert rig.installed_json()["version"] == "v0.9.1" and rig.df("verify").rc == 0
+    assert "vouches for any tag" not in (rig.current / "libexec" / "mu2edaq-verify-tag").read_text()
+    assert not (rig.home / "HOOK-RAN").exists()
