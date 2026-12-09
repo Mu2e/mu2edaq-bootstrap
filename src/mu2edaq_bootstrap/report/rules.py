@@ -9,6 +9,9 @@ the *check* that enables it, a one-line title and the remediation hint. :func:`e
    unreachable, jump down, throttled, no access path, cancelled), ``E_AUTH_DENIED`` (every access mode was
    denied), or ``E_TOOL_BROKEN`` (the host was reached but the payload or the staged status failed). A target
    with an attempt the host's new-connection rate limit refused gets ``I_THROTTLED`` as well (contract 1.6).
+   A status whose ``home_stat.exists`` is false (the home does not exist; status exits 4 with its document) gives
+   only ``E_HOME_MISSING`` where ``expected_on`` lists the host class, else ``I_NO_HOME``, plus the host facts of
+   step 4: steps 2 and 3 are skipped, as deploy's plan skips the target.
 2. **Issues the staged status reported** (``issues`` of status/1) are kept, with the table's severity; unknown
    codes are dropped and reported as run warnings.
 3. **Issues derived from the status fields**, so the report does not depend on the status emitting every code.
@@ -302,6 +305,13 @@ def evaluate(t: Target, ctx: EvalContext) -> List[Issue]:
         return _sorted(out)
 
     s = t.status
+    if _dict(s.get("home_stat")).get("exists") is False:
+        # A home that does not exist (status/1 describes it, exit 4; INTERFACES 9.4): E_HOME_MISSING or I_NO_HOME
+        # says it all, as deploy's plan skips the target; nothing else in the document describes a home. Host facts
+        # (Vault health, sessions, the opt-in probes) still apply.
+        _derive_home(out, t, s)
+        _derive_facts(out, t, ctx)
+        return _sorted(out)
     _status_issues(out, t, s, ctx)
     _derive_home(out, t, s)
     _derive_shells(out, s)

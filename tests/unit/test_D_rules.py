@@ -232,6 +232,56 @@ def test_home_missing_where_not_expected_is_info():
     assert codes(target(doc, expected=False)) == ["I_NO_HOME"]
 
 
+def nohome(home="/home/mu2ecrv"):
+    """The document status prints for a home that does not exist (exit 4, INTERFACES 9.4): nothing found anywhere,
+    as on mu2e-mc1-worker-05 for mu2ecrv and mu2ecr01..06 (live baseline)."""
+    doc = d.clean_status(version=None, commit=None)
+    doc["home"] = home
+    doc["home_stat"] = {"exists": False, "owner": None, "owner_uid": None, "owner_ok": None, "mode": None,
+                        "writable": None, "inode": None, "fs_source": None, "fs_type": None, "fs_target": None}
+    doc["home_id"] = None
+    doc["installed"] = False
+    for key in ("release_id", "installed_at", "installed_by", "stub_api"):
+        doc[key] = None
+    doc["safe_mode"] = {"active": True, "reason": "no-runtime", "current": "missing", "files": []}
+    doc["integrity"] = {"status": "not-installed", "modified": [], "missing": [], "unexpected": [],
+                        "manifest_sha256_ok": None}
+    doc["kerberos"]["k5login"].update(present=False, mode=None, owner_ok=None, principals_count=0)
+    doc["kerberos"]["keytab"].update(present=False, files=[])
+    doc["ssh"].update(dir_ok=None, config_ok=None, config_managed=False, config_parse_ok=None)
+    doc["packages"] = {"tools": [], "packages": []}
+    doc["trust"] = {"pinned": [], "release": [], "signer_fpr": None, "signer_pinned": None}
+    doc["issues"] = []
+    doc["exit_code"] = 4
+    return doc
+
+
+def test_a_missing_home_gives_only_the_home_code():
+    """A status of a home that does not exist was E_TOOL_BROKEN before (status died, exit 4, no document). Now it is
+    I_NO_HOME where accounts.yaml does not expect the account on the host class (mu2ecrv on mc1-worker) and
+    E_HOME_MISSING where it does (mu2ebatch on mc1-worker); nothing else of the empty document is reported (no
+    W_NOT_INSTALLED, W_K5LOGIN_MISSING ...), even when an older status listed issues; host facts still apply."""
+    w05 = "mu2e-mc1-worker-05.fnal.gov"
+    doc = nohome()
+    assert d.validate(doc, "status-v1") == []
+    crv = target(doc, account="mu2ecrv", host=w05, cls="mc1-worker", expected=False)
+    batch = target(nohome("/home/mu2ebatch"), account="mu2ebatch", host=w05, cls="mc1-worker", expected=True)
+    assert codes(crv) == ["I_NO_HOME"]
+    assert rules.evaluate(crv, ctx())[0].detail == "/home/mu2ecrv does not exist; the account is not expected on " \
+                                                   "mc1-worker hosts"
+    assert codes(batch) == ["E_HOME_MISSING"]
+    doc["issues"] = [rules.make_issue("W_NOT_INSTALLED", "not installed").to_json()]
+    assert codes(target(doc, account="mu2ecrv", host=w05, cls="mc1-worker", expected=False)) == ["I_NO_HOME"]
+    host_facts = {w05: {"os": "AlmaLinux 9.9", "vault.health": "unreachable", "vault.reason": "refused",
+                        "vault.curl_rc": "7", "vault.addr": "https://mu2e-mgr-01.fnal.gov:8200"}}
+    assert codes(crv, ctx(host_facts=host_facts)) == ["W_VAULT_UNREACHABLE", "I_NO_HOME"]
+    assert codes(target(nohome(), account="mu2ecrv", host=w05, cls="mc1-worker", expected=False),
+                 ctx(checks=("dotfiles",))) == []
+    for t, symbol in ((crv, "-"), (batch, "x")):
+        t.issues = rules.evaluate(t, ctx())
+        assert aggregate.symbol_of(t) == symbol
+
+
 def test_coverage_issues():
     absent = target(None, absent=True, expected=True, reach="ok")
     issues = rules.evaluate(absent, ctx())

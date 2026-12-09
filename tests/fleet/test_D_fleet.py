@@ -33,7 +33,7 @@ GROUP_PRINCIPAL = "mu2eshift/mu2edaq/mu2e.fnal.gov@FNAL.GOV"
 CHECKS = "dotfiles,home,packages,shells,kerberos,ssh,git,vault,secrets"  # no network probes
 
 
-def make_fleet(tmp_path, gateway_reach="ok"):
+def make_fleet(tmp_path, gateway_reach="ok", w05_accounts=None):
     root = tmp_path / "fleet-root"
     hosts = {
         MGR: {"logins": ["mu2edaq", "mu2eshift", "mu2etrk", "root"], "accounts": ALL3,
@@ -46,6 +46,7 @@ def make_fleet(tmp_path, gateway_reach="ok"):
               "accounts": {"mu2edaq": {"uid": 51937}, "mu2eshift": {"uid": 55438}}},
         TS: {"reach": "timeout"},
     }
+    hosts[W05]["accounts"].update(w05_accounts or {})
     fleet_file = write_fleet(tmp_path / "fleet.yaml", d.fleet_topology(hosts, root=root))
     inventory = d.write_inventory(tmp_path / "mu2e_daq.yaml", [
         (MGR, "DAQ Control", None), (TRK, "Tracker", None), (W05, "Farm MC1", GW), (TS, "Test Stand", None)])
@@ -159,6 +160,41 @@ def test_login_mode_one_account_per_host(fleet):
     ssh_calls = [c["argv"] for c in read_shim_log(fleet.log, cmd="ssh")]
     assert not [argv for argv in ssh_calls if any(a.startswith("root@") for a in argv)]
     assert check_raw_statuses(fleet) == 3
+
+
+def test_missing_homes_with_the_real_staged_status(tmp_path):
+    """Live baseline (2026-12-09, root via runuser on mu2e-mc1-worker-05): mu2ecrv and mu2ecr01..06 are in getent
+    without a home; the staged status died (exit 4, nothing on stdout) and the report said E_TOOL_BROKEN. With this
+    tree's real status staged (--source REPO, not D's stub), the status describes the missing home (exit 4, a
+    schema-valid document) and the report gives I_NO_HOME where accounts.yaml does not expect the account on the
+    class (mu2ecrv: mgr only) and E_HOME_MISSING where it does (mu2ebatch: mc1-worker); the account with a home is
+    unaffected, and no home is created."""
+    f = make_fleet(tmp_path, w05_accounts={"mu2ecrv": {"uid": 48300, "home_exists": False},
+                                           "mu2ebatch": {"uid": 48200, "home_exists": False}})
+    try:
+        argv = ["--inventory", f.inventory, "--source", d.REPO, "--exclude-hosts", "g2gateway02", "--out",
+                f.tmp / "out", "--access", "root", "--hosts", "mu2e-mc1-worker-05", "--accounts",
+                "mu2ecrv,mu2ebatch,mu2eshift", "--checks", CHECKS]
+        rc, _stdout, stderr = d.run_report(argv, f.env)
+        doc = json.loads((f.tmp / "out" / "report.json").read_text())
+    finally:
+        shutil.rmtree(str(f.control), ignore_errors=True)
+    assert rc == 2, stderr  # E_HOME_MISSING is an error
+    assert d.validate(doc, "fleet-report-v1") == []
+    t = targets(doc)
+    crv, batch, shift = (t["%s@%s" % (a, W05)] for a in ("mu2ecrv", "mu2ebatch", "mu2eshift"))
+    assert [i["code"] for i in crv["issues"]] == ["I_NO_HOME"] and crv["symbol"] == "-", crv
+    assert [i["code"] for i in batch["issues"]] == ["E_HOME_MISSING"] and batch["symbol"] == "x", batch
+    assert crv["collected"] and batch["collected"] and shift["collected"]
+    assert "E_TOOL_BROKEN" not in [i["code"] for i in shift["issues"]] and shift["symbol"] == "u"
+    schema = d.schema("status-v1")
+    for account in ("mu2ecrv", "mu2ebatch"):
+        record = json.loads((f.tmp / "out" / "raw" / ("%s@%s.json" % (account, W05))).read_text())
+        assert record["status_rc"] == 4 and record["error"] is None, record
+        assert d.jsonschema_lite.validate(record["status"], schema) == []
+        assert record["status"]["home_stat"]["exists"] is False and record["status"]["issues"] == []
+        assert not home(f, W05, account).exists(), "%s: the report created the home" % account
+    assert "home directory does not exist" not in stderr
 
 
 def test_jump_host_down(tmp_path):

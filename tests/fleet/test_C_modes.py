@@ -258,6 +258,43 @@ def test_plan_blockers(tmp_path):
         fleet.close()
 
 
+@pytest.mark.parametrize("command", ["plan", "sandbox", "install"])
+def test_a_missing_home_is_skipped_and_never_created(tmp_path, command):
+    """Live baseline: mu2ecrv (and mu2ecr01..06) have a passwd entry on mu2e-mc1-worker-05 but no home. Deploy's plan
+    takes such a target out with its own outcome, I_NO_HOME (absent) where accounts.yaml does not expect the account
+    on the class (mu2ecrv: mgr only) and E_HOME_MISSING (skipped) where it does (mu2ebatch: mc1-worker), opens no
+    account session for it and never creates the home, in plan, sandbox and install alike; the other target on the
+    host goes on."""
+    hosts = dict(cfleet.BASE_HOSTS)
+    hosts[W05] = {"via": ["g2gateway01.fnal.gov"], "logins": ["mu2edaq", "mu2eshift", "root"],
+                  "accounts": {"mu2etem": {"uid": 48100}, "mu2ecrv": {"uid": 48300, "home_exists": False},
+                               "mu2ebatch": {"uid": 48200, "home_exists": False}}}
+    fleet = cfleet.CFleet(tmp_path, hosts=hosts)
+    try:
+        args = [command, "--version", "v0.9.0", "--targets",
+                "mu2etem@mu2e-mc1-worker-05,mu2ecrv@mu2e-mc1-worker-05,mu2ebatch@mu2e-mc1-worker-05"]
+        if command == "install":
+            args.insert(1, "--yes")
+        result = fleet.deploy(*args)
+        assert result.rc == 1, result  # the expected account's missing home is a skip with an error code
+        targets = by_target(fleet)
+        crv, batch, tem = ("%s@%s" % (a, W05) for a in ("mu2ecrv", "mu2ebatch", "mu2etem"))
+        assert (targets[crv]["status"], targets[crv]["code"]) == ("absent", "I_NO_HOME"), targets[crv]
+        assert (targets[batch]["status"], targets[batch]["code"]) == ("skipped", "E_HOME_MISSING"), targets[batch]
+        assert "does not exist" in targets[crv]["detail"] and "does not exist" in targets[batch]["detail"]
+        assert targets[tem]["status"] in {"plan": ("in-scope", "planned"), "sandbox": ("passed",),
+                                          "install": ("installed",)}[command], targets[tem]
+        for account in ("mu2ecrv", "mu2ebatch"):
+            home = fleet.home(W05, account)
+            assert not home.exists() and not home.is_symlink(), "%s: the home was created" % account
+            assert not [c for c in fleet.stub_calls() if c["home"].startswith(str(home))], account
+        steps = [r for r in fleet.journal(fleet.last_run()) if r["event"] == "step" and r.get("target") in (crv, batch)
+                 and r.get("step") not in ("plan", "pre-state")]
+        assert not steps, steps
+    finally:
+        fleet.close()
+
+
 def test_a_held_lock_is_retried_then_blocked(fleet):
     lock = fleet.home(W16, "mu2etem") / ".mu2edaq" / "state" / "install.lock"
     lock.mkdir(parents=True)
