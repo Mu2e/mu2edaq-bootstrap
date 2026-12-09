@@ -1502,7 +1502,7 @@ df_cmd_doctor() {
       [ -z "$_df_dd_notes" ] || printf '%s' "$_df_dd_notes" | sed 's/^/  note: /'
       [ "${opt_clean_caches:-0}" != 1 ] || printf '  removed %s expired private Kerberos cache(s)\n' "$_df_dd_cleaned"
       [ -z "$_df_dd_timing" ] || printf '%s\n' "$_df_dd_timing" | sed 's/^/  trace: /'
-      printf 'Recovery: MU2EDAQ_DOTFILES_DISABLE=1 bash -l; mu2edaq-dotfiles disable|rollback|repair\n'
+      printf "Recovery: ssh -t ACCOUNT@HOST 'exec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 bash -l'; mu2edaq-dotfiles disable|rollback|repair\n"
     } >&3
   fi
   exit "$df_s_exit"

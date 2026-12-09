@@ -599,6 +599,11 @@ def test_kill_switches_and_safe_mode(fresh):
     oob = run_shell("bash", home, "exec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 bash -l -i",
                     env=fresh.env(SSH_CLIENT="10.226.0.1 50000 22"), stdin=b"echo READY\nexit\n", interactive=True)
     assert SAFE_LINE % "env" in oob.err and "READY" in oob.out
+    if _tcsh_available():
+        # The same command where the login shell is tcsh: "NAME=VALUE cmd" would be "Command not found" there.
+        oob = run_shell("tcsh", home, "exec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 bash -l -i", env=fresh.env(),
+                        stdin=b"echo READY\nexit\n", interactive=False)
+        assert SAFE_LINE % "env" in oob.err and "READY" in oob.out, oob
     # 3. A dangling current: no-runtime, silent when non-interactive.
     target = os.readlink(str(fresh.current))
     os.unlink(str(fresh.current))
@@ -631,7 +636,9 @@ def test_doctor_and_verify(fresh):
     assert "E_HOME_NOT_OWNED" not in codes and "W_DRIFT" not in codes, codes
     text = fresh.df("doctor")
     assert text.rc == r.rc and fresh.doc["version"] in text.out
-    assert "MU2EDAQ_DOTFILES_DISABLE=1" in text.out
+    # The recovery command it prints is the env(1) form, which tcsh login shells parse too (C-3).
+    oob = "exec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 bash -l"
+    assert oob in text.out and oob in fresh.df("--help").out
     assert (fresh.df("verify").rc, fresh.df("verify", "--json").json()["clean"]) == (0, True)
     (fresh.current / "sh.d" / "99-unexpected.sh").write_text("# not in the MANIFEST\n")
     r = fresh.df("verify")
