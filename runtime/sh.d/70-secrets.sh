@@ -10,7 +10,14 @@ if [ -z "${MU2EDAQ_SECRETS_LOADED:-}" ] && [ -f "$_mu2edaq_rt/libexec/mu2edaq-se
   [ -x "$_mu2edaq_rt/libexec/mu2edaq-secrets" ]; then
   if [ -e "${MU2EDAQ_DOTFILES_SECRETS_FILE:-$HOME/.mu2edaq/secrets.env}" ] ||
     [ "${MU2EDAQ_DOTFILES_VAULT_SECRETS:-off}" = on ]; then
+    # The code carries secret values: never traced, also under a caller's set -x or -v.
+    _mu2edaq_sxv=
+    case $- in *x*) _mu2edaq_sxv=x; set +x ;; esac
+    case $- in *v*) _mu2edaq_sxv=${_mu2edaq_sxv}v; set +v ;; esac
     _mu2edaq_code=$("$_mu2edaq_rt/libexec/mu2edaq-secrets" --sh) && eval "$_mu2edaq_code"
     unset _mu2edaq_code
+    case $_mu2edaq_sxv in *v*) set -v ;; esac
+    case $_mu2edaq_sxv in *x*) set -x ;; esac
+    unset _mu2edaq_sxv
   fi
 fi
