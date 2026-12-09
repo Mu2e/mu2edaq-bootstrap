@@ -272,7 +272,7 @@ def test_the_release_man_pages_resolve_in_a_login_shell(inst, kind):
     """Contract 1.5 (BS-003): a release carries the man pages, under its MANIFEST, and 12-manpath puts
     ~/.mu2edaq/current/man on MANPATH (after ~/.local/share/man and ~/man), so "man mu2edaq-dotfiles"
     finds the installed page in a bash and a tcsh login shell. man -w is the check where man(1) exists
-    (macOS; the EL test images carry no man-db); MANPATH and the file are checked everywhere."""
+    (macOS man; mandoc's man in the EL test images); MANPATH and the file are checked everywhere."""
     home = inst.home
     rel = home / ".mu2edaq" / "releases" / inst.doc["release_id"]
     pages = sorted(p.relative_to(x.REPO) for p in (x.REPO / "man").rglob("*.[1-9]"))
@@ -285,9 +285,10 @@ def test_the_release_man_pages_resolve_in_a_login_shell(inst, kind):
     out = inst.tmp / ("manw-%s.out" % kind)
     if out.exists():
         out.unlink()
-    redirect = ">& %s" % out if kind == "tcsh" else "> %s 2>&1" % out
+    # stdout only: mandoc's man(1) (the EL test images) also warns on stderr that the directory has no
+    # mandoc.db ("run makewhatis"), then finds the page by name; man-db and macOS man print just the path.
     inst.clear()
-    tr, env, _names = x.capture(kind, inst, login=True, extra=["man -w mu2edaq-dotfiles %s" % redirect],
+    tr, env, _names = x.capture(kind, inst, login=True, extra=["man -w mu2edaq-dotfiles > %s" % out],
                                 tag="man-" + kind)
     assert "SAFE MODE" not in tr, tr
     mandirs = env["MANPATH"].split(":")
