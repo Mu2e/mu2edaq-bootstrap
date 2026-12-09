@@ -1910,6 +1910,19 @@ df_install_run() {
     df_id=$df_cur_id
     df_host_class_v=$df_iv_HOST_CLASS
     df_say "$df_version is already installed and intact"
+    # An install killed between the swap and step 10 (HUP, SIGKILL, deploy's timeout -k) reruns
+    # as this no-op: finish what it left undone. The trust pin only when it differs (a verified,
+    # pinned signer, as after an activation), a history line only when none names this release,
+    # home-id only when absent.
+    if [ "${df_verified:-0}" = 1 ] && [ -r "$df_cur_dir/trust/signers.fpr" ] &&
+      ! cmp -s "$df_cur_dir/trust/signers.fpr" "$df_state/trust-pinned/signers.fpr" 2>/dev/null; then
+      df_checkpoint trust
+      df_trust_pin "$df_cur_dir"
+    fi
+    if ! awk -v id="$df_cur_id" '$4 == id { f = 1 } END { exit !f }' "$df_state/history.log" 2>/dev/null; then
+      df_history "$df_action" - "$df_cur_id" || df_warn "cannot append to state/history.log"
+    fi
+    df_home_id_write
     if [ "${opt_no_packages:-0}" != 1 ]; then
       df_checkpoint packages
       df_packages_step "$df_cur_dir/generated"

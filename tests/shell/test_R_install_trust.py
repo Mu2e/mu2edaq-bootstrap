@@ -184,3 +184,40 @@ def test_repair_never_checks_out_a_replaced_tag(tmp_path):
     assert r.rc == 6 and "without a checkout" in r.err, r
     clone = home / ".mu2edaq" / "bootstrap"
     assert not (clone / "runtime").exists(), "no work tree of unverified code"
+
+
+# installer-trust-6 ------------------------------------------------------------------------------
+# An install killed right after the swap (before step 10) left no trust pin, no history line and
+# no home-id, and the rerun took the no-op path, which returned before them: every later update
+# check then ended in error:no-pinned and status said E_TRUST.
+
+def test_a_rerun_after_a_kill_at_trust_pins_trust_and_records_history(tmp_path):
+    repo = h.Repo(tmp_path / "repo")
+    repo.release("0.9.0")
+    home = _home(tmp_path, repo)
+    r = h.install(home, tmp_path, env={"DF_TEST_KILL_AT": "trust"})
+    assert r.rc == -9, r
+    state = h.mu(home) / "state"
+    assert not (state / "trust-pinned" / "signers.fpr").exists()
+    r = h.install(home, tmp_path)
+    assert r.rc == 0 and r.json["changed"] is False, r
+    assert h.TEST_FPR in (state / "trust-pinned" / "signers.fpr").read_text()
+    assert (state / "home-id").is_file()
+    assert h.current_id(home) in (state / "history.log").read_text()
+    # Another rerun is a plain no-op again: no new history line, the pin untouched.
+    lines = (state / "history.log").read_text()
+    r = h.install(home, tmp_path)
+    assert r.rc == 0 and r.json["trust_pinned_updated"] is False and (state / "history.log").read_text() == lines
+
+
+def test_an_upgrade_killed_at_trust_pins_the_rotated_list_on_rerun(tmp_path):
+    repo = h.Repo(tmp_path / "repo")
+    repo.release("0.9.0")
+    repo.release("0.9.1", edits={"config/release-signers.fpr": "%s\n%s\n" % (h.TEST_FPR, h.OTHER_FPR)})
+    home = _home(tmp_path, repo)
+    assert h.install(home, tmp_path).rc == 0
+    h.git(home / ".mu2edaq" / "bootstrap", "fetch", "-q", "origin", "+refs/tags/*:refs/tags/*")
+    assert h.install(home, tmp_path, version="v0.9.1", env={"DF_TEST_KILL_AT": "trust"}).rc == -9
+    r = h.install(home, tmp_path, version="v0.9.1")
+    assert r.rc == 0, r
+    assert h.OTHER_FPR in (h.mu(home) / "state" / "trust-pinned" / "signers.fpr").read_text()
