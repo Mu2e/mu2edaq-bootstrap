@@ -80,7 +80,14 @@ def _expected_env(home, env):
 
 
 def _run(kind, home, env, login):
-    _, benv, balias = a2.capture_interactive(kind, a2.empty_home(Path(env["A2_STUB_DIR"]) / kind), env=env, login=login)
+    base = a2.empty_home(Path(env["A2_STUB_DIR"]) / kind)
+    if kind == "bash":
+        # The managed .bashrc sources /etc/bashrc first (as the legacy one did); on EL that pulls
+        # in /etc/profile.d (LANG, LS_COLORS, LESSOPEN, ...) even for non-login shells. The fair
+        # baseline is a home whose .bashrc does only that, so system variables are not counted
+        # as ours.
+        (base / ".bashrc").write_text("[ -f /etc/bashrc ] && . /etc/bashrc\n")
+    _, benv, balias = a2.capture_interactive(kind, base, env=env, login=login)
     _, environ, aliases = a2.capture_interactive(kind, home, env=env, login=login)
     return _normalise(kind, home, environ, benv), _names(kind, aliases, balias), environ
 

@@ -242,10 +242,19 @@ def parse_env(text):
     out = {}  # type: Dict[str, str]
     last = None
     for line in text.splitlines():
+        # bash exports functions as BASH_FUNC_<name>%%=() { ... } over several lines (EL's
+        # /etc/profile.d/which2.sh exports "which"). They are not part of our environment:
+        # swallow the entry and its continuation lines instead of gluing them onto the
+        # previous variable.
+        if re.match(r"^BASH_FUNC_[^=]*%%=", line):
+            last = "\0discard"
+            continue
         m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", line)
         if m:
             last = m.group(1)
             out[last] = m.group(2)
+        elif last == "\0discard":
+            continue
         elif last is not None:
             out[last] += "\n" + line
     return out
