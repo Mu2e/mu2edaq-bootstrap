@@ -1,5 +1,6 @@
 # Managed by mu2edaq-bootstrap (stub API 1). Do not edit: put changes in ~/.mu2edaq/local/
 # Test fixture of stream A4 (stand-in for A1's home/bashrc; DESIGN B.3 sketch, POSIX subset).
+# shellcheck source=/dev/null  # the system file: absent on Debian/Ubuntu, so shellcheck -x cannot follow it
 [ -f /etc/bashrc ] && . /etc/bashrc
 if [ -z "${_mu2edaq_rc:-}" ] && [ -n "${HOME:-}" ]; then
   _mu2edaq_rc=1
