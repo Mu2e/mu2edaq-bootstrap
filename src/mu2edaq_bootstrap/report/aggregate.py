@@ -26,7 +26,7 @@ from collections import Counter, OrderedDict
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
 from ..domains import CLASS_RANK as _DOMAIN_CLASS_ORDER
-from ..domains import HomeView, build_domains, marker_key
+from ..domains import HomeView, build_domains, describe_ssh_classes, marker_key, mixed_ssh_classes
 from ..versions import parse_vtag
 from . import rules
 from .model import (
@@ -85,15 +85,17 @@ def build_context(targets: Sequence[Target], run: RunInfo, checks: Sequence[str]
     return rules.EvalContext(checks=tuple(checks), releases=releases, latest=latest, host_facts=host_facts)
 
 
-def evaluate_all(targets: Sequence[Target], ctx: rules.EvalContext, resolve_host=None) -> List[Dict[str, Any]]:
+def evaluate_all(targets: Sequence[Target], ctx: rules.EvalContext, resolve_host=None,
+                 ssh_class_of=None) -> List[Dict[str, Any]]:
     """Evaluate every target, compute domains, add domain issues, set symbols and severities.
 
     :param resolve_host: name -> FQDN for NFS server names (the inventory's ``get``); identity when ``None``.
+    :param ssh_class_of: ``(short, host_class) -> ssh class`` (default: this checkout's ``config/host-classes.yaml``).
     :returns: the domain records.
     """
     for t in targets:
         t.issues = rules.evaluate(t, ctx)
-    domains = compute_domains(targets, resolve_host, ctx.checks)
+    domains = compute_domains(targets, resolve_host, ctx.checks, ssh_class_of)
     for t in targets:
         t.issues = _sort_issues(t.issues)
         t.severity = rules.target_severity(t.issues)
@@ -147,9 +149,26 @@ def _home_view(t: Target, resolve: Any) -> HomeView:
                     inode=inode, fs_source=source, fs_type=fstype, home_id=home_id)
 
 
+def repo_ssh_class_of():
+    """``HostClassRules.ssh_class_of`` of this checkout's ``config/host-classes.yaml`` (the rules deploy plans with),
+    or ``None`` when they cannot be read."""
+    from pathlib import Path
+
+    from ..inventory import InventoryError, load_host_classes
+    try:
+        return load_host_classes(Path(__file__).resolve().parents[3] / "config" / "host-classes.yaml").ssh_class_of
+    except (InventoryError, OSError):
+        return None
+
+
 def compute_domains(targets: Sequence[Target], resolve_host=None,
-                    checks: Iterable[str] = rules.DEFAULT_CHECKS) -> List[Dict[str, Any]]:
-    """Group collected targets into home domains; set ``Target.domain``; add the domain issues."""
+                    checks: Iterable[str] = rules.DEFAULT_CHECKS, ssh_class_of=None) -> List[Dict[str, Any]]:
+    """Group collected targets into home domains; set ``Target.domain``; add the domain issues (``I_SHARED_HOME``,
+    ``W_HOME_ID_CONFLICT``, and ``W_DOMAIN_MIXED_SSH_CLASS`` when the member hosts map to different ssh classes:
+    ``ssh_class_of(short, host_class)``, default this checkout's ``config/host-classes.yaml``)."""
+    if ssh_class_of is None:
+        ssh_class_of = repo_ssh_class_of()
+
     def resolve(name: str) -> str:
         return ((resolve_host(name) if resolve_host else None) or name).lower().rstrip(".")
 
@@ -200,12 +219,19 @@ def compute_domains(targets: Sequence[Target], resolve_host=None,
             ("consistent", len(versions) <= 1 and len(releases) <= 1 and len(uuids) <= 1),
         ])
         records.append(record)
+        mixed = None
+        if len(hosts) > 1 and ssh_class_of is not None:
+            mixed = mixed_ssh_classes(sorted({(t.host.fqdn, t.host.short, t.host.host_class) for t in group}),
+                                      ssh_class_of)
         for t in group:
             t.domain = dom_id
             if len(hosts) > 1 and "home" in enabled:
                 others = [h for h in hosts if h != t.host.fqdn]
                 t.issues.append(rules.make_issue("I_SHARED_HOME", "home shared with %d other host(s): %s (domain %s)"
                                                  % (len(others), ", ".join(_short(h) for h in others[:4]), dom_id)))
+            if mixed and "home" in enabled:
+                t.issues.append(rules.make_issue("W_DOMAIN_MIXED_SSH_CLASS", "domain %s spans ssh classes: %s"
+                                                 % (dom_id, describe_ssh_classes(mixed))))
             uuid = valid[t.key]
             if uuid is not None:
                 marker_domains.setdefault((t.account, uuid.split(":", 1)[1]), set()).add(dom_id)

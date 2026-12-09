@@ -63,7 +63,7 @@ from . import __version__, access, selectors, versions
 from .accounts import Account, AccountsError, load_accounts
 from .classify import JumpLedger
 from .discovery import HostDiscovery, check_ticket, discover
-from .domains import Domain, HomeView, build_domains, class_rank
+from .domains import Domain, HomeView, build_domains, class_rank, describe_ssh_classes, mixed_ssh_classes
 from .executor import THROTTLED, Interrupted, Limits, Pacing
 from .inventory import Host, Inventory, InventoryError, find_inventory, load_host_classes, load_inventory
 from .journal import Journal, RunDir, RunError, iso_now
@@ -1236,6 +1236,28 @@ def _accounts_table() -> Dict[str, Account]:
         return {}
 
 
+#: Commands whose plan refuses a home domain whose member hosts map to different ssh classes: one install writes one
+#: ~/.ssh for every member (INTERFACES 13, 14.4, 17.1). verify and uninstall do not write the ssh configuration.
+SSH_CLASS_GUARDED = ("plan", "install", "update", "canary", "sandbox")
+
+
+def _mixed_ssh_domains(ctx: Ctx) -> Dict[int, Dict[str, Optional[str]]]:
+    """``{id(domain): {fqdn: ssh class}}`` of the domains whose member hosts resolve to more than one ssh class
+    (``config/host-classes.yaml``, as the installer resolves it); empty when the rules cannot be read."""
+    try:
+        rules = load_host_classes(REPO_ROOT / "config" / "host-classes.yaml")
+    except (InventoryError, OSError):
+        return {}
+    out: Dict[int, Dict[str, Optional[str]]] = {}
+    for domain in ctx.domains:
+        hosts = [(fqdn, ctx.hosts[fqdn].short, ctx.hosts[fqdn].host_class) for fqdn in domain.members
+                 if fqdn in ctx.hosts]
+        mixed = mixed_ssh_classes(hosts, rules.ssh_class_of)
+        if mixed:
+            out[id(domain)] = mixed
+    return out
+
+
 def _absence_trusted(facts: Dict[str, Any], disc: HostDiscovery, expected_here: bool) -> bool:
     """Whether "this account does not exist" may take a target out of scope: always for an account that
     accounts.yaml does not expect on the host's class (an absence is normal there); for an expected one only from
@@ -1330,6 +1352,20 @@ def _plan(ctx: Ctx, discovery: Dict[str, HostDiscovery]) -> None:
     for result in ctx.results.values():
         if result.status == "in-scope" and result.key not in in_domain:
             result.set("blocked", "E_UNREACHABLE", "no inode for the home: cannot place it in a home domain")
+    mixed = _mixed_ssh_domains(ctx) if ctx.command in SSH_CLASS_GUARDED else {}
+    for domain in ordered:
+        classes = mixed.get(id(domain))
+        if not classes:
+            continue
+        detail = ("home domain %s spans ssh classes (%s): one install would write one ~/.ssh for all of them; give "
+                  "these hosts one ssh class in config/host-classes.yaml (the ssh class follows the home domain)"
+                  % (domain.label, describe_ssh_classes(classes)))
+        for fqdn in domain.members:
+            result = ctx.results["%s@%s" % (domain.account, fqdn)]
+            if result.status == "in-scope":
+                result.set("blocked", "E_DOMAIN_MIXED_SSH_CLASS", detail)
+    if mixed:
+        ctx.domains = [d for d in ctx.domains if id(d) not in mixed]  # no session for a refused domain
     plan = {
         "schema": "mu2edaq-bootstrap/plan/1", "run": ctx.run.id, "command": ctx.command, "created": iso_now(),
         "release": ctx.release, "inventory": ctx.meta.get("inventory"), "options": ctx.opts,

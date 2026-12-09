@@ -77,7 +77,7 @@ flowchart LR
 | ssh fragments | `ssh/config.d/NN-*.conf` | ssh_config | concatenated per ssh class into the release's `ssh/config` |
 | Fleet core | `src/mu2edaq_bootstrap/{settings,inventory,accounts,selectors,versions,sshcmd,classify,payload,executor,access}.py` | Python | settings, inventory, selection, ssh, payload framing, bounded parallel execution |
 | Deploy | `src/mu2edaq_bootstrap/{deploy,discovery,domains,journal,printer}.py`, `share/remote/*.sh` | Python, POSIX sh | plan, discovery, home domains, per-domain install, journal, rollback, print mode |
-| Report | `src/mu2edaq_bootstrap/report/*`, `share/report/*`, `share/schema/*.json` | Python, POSIX sh | read-only collection, 49 issue rules, domains, matrix, text/JSON/HTML |
+| Report | `src/mu2edaq_bootstrap/report/*`, `share/report/*`, `share/schema/*.json` | Python, POSIX sh | read-only collection, 50 issue rules, domains, matrix, text/JSON/HTML |
 
 ## Startup phases
 
@@ -162,7 +162,7 @@ mc1-worker, so a 21-account host costs one connection per step. `--print-command
 ### Report (`mu2edaq-dotfiles-report`, DESIGN C.2)
 
 Staged `status --json --source <payload tree> --no-network` per account (read-only, schema
-`share/schema/status-v1.json`) → raw records (`report-raw/1`) → 49 rules (`report/rules.py`) → domains, matrix,
+`share/schema/status-v1.json`) → raw records (`report-raw/1`) → 50 rules (`report/rules.py`) → domains, matrix,
 `--compare` → `report.{json,txt,html}`, all redacted (no person principal, e-mail or secret value).
 
 ### Update at login (DESIGN B.9, B.10)

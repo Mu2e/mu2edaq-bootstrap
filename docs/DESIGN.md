@@ -92,7 +92,8 @@ decisions of 2026-12-09 in INTERFACES §17.1 (and B.15 below for the release-key
   the NFS server mu2e-mc1-worker-17 may see the homes through a local path, which deploy's per-member marker
   verification covers.
 - mu2egateway01 and mu2e-trk-01 mount mgr-01's `/home` (the same inode for `~mu2edaq`): both are in the mgr-01 NFS
-  domain.
+  domain. Captain decision (INTERFACES 17.1): the ssh class follows the home domain, so `mu2egateway*` take ssh
+  class mc2.
 - mu2e-mc1-cr-01 has a local XFS `/home`.
 - On mu2e-mc1-worker-05, mu2ecrv and mu2ecr01–06 have passwd entries but no home (`I_NO_HOME`; contract 1.6 (report)).
 - Vault health is ok on mu2e-mgr-01 itself and unreachable from mu2e-trk-01, mu2egateway01, mu2e-mc1-worker-05 and
@@ -805,6 +806,10 @@ code and keeps only its own id form, OD-9):
   On mgr-01's NFS clients the NFS file id equals the XFS inode, so the server and its clients collapse into one domain.
 - **Primary:** the NFS server, if it is a member and reachable. Otherwise the host with the best-ranked class (the
   INTERFACES §13 order `mgr mc2 mc1-worker mc1-console gateway mc1-gateway teststand`), then alphabetical order.
+- **One ssh class per domain** (1.6 (report), 17.1): one install writes one `~/.ssh` for every member, so the ssh
+  class follows the home domain (`mu2egateway*` takes mc2: mu2egateway01 mounts mgr-01's `/home`). Deploy refuses
+  a domain whose member hosts map to more than one ssh class (`E_DOMAIN_MIXED_SSH_CLASS`, no session) and the report
+  flags it (`W_DOMAIN_MIXED_SSH_CLASS`).
 - **Mistakes are harmless:**
   - Grouping two separate homes by mistake is caught when the member sees no marker; it is split and installed separately.
   - Splitting one home by mistake makes the second install a no-op.
@@ -893,7 +898,7 @@ code and keeps only its own id form, OD-9):
   | Severity | Codes |
   |---|---|
   | error | `E_UNREACHABLE E_AUTH_DENIED E_HOME_MISSING E_HOME_NOT_OWNED E_HOME_NOT_WRITABLE E_SHELL_INVALID E_GIT_MISSING E_CLONE_BROKEN E_TAG_MISMATCH E_MANIFEST_CORRUPT E_RC_SYNTAX E_LOCK_STALE E_TOOL_BROKEN E_INSTALL_FAILED E_TRUST` |
-  | warn | `W_NOT_INSTALLED W_UPDATE_AVAILABLE W_DRIFT W_LEGACY_BLOCK W_LEGACY_FILES W_KEYTAB_MISSING W_KEYTAB_PERMS W_KEYTAB_PRINCIPAL_UNKNOWN W_KEYTAB_KINIT_FAILED W_K5LOGIN_MISSING W_K5LOGIN_PERMS W_K5LOGIN_MALFORMED W_SSH_PERMS W_SSH_CONFIG_PARSE W_SSH_EXPECTATION W_SSH_SELECTOR W_TOOL_MISSING W_SECRET_IN_DOTFILE W_SHARED_VAULT_TOKEN W_VAULT_UNREACHABLE W_UPDATE_CHECK_FAILING W_BACKUPS_LARGE W_HOME_ID_CONFLICT W_CCACHE_SHARED W_STALE_CACHES W_DISABLED W_TCSHRC_SHADOW` |
+  | warn | `W_NOT_INSTALLED W_UPDATE_AVAILABLE W_DRIFT W_LEGACY_BLOCK W_LEGACY_FILES W_KEYTAB_MISSING W_KEYTAB_PERMS W_KEYTAB_PRINCIPAL_UNKNOWN W_KEYTAB_KINIT_FAILED W_K5LOGIN_MISSING W_K5LOGIN_PERMS W_K5LOGIN_MALFORMED W_SSH_PERMS W_SSH_CONFIG_PARSE W_SSH_EXPECTATION W_SSH_SELECTOR W_TOOL_MISSING W_SECRET_IN_DOTFILE W_SHARED_VAULT_TOKEN W_VAULT_UNREACHABLE W_UPDATE_CHECK_FAILING W_BACKUPS_LARGE W_HOME_ID_CONFLICT W_DOMAIN_MIXED_SSH_CLASS W_CCACHE_SHARED W_STALE_CACHES W_DISABLED W_TCSHRC_SHADOW` |
   | info | `I_ACCOUNT_ABSENT I_NO_HOME I_ROOT_PATH_USED I_SHARED_HOME I_K5LOGIN_OPERATOR_ABSENT I_ACTIVE_SESSIONS I_THROTTLED` |
 
   Rules live in a table in `report/rules.py`, each with a remediation hint. The report keeps the status document's
@@ -992,7 +997,7 @@ code and keeps only its own id form, OD-9):
 - **Compatibility matrix.** Rows are host classes and OS; columns are invocation modes:
   - **Host classes:** mgr EL9 NFS server; mc2 EL9 NFS clients; mc1-worker EL9.8 NFS clients of
     `mu2e-mc1-worker-17:/nfshome`; mc1-console EL10.2 local (mu2e-mc1-cr-01: XFS); gateway (mu2egateway01: NFS client
-    of mgr-01); mc1-gateway; teststand.
+    of mgr-01, so `mu2egateway*` take ssh class mc2; mu2edaq-gateway ssh class gateway); mc1-gateway; teststand.
   - **Account kinds within each row:** expert, shifter, subsystem, console (VNC), batch, hw/test.
   - **Invocation modes:** bash login, bash interactive non-login (tmux, VNC), non-interactive `ssh cmd`, scp/sftp/rsync,
     `sh -l`, `tcsh -l`, `runuser -l`/`su -`, VNC session start, cron.

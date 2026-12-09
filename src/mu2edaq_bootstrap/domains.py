@@ -39,7 +39,7 @@ from __future__ import annotations
 import posixpath
 import re
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Sequence, Tuple
 
 __all__ = [
     "CLASS_RANK",
@@ -47,8 +47,10 @@ __all__ = [
     "HomeView",
     "build_domains",
     "class_rank",
+    "describe_ssh_classes",
     "fs_key",
     "marker_key",
+    "mixed_ssh_classes",
     "nfs_server",
 ]
 
@@ -225,6 +227,30 @@ class _UnionFind:
         ra, rb = self.find(a), self.find(b)
         if ra != rb:
             self.parent[max(ra, rb)] = min(ra, rb)
+
+
+def mixed_ssh_classes(hosts: Iterable[Tuple[str, str, Optional[str]]], ssh_class_of: Callable[[str, Optional[str]],
+                      Optional[str]]) -> Optional[Dict[str, Optional[str]]]:
+    """The ssh classes of one home domain's member hosts when they are not all the same, else ``None``.
+
+    One install writes one ``~/.ssh/config``, chosen by the installing host's ssh class, for every host of the
+    domain, so a domain whose members map to different ssh classes cannot be served by any install (INTERFACES
+    13, 17.1: the ssh class follows the home domain). Deploy refuses such a domain (``E_DOMAIN_MIXED_SSH_CLASS``)
+    and the report flags it (``W_DOMAIN_MIXED_SSH_CLASS``).
+
+    :param hosts: ``(fqdn, short name, host class)`` of each member.
+    :param ssh_class_of: ``(short, host_class) -> ssh class``, e.g. ``HostClassRules.ssh_class_of``; ``None``
+        (no ssh class for that host class) counts as a class of its own.
+    :returns: ``{fqdn: ssh class}`` of every member when two or more differ.
+    """
+    classes = {fqdn: ssh_class_of(short, host_class) for fqdn, short, host_class in hosts}
+    return classes if len(set(classes.values())) > 1 else None
+
+
+def describe_ssh_classes(classes: Dict[str, Optional[str]]) -> str:
+    """``mu2e-mgr-01 mc2, mu2edaq-gateway01 gateway``: the short host names with their ssh classes, by class."""
+    return ", ".join("%s %s" % (fqdn.split(".", 1)[0], cls or "(none)")
+                     for fqdn, cls in sorted(classes.items(), key=lambda item: (item[1] or "", item[0])))
 
 
 def build_domains(views: Sequence[HomeView], resolve: Callable[[str], str] = lambda name: name) -> List[Domain]:

@@ -128,7 +128,7 @@ def test_keytab_lists_group_service_principals_only(status_schema):
 
 def test_issue_codes_are_the_design_c2_list_with_matching_severities(status_schema):
     codes = design_codes()
-    assert len(codes) == 49
+    assert len(codes) == 50  # 1.6 (report): W_DOMAIN_MIXED_SSH_CLASS
     enum = status_schema["definitions"]["issue_code"]["enum"]
     assert sorted(enum) == sorted(codes)
     fleet = d.schema("fleet-report-v1")

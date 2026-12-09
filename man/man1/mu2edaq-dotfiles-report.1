@@ -33,7 +33,7 @@ login environment
 .B mu2edaq-dotfiles-report
 collects the state of the managed login environment of every selected account,
 evaluates it
-against one rules table (the 49 issue codes of DESIGN C.2), and writes a text
+against one rules table (the 50 issue codes of DESIGN C.2), and writes a text
 summary, a JSON
 document and a self-contained HTML page.
 It runs on an operator laptop or an operator host, from a checkout of
@@ -117,6 +117,15 @@ Domain ids keep the report's form
 .RB ( marker:<uuid> ,
 .BR nfs|local:<owner>:<inode> ,
 .BR unknown:<target> ).
+A domain whose member hosts map to different ssh classes
+.RB ( config/host\-classes.yaml )
+gives every member
+.B W_DOMAIN_MIXED_SSH_CLASS
+(warn), the hosts and classes in the detail: deploy refuses such a domain
+.RB ( E_DOMAIN_MIXED_SSH_CLASS ),
+because one install writes one
+.B \(ti/.ssh
+for all of them.
 The next access mode is used only after
 .BR auth_denied ;
 never after a timeout, a refusal, a dead jump host or a throttled session.

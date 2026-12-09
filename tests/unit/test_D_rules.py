@@ -58,7 +58,7 @@ def healthy():
 
 
 def test_rules_table_is_complete_and_sane():
-    assert len(rules.RULES) == 49
+    assert len(rules.RULES) == 50
     for code, rule in rules.RULES.items():
         assert rule.code == code
         assert rule.severity == {"E": "error", "W": "warn", "I": "info"}[code[0]]
@@ -527,10 +527,43 @@ def test_golden_rules_on_the_run1_fixtures():
     assert symbols == {".", "u", "d", "x", "~", "N", "-"}  # the fixtures exercise every matrix symbol
 
 
+def test_a_home_domain_over_two_ssh_classes_is_flagged():
+    """One install writes one ~/.ssh for every host of a home domain, so a domain whose hosts map to different ssh
+    classes is W_DOMAIN_MIXED_SSH_CLASS on every member (deploy refuses it, E_DOMAIN_MIXED_SSH_CLASS). With the
+    repo's rules (captain 2026-12-09) mgr-01 and mu2egateway01 share ssh class mc2 and are not flagged; a host of
+    ssh class gateway (mu2edaq-gateway) or mc1 on mgr-01's home is."""
+    mgr, gw, dgw = "mu2e-mgr-01.fnal.gov", "mu2egateway01.fnal.gov", "mu2edaq-gateway.fnal.gov"
+
+    def member(host, cls):
+        doc = d.clean_status(host=host, account="mu2edaq", inode=4242, fs_source="%s:/home" % mgr, fs_type="nfs4")
+        if host == mgr:
+            doc["home_stat"].update(fs_source="/dev/mapper/almalinux-home", fs_type="xfs")
+        return target(doc, account="mu2edaq", host=host, cls=cls)
+
+    def flagged(*hosts_classes):
+        ts = [member(h, c) for h, c in hosts_classes]
+        aggregate.evaluate_all(ts, ctx())
+        return {t.host.short: [i for i in t.issues if i.code == "W_DOMAIN_MIXED_SSH_CLASS"] for t in ts}
+
+    same = flagged((mgr, "mgr"), (gw, "gateway"))
+    assert same == {"mu2e-mgr-01": [], "mu2egateway01": []}, same
+    mixed = flagged((mgr, "mgr"), (dgw, "gateway"))
+    for short, found in mixed.items():
+        assert len(found) == 1 and found[0].severity == "warn", (short, found)
+        assert "mu2e-mgr-01 mc2" in found[0].detail and "mu2edaq-gateway gateway" in found[0].detail
+    ts = [member(mgr, "mgr"), member("mu2e-mc1-worker-05.fnal.gov", "mc1-worker")]
+    aggregate.evaluate_all(ts, ctx(), ssh_class_of=lambda short, cls: "one")
+    assert not [i for t in ts for i in t.issues if i.code == "W_DOMAIN_MIXED_SSH_CLASS"], "the rules are injectable"
+    aggregate.evaluate_all(ts, ctx())  # the repo's rules: mgr is mc2, mc1-worker is mc1
+    assert all("W_DOMAIN_MIXED_SSH_CLASS" in [i.code for i in t.issues] for t in ts)
+    assert aggregate.evaluate_all(ts, ctx(checks=("dotfiles",))) and not [
+        i for t in ts for i in t.issues if i.code == "W_DOMAIN_MIXED_SSH_CLASS"], "a home check issue"
+
+
 def test_every_derivable_code_is_covered_by_a_case():
     covered = {c[2] for c in CASES} | {"W_UPDATE_AVAILABLE", "I_NO_HOME", "I_ACCOUNT_ABSENT", "E_UNREACHABLE",
                                        "E_AUTH_DENIED", "I_ROOT_PATH_USED", "W_KEYTAB_KINIT_FAILED",
-                                       "I_ACTIVE_SESSIONS", "I_SHARED_HOME", "I_THROTTLED"}
+                                       "I_ACTIVE_SESSIONS", "I_SHARED_HOME", "I_THROTTLED", "W_DOMAIN_MIXED_SSH_CLASS"}
     assert covered == set(rules.RULES), sorted(set(rules.RULES) - covered)
 
 

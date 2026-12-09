@@ -90,3 +90,51 @@ def test_a_copied_home_id_is_flagged_and_not_used(fleet):
     # mc1-worker is root first (user decision 2026-12-09): no login attempt before it
     assert discovery["mode"] == "root" and [a["login"] for a in discovery["attempts"]] == ["root"]
     assert fleet.statuses()["mu2etem@%s" % W07] == "installed"
+
+
+# ---- the ssh class follows the home domain (INTERFACES 13, 17.1; contract 1.6 (report)) -----------------------
+GW, DGW = "mu2egateway01.fnal.gov", "mu2edaq-gateway01.fnal.gov"
+
+
+def _mixed_topology():
+    nfs = dict(cfleet.NFS_HOME)
+    acct = {"mu2etrk": {"uid": 47001, "fs": dict(nfs, inode=INODE)}, "mu2edcs": {"uid": 47002, "fs": dict(nfs)}}
+    return {
+        MGR: {"logins": ["mu2edaq", "mu2etrk", "mu2edcs", "root"],
+              "accounts": {"mu2etrk": {"uid": 47001, "fs": {"inode": INODE}}, "mu2edcs": {"uid": 47002}}},
+        TRK: {"fs": nfs, "accounts": dict(acct)},
+        # mu2egateway01 mounts mgr-01's /home: class gateway, ssh class mc2 (captain 2026-12-09): one domain, fine
+        GW: {"fs": nfs, "accounts": {"mu2edcs": {"uid": 47002, "fs": dict(nfs)}}},
+        # a host of ssh class gateway on the same home: one install cannot serve it and mgr-01 (mc2)
+        DGW: {"fs": nfs, "accounts": {"mu2etrk": {"uid": 47001, "fs": dict(nfs, inode=INODE)}}},
+    }
+
+
+@pytest.mark.parametrize("command", ["plan", "install", "sandbox"])
+def test_a_domain_over_two_ssh_classes_is_refused(tmp_path, command):
+    """Deploy refuses a home domain whose member hosts map to different ssh classes (E_DOMAIN_MIXED_SSH_CLASS on
+    every member, the detail naming hosts and classes) and opens no session for it; the other domain of the run
+    (mgr-01 and mu2egateway01, both mc2 since 2026-12-09) goes on."""
+    f = cfleet.CFleet(tmp_path, hosts=_mixed_topology(), extra_inventory={GW: "Gateways", DGW: "Gateways"})
+    try:
+        args = [command, "--version", "v0.9.0", "--targets",
+                "mu2etrk@mu2e-mgr-01,mu2etrk@mu2e-trk-01,mu2etrk@mu2edaq-gateway01,mu2edcs@mu2e-mgr-01,"
+                "mu2edcs@mu2egateway01"]
+        if command == "install":
+            args.insert(1, "--yes")
+        result = f.deploy(*args)
+        assert result.rc == 1, result  # blocked targets: exit 1
+        targets = {t["target"]: t for t in cfleet.CFleet.result(f.last_run())["targets"]}
+        for host in (MGR, TRK, DGW):
+            t = targets["mu2etrk@%s" % host]
+            assert (t["status"], t["code"]) == ("blocked", "E_DOMAIN_MIXED_SSH_CLASS"), t
+            assert "mu2e-mgr-01 mc2" in t["detail"] and "mu2edaq-gateway01 gateway" in t["detail"], t["detail"]
+        ok = {"plan": "in-scope", "install": "installed", "sandbox": "passed"}[command]
+        assert targets["mu2edcs@%s" % MGR]["status"] == ok, targets["mu2edcs@%s" % MGR]
+        assert targets["mu2edcs@%s" % GW]["status"] in {"plan": ("in-scope",), "install": ("verified",),
+                                                       "sandbox": ("passed",)}[command], targets["mu2edcs@%s" % GW]
+        assert not [c for c in f.stub_calls() if "/mu2etrk" in c["home"]], "a session ran for the refused domain"
+        plan = json.loads((f.last_run() / "plan.json").read_text())
+        assert any(d["account"] == "mu2etrk" and len(d["members"]) == 3 for d in plan["domains"])
+    finally:
+        f.close()

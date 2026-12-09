@@ -298,6 +298,7 @@ Deploy-local codes (in `result.json` and the journal only):
 | `E_PRECONDITION` | a preflight check failed | the detail names it (ticket, tag, trust list) |
 | `E_PAYLOAD` | the payload did not run (reserved code 105, undecodable) | rerun; if it persists, look at the account's rc files consuming stdin |
 | `E_NETWORK` | the target could not fetch the release | `--transport bundle` for that host |
+| `E_DOMAIN_MIXED_SSH_CLASS` | the home domain's hosts map to different ssh classes (the detail names them): one install would write one `~/.ssh` for all; no session was opened | give those hosts one ssh class in `config/host-classes.yaml` (a rule's `ssh_class`), `python3 tools/render-config.py`, release, rerun |
 | `E_TICKET` | no Kerberos ticket, or too short | `kinit` |
 | `E_CHECKOUT` | the checkout does not hold the tag, or is unusable | `git fetch --tags`, `--checkout DIR` |
 | `E_CONFIG`, `E_INVENTORY`, `E_SSH_CONFIG` | settings, inventory or the per-run ssh configuration are invalid | `--show-config`; `MU2EDAQ_DOTFILES_INVENTORY`; a runs directory without spaces |
@@ -366,10 +367,11 @@ If a run was throttled anyway: wait a minute (the window), rerun only the unreac
 
 ## 2. Issue codes and their fixes
 
-`mu2edaq-dotfiles status` (account) and `mu2edaq-dotfiles-report` (fleet) use one table of 49 codes
+`mu2edaq-dotfiles status` (account) and `mu2edaq-dotfiles-report` (fleet) use one table of 50 codes
 (`src/mu2edaq_bootstrap/report/rules.py`, DESIGN C.2): `E_` error, `W_` warn, `I_` info. The local status never emits
 the fleet-only codes (`E_UNREACHABLE E_AUTH_DENIED E_HOME_MISSING E_TAG_MISMATCH W_KEYTAB_KINIT_FAILED
-I_ACCOUNT_ABSENT I_NO_HOME I_ROOT_PATH_USED I_SHARED_HOME I_ACTIVE_SESSIONS I_THROTTLED`). Commands in the Fix column run
+I_ACCOUNT_ABSENT I_NO_HOME I_ROOT_PATH_USED I_SHARED_HOME I_ACTIVE_SESSIONS I_THROTTLED W_DOMAIN_MIXED_SSH_CLASS`).
+Commands in the Fix column run
 **[account]** unless they start with `bin/` (**[operator]**).
 
 ### Errors
@@ -418,6 +420,7 @@ I_ACCOUNT_ABSENT I_NO_HOME I_ROOT_PATH_USED I_SHARED_HOME I_ACTIVE_SESSIONS I_TH
 | `W_VAULT_UNREACHABLE` | OpenBao on mu2e-mgr-01:8200 not reachable; the report's detail ends with the reason from curl's exit status (host record `vault.reason`, `vault.curl_rc`) | by reason: `refused` (7) or `timeout` (28): port 8200/tcp on mu2e-mgr-01 is not open to this host, fix firewalld on mu2e-mgr-01 or the network ACL between them (a REJECT gives refused, a DROP timeout); `tls` (35, 51, 53, 54, 58, 59, 60, 64, 66, 77, 80, 82, 83, 90, 91): this host does not trust the server certificate, install the issuing CA (`/etc/pki/ca-trust/source/anchors/`, `update-ca-trust`); `dns` (6): the host's resolver; `other:<rc>`: curl(1) EXIT CODES. Check from the host with `curl -sv https://mu2e-mgr-01.fnal.gov:8200/v1/sys/health`; without a reason (an older collector): is openbao up, is port 8200 reachable |
 | `W_UPDATE_CHECK_FAILING` | the background update check fails (`error:*` in `state/latest`) | GitHub reachability, then `mu2edaq-dotfiles update --check`; `error:no-pinned`: 3.4 |
 | `W_BACKUPS_LARGE` | `~/.mu2edaq/backups` above 256 MiB or 30 sets | prune old sets after review (never automatic) |
+| `W_DOMAIN_MIXED_SSH_CLASS` | the hosts of one home domain map to different ssh classes (detail: `<host> <class>, ...`); deploy refuses the domain (`E_DOMAIN_MIXED_SSH_CLASS`) | give those hosts one ssh class in `config/host-classes.yaml` (the ssh class follows the home domain: e.g. `mu2egateway*` is `mc2` because mu2egateway01 mounts mgr-01's `/home`), re-render, release |
 | `W_HOME_ID_CONFLICT` | the `home-id` marker belongs to another home (copied home) | `rm ~/.mu2edaq/state/home-id`; the next install writes a new one |
 | `W_CCACHE_SHARED` | a person's ticket sits in the shared cache, or this shell uses it | `kdestroy` that cache, or `mu2edaq-dotfiles doctor --clean-caches` |
 | `W_STALE_CACHES` | expired or empty private caches | `mu2edaq-dotfiles doctor --clean-caches` |

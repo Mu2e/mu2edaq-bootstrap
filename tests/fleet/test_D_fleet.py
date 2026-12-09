@@ -33,7 +33,7 @@ GROUP_PRINCIPAL = "mu2eshift/mu2edaq/mu2e.fnal.gov@FNAL.GOV"
 CHECKS = "dotfiles,home,packages,shells,kerberos,ssh,git,vault,secrets"  # no network probes
 
 
-def make_fleet(tmp_path, gateway_reach="ok", w05_accounts=None, host_env=None):
+def make_fleet(tmp_path, gateway_reach="ok", w05_accounts=None, host_env=None, extra_hosts=None):
     root = tmp_path / "fleet-root"
     hosts = {
         MGR: {"logins": ["mu2edaq", "mu2eshift", "mu2etrk", "root"], "accounts": ALL3,
@@ -49,9 +49,12 @@ def make_fleet(tmp_path, gateway_reach="ok", w05_accounts=None, host_env=None):
     hosts[W05]["accounts"].update(w05_accounts or {})
     for fqdn, env in (host_env or {}).items():
         hosts[fqdn]["env"] = dict(env)
+    for fqdn, (spec, _group) in (extra_hosts or {}).items():
+        hosts[fqdn] = spec
     fleet_file = write_fleet(tmp_path / "fleet.yaml", d.fleet_topology(hosts, root=root))
     inventory = d.write_inventory(tmp_path / "mu2e_daq.yaml", [
-        (MGR, "DAQ Control", None), (TRK, "Tracker", None), (W05, "Farm MC1", GW), (TS, "Test Stand", None)])
+        (MGR, "DAQ Control", None), (TRK, "Tracker", None), (W05, "Farm MC1", GW), (TS, "Test Stand", None)]
+        + [(fqdn, group, None) for fqdn, (_spec, group) in sorted((extra_hosts or {}).items())])
     release, commits = d.release_repo(tmp_path / "release")
     fleet = load_fleet(fleet_file, root)
     for host in fleet.hosts.values():
@@ -235,6 +238,40 @@ def test_vault_unreachable_names_the_reason_per_host(tmp_path):
     assert "update-ca-trust" in vault_issue(W05)["hint"]
     html = (f.tmp / "out" / "report.html").read_text()
     assert "unreachable (refused)" in html and "unreachable (tls)" in html
+
+
+def test_a_home_domain_over_two_ssh_classes_is_flagged(tmp_path):
+    """The report flags a home domain whose member hosts map to different ssh classes (W_DOMAIN_MIXED_SSH_CLASS on
+    every member; deploy refuses it): mu2edaq-gateway01 (ssh class gateway) on mgr-01's /home (mc2). mu2egateway01
+    on the same home is ssh class mc2 since the captain's decision of 2026-12-09 and is not flagged."""
+    nfs = {"source": "%s:/home" % MGR, "fstype": "nfs4", "target": "/home"}
+    gw1, dgw = "mu2egateway01.fnal.gov", "mu2edaq-gateway01.fnal.gov"
+    f = make_fleet(tmp_path, extra_hosts={
+        gw1: ({"logins": ["mu2edaq", "mu2eshift"], "fs": nfs, "accounts": {"mu2edaq": {"uid": 51937}}}, "Gateways"),
+        dgw: ({"logins": ["mu2edaq", "mu2eshift", "mu2etrk"], "fs": nfs, "accounts": {"mu2etrk": {"uid": 47001}}},
+              "Gateways")})
+    try:
+        rc, _stdout, stderr, doc = run(f, "--targets", ",".join(
+            ["mu2edaq@%s" % h for h in ("mu2e-mgr-01", "mu2e-trk-01", "mu2egateway01")]
+            + ["mu2etrk@%s" % h for h in ("mu2e-mgr-01", "mu2e-trk-01", "mu2edaq-gateway01")]), "--checks", CHECKS)
+    finally:
+        shutil.rmtree(str(f.control), ignore_errors=True)
+    t = targets(doc)
+    assert rc in (1, 2), [(k, v["reach"], v["issues"][:1]) for k, v in t.items() if not v["collected"]]
+    assert d.validate(doc, "fleet-report-v1") == []
+
+    def mixed(key):
+        return [i for i in t[key]["issues"] if i["code"] == "W_DOMAIN_MIXED_SSH_CLASS"]
+
+    for host in (MGR, TRK, dgw):
+        found = mixed("mu2etrk@%s" % host)
+        assert len(found) == 1 and found[0]["severity"] == "warn", (host, t["mu2etrk@%s" % host]["issues"])
+        assert "mu2e-mgr-01 mc2" in found[0]["detail"] and "mu2edaq-gateway01 gateway" in found[0]["detail"]
+    for host in (MGR, TRK, gw1):
+        assert not mixed("mu2edaq@%s" % host), host
+    domains = {x["account"]: x for x in doc["domains"] if len(x["members"]) > 1}
+    assert domains["mu2edaq"]["members"] == sorted([MGR, TRK, gw1])
+    assert domains["mu2etrk"]["members"] == sorted([MGR, TRK, dgw])
 
 
 def test_jump_host_down(tmp_path):

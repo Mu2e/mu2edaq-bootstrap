@@ -143,6 +143,20 @@ A member that does not see the primary's marker is split into its own domain
 and installed (at
 most 3 split rounds, then
 .BR W_HOME_ID_CONFLICT ).
+A home domain whose member hosts map to different ssh classes
+.RB ( config/host\-classes.yaml ,
+as the installer resolves it) is refused: every member is
+.B blocked
+.B E_DOMAIN_MIXED_SSH_CLASS
+(the detail names the hosts and their classes) and no session runs for it,
+because one install writes one
+.B \(ti/.ssh
+for every member; the same holds for
+.BR plan ,
+.BR update ,
+.B canary
+and
+.BR sandbox .
 With an installed release on the account, that release's
 .B mu2edaq-dotfiles install \-\-source ~/.mu2edaq/bootstrap \-\-version
 .I V
@@ -886,11 +900,14 @@ Deploy-local codes (never in a status or report document):
 .BR "E_DOWNGRADE E_LOCK_HELD E_SANDBOX_LEAK E_ROLLBACK_MANUAL E_SWITCH_FAILED E_NOT_PROCESSED" ,
 .BR "E_PRECONDITION E_PAYLOAD E_NETWORK E_TICKET E_CHECKOUT E_CONFIG E_INVENTORY E_SSH_CONFIG" ,
 .BR "E_REPLAY W_VERSION" ,
-and since contract 1.4
+since contract 1.4
 .B E_OUTCOME_UNKNOWN
 (a session of an install, uninstall or rollback ended after its payload was sent
 but before its frame: the step may have run) and
-.BR E_INTERNAL .
+.BR E_INTERNAL ,
+and since 1.6 (report)
+.B E_DOMAIN_MIXED_SSH_CLASS
+(a home domain over two ssh classes, refused).
 .PP
 A session that ended without a frame counts as never started
 .RB ( blocked )

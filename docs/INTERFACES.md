@@ -702,7 +702,8 @@ There is **one issue per code**: the details of a repeated code are joined with 
 (A4 R14). The status command derives its own issues with the rules it shares with the report (DESIGN C.2), so the
 local command and the report agree, apart from A4's deliberate differences (§17 OD-11); the codes that need the
 fleet view (`E_UNREACHABLE E_AUTH_DENIED E_HOME_MISSING E_TAG_MISMATCH W_KEYTAB_KINIT_FAILED I_ACCOUNT_ABSENT
-I_NO_HOME I_ROOT_PATH_USED I_SHARED_HOME I_ACTIVE_SESSIONS I_THROTTLED`) are never emitted locally.
+I_NO_HOME I_ROOT_PATH_USED I_SHARED_HOME I_ACTIVE_SESSIONS I_THROTTLED W_DOMAIN_MIXED_SSH_CLASS`) are never emitted
+locally.
 - `exit_code` is the status command's own exit status (§8).
 - **A home that does not exist** (not a directory: absent, a dangling symlink; 1.6 (report)) is described, not an
   error without output: `home_stat.exists` is `false` and its other fields `null`, `home_id` `null`, `installed`
@@ -1212,7 +1213,15 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   `E_SANDBOX_LEAK`, `E_ROLLBACK_MANUAL` (the previous install was a dev tree), `E_SWITCH_FAILED`,
   `E_NOT_PROCESSED`, `E_PRECONDITION`, `E_PAYLOAD`, `E_NETWORK`, `E_TICKET`, `E_CHECKOUT`, `E_CONFIG`,
   `E_INVENTORY`, `E_SSH_CONFIG`, `E_REPLAY`, `W_VERSION` (installed version differs, not older), and since 1.4
-  `E_OUTCOME_UNKNOWN` (the session ended before its frame; the step may have run) and `E_INTERNAL`.
+  `E_OUTCOME_UNKNOWN` (the session ended before its frame; the step may have run) and `E_INTERNAL`, and since
+  1.6 (report) `E_DOMAIN_MIXED_SSH_CLASS`.
+- **Ssh class guard (1.6 (report)):** `plan`, `install`, `update`, `canary` and `sandbox` refuse a home domain whose
+  member hosts resolve to more than one ssh class (`config/host-classes.yaml` as the installer resolves it, §13):
+  every member is `blocked` `E_DOMAIN_MIXED_SSH_CLASS` with the detail `home domain Dn spans ssh classes (<short>
+  <class>, ...)`, the domain stays in `plan.json`, and no session is opened for it. One install writes one `~/.ssh`
+  for every member, so no install can serve both classes. `verify` and `uninstall` do not write the ssh
+  configuration and are not guarded. Only the selected targets form domains: a domain member left out of the
+  selection is not seen (the report, with full coverage, is).
 - **Local modes (1.4):** `--local` accepts only an account of `config/accounts.yaml`, never root (exit 64; as root,
   `--local-accounts`). A local run records its uid (`selection.local_uid`); `rollback`, `--resume` and `ingest` of a
   local run refuse (exit 3) on another host than the recorded one, or for `--local` as another uid, unless
@@ -1327,7 +1336,9 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
 - **Domains and caps (1.4):** home domains come from deploy's `domains.build_domains` (OD-9; ids keep the report's
   form `marker:<uuid>`, `nfs|local:<owner>:<inode>`, `unknown:<target>`); a session to a host that is a jump host of
   the selection counts against its `per_jump` cap; an account expected on the host's class is collected through its
-  own login even when the probe account's `@@exists` says it is absent.
+  own login even when the probe account's `@@exists` says it is absent. A domain whose member hosts map to more
+  than one ssh class gives every member `W_DOMAIN_MIXED_SSH_CLASS` (warn, check `home`; 1.6 (report)), with the
+  hosts and classes in the detail: deploy refuses that domain (§14.4).
 - **`--out DIR`** (created 0700, files 0600, written atomically): `report.json` (`mu2edaq-dotfiles/fleet-report/1`,
   `share/schema/fleet-report-v1.json`), `report.txt`, `report.html`, and `raw/` with one redacted raw record per
   target (`raw/<account>@<fqdn>.json`) plus `raw/_run.json`; raw records of targets that are not in the run are

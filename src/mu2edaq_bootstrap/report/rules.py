@@ -20,7 +20,8 @@ the *check* that enables it, a one-line title and the remediation hint. :func:`e
    ``E_TAG_MISMATCH``), host facts from the collector (``I_ACTIVE_SESSIONS``, the opt-in ``keytab-kinit`` and
    ``ssh-probe`` checks, Vault health from the ``network`` check).
 
-Domain-level issues (``I_SHARED_HOME``, ``W_HOME_ID_CONFLICT`` for a marker seen on two different homes) are
+Domain-level issues (``I_SHARED_HOME``, ``W_HOME_ID_CONFLICT`` for a marker seen on two different homes,
+``W_DOMAIN_MIXED_SSH_CLASS`` for a domain whose hosts map to different ssh classes) are
 added by ``aggregate.py`` through :func:`make_issue`.
 
 ``--checks`` selects check groups (:data:`CHECKS`); ``all`` means :data:`DEFAULT_CHECKS`, the opt-ins
@@ -171,6 +172,10 @@ RULES: "OrderedDict[str, Rule]" = OrderedDict((r.code, r) for r in (
        "Prune old backup sets under ~/.mu2edaq/backups/ after review."),
     _R("W_HOME_ID_CONFLICT", "warn", "home", "the home-id marker does not belong to this home",
        "The home was copied or moved: remove ~/.mu2edaq/state/home-id; the next install writes a new one."),
+    _R("W_DOMAIN_MIXED_SSH_CLASS", "warn", "home", "the hosts of one home domain map to different ssh classes",
+       "One install writes one ~/.ssh for every host of a home domain, so deploy refuses this domain "
+       "(E_DOMAIN_MIXED_SSH_CLASS): give these hosts one ssh class in config/host-classes.yaml (a rule's own "
+       "ssh_class; the ssh class follows the home domain), run tools/render-config.py, then deploy."),
     _R("W_CCACHE_SHARED", "warn", "kerberos", "a person's ticket sits in the shared credential cache",
        "kdestroy that cache, or run mu2edaq-dotfiles doctor --clean-caches."),
     _R("W_STALE_CACHES", "warn", "kerberos", "stale private credential caches",
