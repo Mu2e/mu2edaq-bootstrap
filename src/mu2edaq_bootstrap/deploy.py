@@ -1547,11 +1547,19 @@ def _install_result(ctx: Ctx, ds: DState, target: Target, outcome: Outcome, dry:
         if post is None or post.version != tag:
             ds.outcome, ds.code = "failed", "E_INSTALL_FAILED"
             ds.detail = "after the install the status shows %s, not %s" % (post.version if post else "nothing", tag)
-        elif verify_rc not in (0, None) or (frame is not None and frame.rc == 1) or post.drift:
+        elif verify_rc not in (0, None) or post.drift:
             ds.outcome, ds.code, ds.detail = "installed", "W_DRIFT", "installed; integrity reports drift (%s)" % (
                 ", ".join(post.drift_paths) or "verify exit %s" % verify_rc)
         else:
-            ds.outcome, ds.code, ds.detail = "installed", None, "installed %s" % post.release_id
+            # Exit 1 of install means "drift or warnings" (INTERFACES 8): drift is judged from the post-state and
+            # the installed verify above; anything else is a warning of the install itself (a missing tool, a
+            # package that failed), reported but not counted as drift.
+            warnings = [str(w) for w in info.get("warnings") or [] if w] if isinstance(info.get("warnings"), list) \
+                else []
+            ds.outcome, ds.code = "installed", None
+            ds.detail = "installed %s" % post.release_id
+            if warnings or (frame is not None and frame.rc == 1):
+                ds.detail += "; install warnings: %s" % ("; ".join(warnings[:3]) or "exit 1")
     else:
         ds.outcome = "failed"
         ds.code = body.get("code") or ("E_INSTALL_FAILED" if frame is None or frame.rc not in RC_REASONS
