@@ -1116,8 +1116,7 @@ df_collect_ssh() {
       [ "$df_s_sel_rc" = 0 ] && _df_cs_selok=1
     else
       _df_cs_selok=1
-      df_timeout 15 env PYTHONDONTWRITEBYTECODE=1 "$_df_cs_selp" --version </dev/null >/dev/null 2>&1 3>&- ||
-        _df_cs_selok=0
+      df_tool_isolated 15 "$_df_cs_selp" --version >/dev/null 2>&1 || _df_cs_selok=0
     fi
   fi
   if [ "${df_s_sel_expected:-0}" = 1 ]; then

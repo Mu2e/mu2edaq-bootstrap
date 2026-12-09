@@ -5,7 +5,9 @@
 # The payload runs it once per account, as that account, with cwd /, stdin /dev/null, PATH=/usr/bin:/bin,
 # LC_ALL=C and MU2EDAQ_PAYLOAD_{DIR,TREE,KIND,MODE,ACCOUNT}. POSIX sh (dash, bash --posix).
 #
-# READ-ONLY: it writes nothing anywhere (no file in the home, no temporary file, no cache, no known_hosts).
+# READ-ONLY: it writes nothing in any home (no cache, no known_hosts). Its only scratch directory, the isolated
+# HOME/XDG/GNUPGHOME/GH_CONFIG_DIR of the tools' version probes (gh >= 2.80 writes ~/.local/state/gh/device-id on
+# its first run), is created next to the payload directory (else in TMPDIR or /tmp) and removed on exit.
 # The staged status runs as  /bin/sh "$MU2EDAQ_PAYLOAD_TREE/runtime/bin/mu2edaq-dotfiles" status --json
 # --source "$MU2EDAQ_PAYLOAD_TREE" --no-network [--operator-principal P]  (14.3 and section 8).
 #
@@ -100,14 +102,42 @@ where() {
   return 1
 }
 
-# version TOOL PATH: first line of the tool's version output.
+# Scratch directory of the version probes (see the header): next to the payload directory, removed on exit.
+vbase=${MU2EDAQ_PAYLOAD_DIR:-}
+vbase=${vbase%/*}
+[ -n "$vbase" ] && [ -d "$vbase" ] || vbase=${TMPDIR:-/tmp}
+vdir=$(mktemp -d "$vbase/mu2edaq-collect.XXXXXXXX" 2>/dev/null) || vdir=
+if [ -z "$vdir" ] || [ ! -d "$vdir" ] || ! chmod 0700 "$vdir"; then
+  vdir=
+fi
+# shellcheck disable=SC2317,SC2329  # invoked by the EXIT trap below (SC2317 on shellcheck < 0.11)
+rmvdir() {
+  case $vdir in */mu2edaq-collect.????????) rm -rf "$vdir" ;; esac
+}
+trap rmvdir EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+# isolated SECS CMD...: CMD bounded by tmo, with HOME, the XDG directories, GNUPGHOME and gh's configuration in
+# the scratch directory (never the account's home) and stdin /dev/null. Without a scratch directory nothing runs.
+isolated() {
+  [ -n "$vdir" ] || return 1
+  _is=$1
+  shift
+  tmo "$_is" env HOME="$vdir" XDG_CONFIG_HOME="$vdir/config" XDG_CACHE_HOME="$vdir/cache" \
+    XDG_DATA_HOME="$vdir/data" XDG_STATE_HOME="$vdir/state" GH_CONFIG_DIR="$vdir/gh" GNUPGHOME="$vdir/gnupg" \
+    GH_NO_UPDATE_NOTIFIER=1 GH_PROMPT_DISABLED=1 PYTHONDONTWRITEBYTECODE=1 "$@" </dev/null
+}
+
+# version TOOL PATH: first line of the tool's version output (run isolated: see the header).
 version() {
   case $1 in
     dash | kinit) printf 'present\n' ;;
-    ssh) tmo 5 "$2" -V 2>&1 </dev/null | head -n 1 ;;
-    bao) tmo 5 "$2" version 2>&1 </dev/null | head -n 1 ;;
-    klist) tmo 5 "$2" -V 2>&1 </dev/null | head -n 1 ;;
-    *) tmo 5 "$2" --version 2>&1 </dev/null | head -n 1 ;;
+    ssh) isolated 5 "$2" -V 2>&1 | head -n 1 ;;
+    bao) isolated 5 "$2" version 2>&1 | head -n 1 ;;
+    klist) isolated 5 "$2" -V 2>&1 | head -n 1 ;;
+    *) isolated 5 "$2" --version 2>&1 | head -n 1 ;;
   esac
 }
 

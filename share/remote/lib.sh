@@ -173,6 +173,22 @@ _mdq_rmwork() {
     esac
 }
 
+# _mdq_isolated DIR SECS CMD...: run the external command CMD (a third-party tool's version probe)
+# bounded by _mdq_to, with HOME, the XDG directories, GNUPGHOME and gh's configuration inside DIR (a
+# _mdq_work scratch directory), stdin /dev/null and no update notifiers. "--version" must never write
+# into the account's home: gh >= 2.80 creates $XDG_STATE_HOME/gh/device-id (default
+# ~/.local/state) on its first run, other tools write caches. Without DIR the command is not run.
+_mdq_isolated() {
+    _mdq_iso_d=$1
+    _mdq_iso_s=$2
+    shift 2
+    [ -n "$_mdq_iso_d" ] && [ -d "$_mdq_iso_d" ] || return 1
+    _mdq_to "$_mdq_iso_s" env HOME="$_mdq_iso_d" XDG_CONFIG_HOME="$_mdq_iso_d/config" \
+        XDG_CACHE_HOME="$_mdq_iso_d/cache" XDG_DATA_HOME="$_mdq_iso_d/data" XDG_STATE_HOME="$_mdq_iso_d/state" \
+        GH_CONFIG_DIR="$_mdq_iso_d/gh" GNUPGHOME="$_mdq_iso_d/gnupg" GH_NO_UPDATE_NOTIFIER=1 \
+        GH_PROMPT_DISABLED=1 PYTHONDONTWRITEBYTECODE=1 "$@" </dev/null
+}
+
 # _mdq_transport TRANSPORT URL TAG COMMIT CLONE: put the release clone CLONE at TAG and check that
 # HEAD is COMMIT. git: clone or fetch URL. bundle: clone or fetch the payload's bundle, then point
 # origin at URL. A CLONE that is not a git work tree is moved aside to CLONE.broken.<UTC>, never

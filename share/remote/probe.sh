@@ -1,6 +1,8 @@
 # shellcheck shell=sh
 # Account script "probe" (stream C; DESIGN C.1 step 2, INTERFACES 14.3). POSIX sh; deploy prepends
-# share/remote/lib.sh. Read-only: writes nothing anywhere.
+# share/remote/lib.sh. Read-only: writes nothing in any home. Its only scratch directory (the
+# isolated HOME of the tools' version probes, _mdq_isolated) lives next to the payload directory and
+# is removed on exit.
 #
 # Usage: probe.sh [url=URL] ACCOUNT...
 #
@@ -45,6 +47,14 @@ case " $_p_list " in
 esac
 _p_short=$(_mdq_short)
 
+# Version probes run in a private scratch directory (_mdq_isolated), removed on exit: a tool's
+# "--version" must not write into the home (gh >= 2.80 creates ~/.local/state/gh/device-id).
+_p_vd=$(_mdq_work probe) || _p_vd=
+trap '_mdq_rmwork "$_p_vd"' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 # _p_tool NAME [VERSION-COMMAND...]: one "name":{"path":..,"version":..} member.
 _p_tool() {
     _p_tn=$1
@@ -53,7 +63,7 @@ _p_tool() {
     case $_p_tp in /*) ;; *) _p_tp= ;; esac
     _p_tv=
     if [ -n "$_p_tp" ] && [ $# -gt 0 ]; then
-        _p_tv=$(_mdq_to 5 "$@" </dev/null 2>&1 | sed -n '1p' | tr -d '\000-\037' | cut -c1-120)
+        _p_tv=$(_mdq_isolated "$_p_vd" 5 "$@" 2>&1 | sed -n '1p' | tr -d '\000-\037' | cut -c1-120)
     fi
     printf '%s:{"path":%s,"version":%s}' "$(_mdq_jstr "$_p_tn")" "$(_mdq_jopt "$_p_tp")" "$(_mdq_jopt "$_p_tv")"
 }

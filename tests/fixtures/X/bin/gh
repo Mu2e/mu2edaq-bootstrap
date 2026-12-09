@@ -1,0 +1,20 @@
+#!/bin/sh
+# Test fixture (stream X): a gh that behaves like gh >= 2.80 on its first run. Whatever the command,
+# even "gh --version", it creates $XDG_STATE_HOME/gh/device-id (default ~/.local/state/gh) and its
+# configuration directory ($GH_CONFIG_DIR, else $XDG_CONFIG_HOME/gh, else ~/.config/gh). The read-only
+# tests of the probe, the report's account script and status put this directory first on PATH, so they
+# fail if a version probe runs a third-party tool with the account's home (CI run 48218456379).
+state=${XDG_STATE_HOME:-${HOME:-/nonexistent}/.local/state}/gh
+config=${GH_CONFIG_DIR:-${XDG_CONFIG_HOME:-${HOME:-/nonexistent}/.config}/gh}
+if mkdir -p "$state" "$config" 2>/dev/null && [ ! -f "$state/device-id" ]; then
+  printf '00000000-0000-4000-8000-000000000000\n' >"$state/device-id"
+fi
+case ${1:-} in
+  --version | version)
+    printf 'gh version 2.104.0 (2026-11-20)\nhttps://github.com/cli/cli/releases/tag/v2.104.0\n'
+    ;;
+  auth)
+    exit 1
+    ;;
+esac
+exit 0

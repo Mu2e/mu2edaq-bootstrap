@@ -19,6 +19,7 @@ pytestmark = pytest.mark.shell
 REPO = Path(__file__).resolve().parents[2]
 REMOTE = REPO / "share" / "remote"
 STUBTREE = REPO / "tests" / "fixtures" / "C" / "stubtree"
+FIRSTRUN_BIN = REPO / "tests" / "fixtures" / "X" / "bin"  # a gh that writes into its home on any run
 KINDS = ("probe", "status", "install", "sandbox", "verify", "uninstall", "disable", "enable")
 SHELLS = {"sh": ["/bin/sh"], "dash": ["/bin/dash"], "posix": ["/bin/bash", "--posix"]}
 AVAILABLE = {name: argv for name, argv in SHELLS.items() if os.path.exists(argv[0])}
@@ -119,13 +120,17 @@ def test_probe_is_read_only_and_reports_json(tmp_path, shell):
     (home / ".mu2edaq" / "state" / "home-id").write_text("uuid=u-1234567\nhost=h\npath=%s\ninode=1\ncreated=x\n" % home)
     (home / ".bashrc").write_text("# hand-written\n")
     before = tree_hash(home)
+    # FIRSTRUN_BIN/gh writes ~/.local/state/gh/device-id on any run, as gh >= 2.80 does (CI run
+    # 48218456379): the probe must run version probes outside the home.
     proc = run("probe", tmp_path, ["mu2etest", "nosuchaccount"], home=home, shell=AVAILABLE[shell],
-               extra={"SHIM_ID_USER": "mu2etest", "SHIM_ID_UID": "5001"})
+               extra={"SHIM_ID_USER": "mu2etest", "SHIM_ID_UID": "5001",
+                      "PATH": "%s:%s:/usr/bin:/bin" % (FIRSTRUN_BIN, FAKES_BIN)})
     assert proc.returncode == 0, proc.stderr
     data = json.loads(proc.stdout)
     assert data["schema"] == "mu2edaq-bootstrap/probe/1" and data["self"] == "mu2etest"
     assert data["accounts"]["nosuchaccount"] == {"exists": False}
     assert set(data["host"]["tools"]) >= {"bash", "git", "ssh", "runuser", "findmnt"}
+    assert data["host"]["tools"]["gh"]["version"].startswith("gh version 2.104.0")
     assert tree_hash(home) == before, "the probe wrote into the home"
     left = [p.name for p in (tmp_path / "ptmp").iterdir() if p.name != "mu2edaq-payload.0000"]
     assert not left, "scratch directories left behind: %s" % left

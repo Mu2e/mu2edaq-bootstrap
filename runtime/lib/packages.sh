@@ -98,10 +98,30 @@ df_find_on_path() {
   return 1
 }
 
-# df_tool_version NAME PATH: print the first dotted version number the tool reports (bounded,
-# stdin /dev/null, no update notifiers; GNUPGHOME, the XDG directories and gh's configuration
-# point into the temporary directory, so "--version" can never write into the home: status is
-# read-only). Prints nothing if unknown.
+# df_tool_isolated SECS CMD...: run a third-party tool bounded by df_timeout, with stdin
+# /dev/null, no update notifiers, and HOME, GNUPGHOME, the XDG directories and gh's configuration
+# inside the run's private temporary directory ($df_tmp/tool-home), never in the account's home:
+# "<tool> --version" must not write there (gh >= 2.80 creates $XDG_STATE_HOME/gh/device-id, by
+# default ~/.local/state, on its first run; status, doctor and the report are read-only).
+# Status 125 (nothing run) without a private temporary directory: never a shared /tmp path.
+df_tool_isolated() {
+  if [ -z "${df_tmp:-}" ] || [ ! -d "$df_tmp" ] || [ -L "$df_tmp" ]; then
+    return 125
+  fi
+  _df_ti_g=$df_tmp/tool-home
+  if [ ! -d "$_df_ti_g" ] && ! mkdir -m 700 "$_df_ti_g" 2>/dev/null; then
+    return 125
+  fi
+  _df_ti_s=$1
+  shift
+  df_timeout "$_df_ti_s" env HOME="$_df_ti_g" GH_NO_UPDATE_NOTIFIER=1 GH_PROMPT_DISABLED=1 \
+    GNUPGHOME="$_df_ti_g/gnupg" GH_CONFIG_DIR="$_df_ti_g/gh" XDG_CONFIG_HOME="$_df_ti_g/config" \
+    XDG_CACHE_HOME="$_df_ti_g/cache" XDG_DATA_HOME="$_df_ti_g/data" XDG_STATE_HOME="$_df_ti_g/state" \
+    PYTHONDONTWRITEBYTECODE=1 "$@" </dev/null 3>&-
+}
+
+# df_tool_version NAME PATH: print the first dotted version number the tool reports (run by
+# df_tool_isolated, bounded to 10 s). Prints nothing if unknown.
 df_tool_version() {
   case $1 in
     ssh) set -- "$2" -V ;;
@@ -110,11 +130,7 @@ df_tool_version() {
     kinit | klist | kdestroy) return 0 ;;
     *) set -- "$2" --version ;;
   esac
-  _df_tv_g=${df_tmp:-${TMPDIR:-/tmp}}/tool-version
-  _df_tv_out=$(df_timeout 10 env GH_NO_UPDATE_NOTIFIER=1 GH_PROMPT_DISABLED=1 GNUPGHOME="$_df_tv_g/gnupg" \
-    GH_CONFIG_DIR="$_df_tv_g/gh" XDG_CONFIG_HOME="$_df_tv_g/config" XDG_CACHE_HOME="$_df_tv_g/cache" \
-    XDG_DATA_HOME="$_df_tv_g/data" XDG_STATE_HOME="$_df_tv_g/state" PYTHONDONTWRITEBYTECODE=1 \
-    "$@" </dev/null 2>&1 3>&-) || :
+  _df_tv_out=$(df_tool_isolated 10 "$@" 2>&1) || :
   printf '%s\n' "$_df_tv_out" | sed -n 's/^[^0-9]*\([0-9][0-9]*\(\.[0-9][0-9]*\)\{1,\}\).*/\1/p' |
     head -n 1
 }

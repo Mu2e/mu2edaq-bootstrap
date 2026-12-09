@@ -68,6 +68,9 @@ def test_account_script_output_and_read_only(tmp_path, kind):
     shutil.copytree(str(d.STUB_TREE), str(tree))
     env = account_env(home)
     env["MU2EDAQ_PAYLOAD_TREE"] = str(tree)
+    # tests/fixtures/X/bin/gh writes ~/.local/state/gh/device-id on any run, as gh >= 2.80 does (CI run
+    # 48218456379): the version probes must not run in the account's home.
+    env["PATH"] = "%s:%s" % (REPO / "tests" / "fixtures" / "X" / "bin", env["PATH"])
     before = d.snapshot(tmp_path)
     proc = subprocess.run(argv + [str(COLLECT), "--facts-account", "mu2etest", "--checks", "keytab-kinit",
                                   "--exists", "root,nosuch-acct-zz,BAD", "--bogus"],
@@ -82,6 +85,7 @@ def test_account_script_output_and_read_only(tmp_path, kind):
     assert facts["account"] == "mu2etest" and facts["sessions"].isdigit()
     assert facts["kinit"] == "no-keytab"  # opt-in check ran without a keytab: no kinit call
     assert "os" in facts and "tool.git" in facts and "krb5.default_ccache" in facts
+    assert facts["tool.gh"].startswith("gh version 2.104.0")
     exists = lines[lines.index("@@exists") + 1:[i for i, l in enumerate(lines) if l.startswith("@@status")][0]]
     states = dict((row.split("\t")[0], row.split("\t")[1]) for row in exists)
     assert "BAD" not in states  # names outside the account charset are dropped
