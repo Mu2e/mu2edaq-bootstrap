@@ -166,8 +166,9 @@ and in the **sh flavour** under dash and under bash in posix mode (`bash --posix
 `init/sh.sh` (from `sh.sh.in`) sets `_mu2edaq_sh_done=1`, exports `ENV=$HOME/.mu2edaq/current/init/shrc.sh` and
 sources `init/bash.sh`. `init/shrc.sh` is the `$ENV` file: interactive only, the same guard and kill switches as
 `.profile`, `_mu2edaq_login=0`, then `current/init/sh.sh`; it does nothing in a process that already ran `sh.sh`
-(an interactive login sh reads `$ENV` after `.profile`). Only `bash.sh.in` and `sh.sh.in` are templates (`@RT@`,
-inside single quotes); `shrc.sh` and `bash_logout.sh` are copied as they are. The driver has its own re-entry
+(an interactive login sh reads `$ENV` after `.profile`). Of the sh/bash entry files only `bash.sh.in` and
+`sh.sh.in` are templates (`@RT@`, inside single quotes); `shrc.sh` and `bash_logout.sh` are copied as they are (csh:
+`csh.csh.in` and `login.csh.in` are templates, `logout.csh` is copied). The driver has its own re-entry
 guard (`_mu2edaq_drv`), so a local file that sources a login file or the driver again changes nothing.
 
 Driver sequence (sh/bash): `_mu2edaq_rt='@RT@'`; `lib/core.sh`; `df_cfg_load env`; guards on; `sh.d/[01][0-9]-*.sh`,
@@ -344,8 +345,8 @@ prefixed `df_` and return 0 on success.
   - `df_emit_unset NAME`.
   - `df_emit_var NAME VALUE` (a non-exported variable).
   - `df_emit_note MSG`: writes to stderr.
-  - Values are single-quoted, and `'` becomes `'\''` in sh. For csh, any value containing `' ! \ \` $` or a newline is
-    **dropped**, with a note.
+  - Values are single-quoted, and `'` becomes `'\''` in sh. For csh, any value containing `` ' ! \ ` $ `` or a newline
+    is **dropped**, with a note (status 1: not emitted; the note names the variable, never the value).
 - **`lib/krb.sh` (A3):**
   - `df_cc_class CCNAME UID`: prints `shared`, `delegated`, `ours` or `other` (§10). With an invalid UID everything
     but `""` and `KCM:` is `other`.
@@ -1238,7 +1239,7 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   `config/fleet.yaml` must not warn in deploy (D-5).
 - **1.3 (2026-12-08, Phase 2 merged: A1–A6, C, D).** Folds in every request to the captain, and every request for a
   contract or DESIGN change, of the twelve hand-offs (`docs/rollout/handoff/{A0,A1,A2,A3,A4,A5,A6,B,C,D,E,T}.md`)
-  that 1.2 did not contain; DESIGN changed with it (B.1–B.4, B.6, B.7, B.9–B.15, C.1–C.5). Source tags in brackets.
+  that 1.2 did not contain; DESIGN changed with it (A.1, B.1–B.15, C.1–C.3, C.5). Source tags in brackets.
   - **Corrections of what 1.2 stated wrongly:**
     - §3 the out-of-band line: 1.2's `'MU2EDAQ_DOTFILES_DISABLE=1 exec bash -l'` is `Command not found` in a tcsh
       login shell; now `'exec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 bash -l'` [C-3].
@@ -1408,8 +1409,9 @@ and the sections that depend on it point here.
 - **OD-8. Automation that commits as a group account** [A6-C6; DESIGN D5, B.15].
   Implemented: the managed `.gitconfig` sets `user.useConfigOnly=true` without an identity, so `git commit` fails
   unless the four `GIT_*` variables are set or `~/.gitconfig.local` has a `[user]` section; the `c` alias refuses
-  without the variables in any case. DESIGN B.15's "exception in `account.d`" cannot reach automation: `account.d`
-  runs in the INTERACTIVE phase, and cron jobs, `ssh host cmd` and otsdaq scripts never get there. Options: (a) a
+  without the variables in any case. The "exception in `account.d`" that DESIGN B.15 proposed until 1.3 cannot reach
+  automation: `account.d` runs in the INTERACTIVE phase, and cron jobs, `ssh host cmd` and otsdaq scripts never get
+  there. Options: (a) a
   `[user]` in that account's `~/.gitconfig.local` (every git process sees it; a person's `GIT_*` still win; a shell
   without a captured person then commits silently as the group); (b) the automation sets `GIT_AUTHOR_*` and
   `GIT_COMMITTER_*` itself.
@@ -1420,9 +1422,10 @@ and the sections that depend on it point here.
   Implemented: deploy keys on `marker:<uuid>` (a valid `home-id`) unified with `fs:<owner>:<inode>:<basename of the
   home>`, never merges two valid markers, and ranks primaries in the §13 class order; the report keys on `(home
   server, inode, full home path)`, uses the marker only without an inode, and ranks `mgr mc2 mc1-gateway gateway
-  mc1-worker mc1-console teststand`. They agree on MC-2 and MC-1 as they are. DESIGN C.1 describes the full-path key.
-  **Recommended:** one implementation for both tools, deploy's `domains.build_domains`, with the §13 order; DESIGN C.1
-  follows. D-6 (a) and (b) (deploy's pre-state through `collect.sh`; `report-raw/1` records in run directories) can
+  mc1-worker mc1-console teststand`. They agree on MC-2 and MC-1 as they are. DESIGN C.1 described the full-path key
+  until 1.3; it now describes deploy's implementation.
+  **Recommended:** one implementation for both tools, deploy's `domains.build_domains`, with the §13 order. D-6 (a)
+  and (b) (deploy's pre-state through `collect.sh`; `report-raw/1` records in run directories) can
   come with it.
   **Why:** deploy acts on its domains and its mistakes are cheap (a wrong merge is caught by member verification and
   split; a wrong split costs a no-op install); the basename survives an export mounted elsewhere; the report should
@@ -1437,18 +1440,18 @@ and the sections that depend on it point here.
 - **OD-11. Local status and the report derive three codes differently** [A4 §2.4, R12 vs D §3; §9.4].
   Implemented: `status` raises `W_K5LOGIN_MISSING` and `W_KEYTAB_MISSING` only for accounts of
   `generated/accounts.tsv`, `W_SSH_SELECTOR` only when `packages.tsv` releases mu2edaq-cluster-tools, and keeps
-  `~/.tcshrc` out of `W_DRIFT` (it is `W_TCSHRC_SHADOW`); the report raises all of them unconditionally (and
+  `~/.tcshrc` out of `W_DRIFT` (it is `W_TCSHRC_SHADOW`); the report raises them without those conditions (and
   `W_DRIFT` for `.tcshrc` as well).
   **Recommended:** the report adopts A4's three conditions.
   **Why:** the fleet result does not change (the report collects only accounts of `config/accounts.yaml`, and
   packages.tsv releases cluster-tools), one code is not reported twice, and §9.4's "the local command and the report
   agree" becomes true.
 - **OD-12. Expected but absent accounts** [DESIGN C.1 step 3 vs C §2.2 vs D §3].
-  Implemented: DESIGN C.1 asks for "a warning when `expected_on` covers that host's class". Deploy marks such a
-  target `skipped` (run exit 1); the report keeps `I_ACCOUNT_ABSENT` at info (C.2 fixes its severity) with the detail
+  Implemented: DESIGN C.1 asked, until 1.3, for "a warning when `expected_on` covers that host's class"; it now
+  describes what the tools do. Deploy marks such a target `skipped` (run exit 1); the report keeps `I_ACCOUNT_ABSENT` at info (C.2 fixes its severity) with the detail
   "config/accounts.yaml expects it on <class> hosts". A missing home is `E_HOME_MISSING` where expected, else
   `I_NO_HOME`.
-  **Recommended:** keep both tools as they are and make DESIGN C.1 say so; add no new code.
+  **Recommended:** keep both tools as they are (as DESIGN C.1 now says); add no new code.
   **Why:** D10 acts on accounts only where they exist, so absences are normal (mu2epro on mgr-01) and a warning per
   wave would be noise; the absence stays visible in both outputs.
 - **OD-13. A Ctrl-C in the payload's first moments** [A2 R12; B].
