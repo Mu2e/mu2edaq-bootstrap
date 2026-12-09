@@ -18,7 +18,7 @@ project:
   name: mu2edaq-bootstrap
   repo: github.com/Mu2e/mu2edaq-bootstrap (public; submodule of Mu2e/mu2edaq-main)
   updated: "2026-12-09"
-  version: "0.9.0 (release candidate; the signed tag v0.9.0 is cut at G0)"
+  version: "0.9.0 (signed tag v0.9.0 at 49139ad, 2026-12-09; contract 1.6)"
   summary: >-
     Managed, signed, hash-manifested login environment (bash primary; sh and csh/tcsh at parity)
     for the Mu2e DAQ group accounts on every DAQ host class (MC-2 / mgr-01 NFS domain, MC-1
@@ -77,12 +77,14 @@ phases:
       - "Phase 3b: R reviewed adversarially (31 confirmed findings); R-FIX fixed each with a regression test, did OD-3, OD-4, OD-9 and OD-14 and wrote contract 1.4; interactive logins 22-33 ms cheaper (DESIGN B.13). F wrote README, INSTALL, CHANGELOG, ARCHITECTURE, OPERATIONS, TESTING, OPENBAO, 42 man pages, CMake and bootstrap.sh in parallel; its findings BS-001..BS-005 went to the v0.9.0 preparation (P3)."
   - id: P3
     name: G0 gate and signed v0.9.0
-    status: in-progress
+    status: done
+    date: "2026-12-09"
     summary: Hermetic suite green on almalinux:9, almalinux:10 and macOS; shellcheck, tcsh -n and mandoc clean; signed tag v0.9.0.
     details:
       - "Release preparation on release/0.9.0-prep (from main 063f64a): docs and DESIGN synced with the review fixes (RFIX 4), BS-001..BS-005 (releases ship the man pages, contract 1.5), VERSION 0.9.0."
       - "Still to do for G0: CI green on GitHub (no push from the preparation branch), then the signed tag v0.9.0 by the release manager (docs/OPERATIONS.md 4.1)."
       - "2026-12-09: preparation merged to main (419df89). First live report throttled by mgr-01 (16 targets refused): connection pacing, throttled retries and root-first access (contract 1.6, main 0269417)."
+      - "2026-12-09 G0 passed: CI run 48411598912 on ae040df green (unit 3.9/3.12, alma9 and alma10 container suites, macOS smoke, shellcheck, mandoc, render); full macOS suite 3855 passed, 0 failed. Signed annotated tag v0.9.0 (49139ad, key B94450DBD9531A10F22952440C158B13A02A4BF4) verified with runtime/libexec/mu2edaq-verify-tag against config/release-signers.fpr, pushed."
       - "2026-12-09: CI on 419df89 and 10ce3fb failed in the container suites with a lock livelock (test_lock_concurrent_*: contenders retrying in step all withdrew from a fresh ownerless lock directory). Fixed in contract 1.6 (lock), main b4b2dad: 2600 stress rounds in alma9/alma10 and 1000 on macOS with 0 failures; full suites alma9 3737, alma10 3737, macOS 3701 passed, 0 failed."
   - id: P4
     name: Live checks (G1 baseline, G2 sandbox)
@@ -105,7 +107,7 @@ phases:
 gates:
   - id: G0
     phase: P3
-    status: pending
+    status: done
     criteria: >-
       CI green (H-01..H-23); shellcheck and mandoc clean; runtime contract tests pass. Then the signed tag v0.9.0.
   - id: G1
@@ -505,6 +507,8 @@ ledger:
       - {sha: "0269417", date: "2026-12-09", phase: P4, subject: "Connection pacing, throttled retries, root first on mgr and mc1-worker (contract 1.6)"}
       - {sha: "10ce3fb", date: "2026-12-09", phase: P4, subject: "INTERFACES 17.1: OD-8 decided by the user (automation sets GIT_* itself)"}
       - {sha: "b4b2dad", date: "2026-12-09", phase: P3, subject: "Lock races fixed (contract 1.6 (lock)): no pile-on into a fresh lock directory; stress harness"}
+      - {sha: "ae040df", date: "2026-12-09", phase: P4, subject: "Baseline report fixes (contract 1.6 (report)): I_NO_HOME, vault.reason, ssh class follows the home domain, unenterable homes"}
+      - {sha: "49139ad", date: "2026-12-09", phase: P3, subject: "Release 0.9.0: signed tag v0.9.0 (gate G0)"}
   - repo: mu2edaq-shifter-tools
     commits:
       - {sha: "e83d612", date: "2026-12-08", phase: P2, subject: "1.2.0: install-commands.sh, keyed ~/.mu2edaq/env writes (tag t01.02.00)"}
