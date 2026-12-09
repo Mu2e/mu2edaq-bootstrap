@@ -145,8 +145,10 @@ def bash_tail(login=1):
 
 
 def bash_script(*steps, login=1):
-    """READY marker, the tail, the given steps, then the TAILDONE marker and exit."""
-    return ([("PS\\$ ", "echo READY-$((1))\n"), ("READY-1", bash_tail(login))] + list(steps)
+    """READY marker, the tail, the given steps, then the TAILDONE marker and exit. The marker command is typed
+    without waiting for a prompt (the terminal buffers it): the bash prompt is not ours to rely on, Debian's
+    /etc/bash.bashrc sets PS1 in every interactive bash (the CI ubuntu runners never showed "PS$ ")."""
+    return ([(None, "echo READY-$((1))\n"), ("READY-1", bash_tail(login))] + list(steps)
             + [("TAILDONE-0-42", "exit\n")])
 
 
@@ -630,7 +632,7 @@ def test_full_integrity_list_once_per_terminal_session(th):
     th.latest("none", tag="-")
     th.drift()
     tr = layout.run_pty("bash", th.home, [
-        ("PS\\$ ", "echo READY-$((1))\n"), ("READY-1", bash_tail(1)), ("TAILDONE-0-42", bash_tail(1)),
+        (None, "echo READY-$((1))\n"), ("READY-1", bash_tail(1)), ("TAILDONE-0-42", bash_tail(1)),
         ("TAILDONE-0-42", "exit\n")], env=th.pty_env(MU2EDAQ_DOTFILES_BANNER="never"), timeout=30)
     text = str(tr)
     full = text.count("Restore: mu2edaq-dotfiles repair")
