@@ -200,9 +200,13 @@ class CFleet:
                stdin: Optional[str] = None) -> Result:
         run_env = dict(self.env)
         run_env.update(env or {})
+        before = set(self.run_dirs())
         proc = subprocess.run([sys.executable, "-m", "mu2edaq_bootstrap.deploy"] + list(args), env=run_env,
                               input=stdin if stdin is not None else "", stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout, cwd=str(self.tmp))
+        created = sorted(set(self.run_dirs()) - before)
+        if len(created) == 1:
+            self._last_run = created[0]
         return Result(proc)
 
     def run_dirs(self) -> List[Path]:
@@ -211,6 +215,14 @@ class CFleet:
         return sorted((p for p in self.runs.iterdir() if (p / "meta.json").exists()), key=lambda p: p.name)
 
     def last_run(self) -> Path:
+        """The run directory the most recent deploy() created. Run ids are <UTC seconds>-<command>-<hex>, so two
+        runs started within one second do not sort by time ("...-install-..." sorts before "...-plan-...", and
+        two installs by their random suffix): sorting the names picked the plan run after a fast plan+install,
+        which failed test_C_domains_fleet once in a full alma9 run. The name order is only the fallback for a
+        deploy() that created no run directory, or for runs created outside deploy()."""
+        last = getattr(self, "_last_run", None)
+        if last is not None and (last / "meta.json").exists():
+            return last
         runs = self.run_dirs()
         assert runs, "no run directory"
         return runs[-1]
