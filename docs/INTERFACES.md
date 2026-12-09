@@ -4,7 +4,8 @@ This file defines the boundaries between the components and the parallel work st
 When `docs/DESIGN.md` and this file disagree, **this file wins**. Change it only through the merge captain,
 and update every consumer named in the affected section in the same change.
 
-Contract version: **1.3** (the 0.9.x/1.x series; 1.1, 1.2 and 1.3 fold in the Phase-1 and Phase-2 hand-offs, see §16;
+Contract version: **1.4** (the 0.9.x/1.x series; 1.1, 1.2 and 1.3 fold in the Phase-1 and Phase-2 hand-offs, 1.4 the
+fixes of the adversarial review and of OD-3, OD-4, OD-9 and OD-14 (stream R-FIX), see §16;
 decisions still open are in §17). "Stub API 1" (§3) stays frozen for the whole 1.x major series.
 
 ---------------------------------------------------------------------------------------------------------
@@ -92,7 +93,11 @@ the tree's file list and contents (a plain tree; A4 §3.11).
 **Contents of a release directory:**
 `init/ lib/ sh.d/ csh.d/ functions.d/ host.d/ account.d/ libexec/ bin/ generated/ ssh/ home/`, plus `MANIFEST`,
 `INSTALLED.sh`, `INSTALLED.csh`, `INSTALLED.json` and `trust/{signers.fpr,release-signers.asc}`.
-- The `*.in` files in `init/` are rendered: `@RT@` becomes the absolute release directory and `@HOME@` the absolute home.
+- The `*.in` files in `init/` are rendered: `@ID@` becomes the release id, `@RT@` the absolute release directory and
+  `@HOME@` the absolute home. The drivers carry **only `@ID@`** and build `$HOME/.mu2edaq/releases/<id>` (csh:
+  `$home/...`) at run time (1.4): an absolute `@RT@` is the installing host's physical path, which an NFS client that
+  mounts the export elsewhere does not have (every login there was in SAFE MODE, tcsh silently bare). `status`
+  reports a release of contract <= 1.3 whose absolute path this host cannot see as `no-runtime`/`E_INSTALL_FAILED`.
 - `home/` holds the exact rendered stubs and gitconfig for this release; repair and rollback restore from it.
 - `ssh/config` is the concatenation of the fragments selected for this host's ssh class (§13).
 
@@ -145,8 +150,8 @@ shell), and such a shell must take the silent path (A2 §2.1). Each stub:
 | `.profile` | `sh.sh` | if running under bash, not in posix mode, `.bash_profile` is absent and `.bashrc` is readable: sources `~/.bashrc` instead. Otherwise the switches, then `_mu2edaq_login=1` (the sh driver's login flag) and `sh.sh` |
 | `.cshrc` | `csh.csh` | `< /dev/null >& /dev/null` when not interactive; sets `_mu2edaq_csh_ok` after the entry returns. An error anywhere in the csh startup unwinds the rest of `.cshrc` (§4), so `_mu2edaq_csh_ok` stays unset and `_mu2edaq_rc` stays set in that shell |
 | `.login` | `login.csh` | only if `$?_mu2edaq_csh_ok`; `< /dev/null >& /dev/null` when not interactive |
-| `.bash_logout` | `bash_logout.sh` | honours the kill switches (any switch: nothing runs); `bash_logout.sh` only sources `H/.mu2edaq/local/logout.sh`; **never kdestroy** |
-| `.logout` | `logout.csh` | only if `$?_mu2edaq_csh_ok` and no kill switch is set at logout time; `logout.csh` only sources `H/.mu2edaq/local/logout.csh`; **never kdestroy** |
+| `.bash_logout` | `bash_logout.sh` | honours the kill switches (any switch: nothing runs); `bash_logout.sh` sources `H/.mu2edaq/local/logout.sh`, then, only when `MU2EDAQ_IDENTITY_CC` is set, runs `mu2edaq-identity --sh identity --logout $$` (no output): a person's `--krb` TGT bound to this terminal is destroyed when this shell leads the terminal session (1.4). The group cache is **never** destroyed (D18) |
+| `.logout` | `logout.csh` | only if `$?_mu2edaq_csh_ok` and no kill switch is set at logout time; `logout.csh` sources `H/.mu2edaq/local/logout.csh`, then the same `identity --logout $$` as `.bash_logout` (1.4); the group cache is never destroyed |
 
 Every stub starts with this header line, which the integrity check and adoption rely on:
 `# Managed by mu2edaq-bootstrap (stub API 1). Do not edit: put changes in ~/.mu2edaq/local/`
@@ -167,11 +172,11 @@ and in the **sh flavour** under dash and under bash in posix mode (`bash --posix
 sources `init/bash.sh`. `init/shrc.sh` is the `$ENV` file: interactive only, the same guard and kill switches as
 `.profile`, `_mu2edaq_login=0`, then `current/init/sh.sh`; it does nothing in a process that already ran `sh.sh`
 (an interactive login sh reads `$ENV` after `.profile`). Of the sh/bash entry files only `bash.sh.in` and
-`sh.sh.in` are templates (`@RT@`, inside single quotes); `shrc.sh` and `bash_logout.sh` are copied as they are (csh:
+`sh.sh.in` are templates (`@ID@`, 1.4); `shrc.sh` and `bash_logout.sh` are copied as they are (csh:
 `csh.csh.in` and `login.csh.in` are templates, `logout.csh` is copied). The driver has its own re-entry
 guard (`_mu2edaq_drv`), so a local file that sources a login file or the driver again changes nothing.
 
-Driver sequence (sh/bash): `_mu2edaq_rt='@RT@'`; `lib/core.sh`; `df_cfg_load env`; guards on; `sh.d/[01][0-9]-*.sh`,
+Driver sequence (sh/bash): `_mu2edaq_rt=${HOME:-}/.mu2edaq/releases/'@ID@'` (1.4); `lib/core.sh`; `df_cfg_load env`; guards on; `sh.d/[01][0-9]-*.sh`,
 then `$H/.mu2edaq/local/env.sh`; a non-interactive shell stops here. Interactive: `df_cfg_load all`, `INSTALLED.sh`,
 `sh.d/[2-8][0-9]-*.sh`, `$H/.mu2edaq/local/interactive.sh`, exit guard off, the TAIL, guards off. Every file is
 picked with `df_frag_pick` and sourced at top level as `command . "$_df_frag" || :`, so a `declare` stays global.
@@ -183,7 +188,10 @@ The login flag passed on as `--login` is bash's `shopt -q login_shell`, or in th
 from `.profile` (not `$0`, which misses `sh -l`; see §17 OD-14). Fragments may use `_mu2edaq_rt`, `_mu2edaq_lg`
 (login flag, 0/1) and `_mu2edaq_host` (short host, `[A-Za-z0-9_-]` or empty).
 
-**csh** uses `csh.d/NN-name.csh` with the same names (A2 §2.2). `init/csh.csh`: in interactive shells first
+**csh** uses `csh.d/NN-name.csh` with the same names (A2 §2.2). `init/csh.csh` sets
+`_mu2edaq_rt="$home/.mu2edaq/releases/@ID@"`; when `lib/frag.csh` is unreadable it applies the safe-mode PATH of §3
+and, in an interactive shell, prints one `SAFE MODE (no-runtime)` line, as the sh driver does without `lib/core.sh`
+(1.4). Then, in interactive shells, first
 `mu2edaq-dotenv --csh ~/.mu2edaq/dotfiles.env` (through `lib/evalcode.csh`, §7), then `generated/env.csh`,
 `lib/knobs.csh`, the ENV loop `csh.d/[01][0123456789]-*.csh` and `local/env.csh`; interactive only:
 `generated/config.csh`, `lib/knobs-interactive.csh`, `INSTALLED.csh`, `csh.d/[2345678][0123456789]-*.csh`,
@@ -233,13 +241,24 @@ reference (a one-line `if` expands its whole line first), `>> /dev/stderr` rathe
   file, `x=$(exit 3)` and `(exit 4)` also give status 0.
 - `set -e`, `-u` and `-f` are off during the run; a file that turns one on, or turns on `-x`/`-v` that were off,
   has it turned off again (`mu2edaq-dotfiles: <label>: turned on "set -e -u"; turned off again`). The caller's own
-  options come back at the end.
+  options come back at the end. **Limit (1.4):** the options are reverted only after the file returns, so a failure
+  inside the file that turned them on is not contained: a nounset error or `${VAR?}` ends bash's command list that
+  sourced `~/.bashrc` (`bash -c '. ~/.bashrc; cmd'`, scripts that source it), and an errexit failure ends dash and
+  bash 3.2. No in-process form contains it; `mu2edaq-dotfiles doctor` names every local drop-in that turns on
+  `set -e`/`-u`, `set -o errexit`/`nounset` or uses `${VAR?}`.
+- A caller's `set -x`/`-v` stays on (it is the caller's), but `20-session`, `70-secrets` and the identity functions
+  switch both off around the helper call and its eval and back on afterwards: that code carries secret values and
+  tokens (1.4).
 - The working directory and `OLDPWD` are restored.
 - One file failing never stops the next; a syntax error ends only that file (`command .`).
 - Interactive shells trap SIGINT (`trap ': mu2edaq-dotfiles login' INT`) from the first fragment to after the
   TAIL, so Ctrl-C stops one command and the login still completes; the previous trap is restored (bash), dash
   gets the default back.
 - `<label>` is the file name (`15-x.sh`, `30-identity.bash`) or `local/<name>`.
+
+**csh interrupts** (1.4): `20-session.csh` and `70-secrets.csh` run `onintr -` before the backquote of their helper
+and `onintr` after `lib/evalcode.csh`, so a Ctrl-C cannot discard the code of a helper that has already done its
+Kerberos work (the sh driver's SIGINT trap does the same for sh/bash).
 
 **csh has no containment** (A2 §2.4, R1). An error in any sourced file (undefined variable, unmatched quote,
 `source` of a missing file, a bad `eval`, …) unwinds every enclosing `source` up to the startup reader: the rest of
@@ -289,7 +308,7 @@ Names with the `MU2EDAQ_DOTFILES_` prefix that are **not** rendered knobs (the r
 | `KRB_FALLBACK_KEYTAB` | `mu2edaq.keytab` | the value `none` disables the fallback (an empty value counts as unset, so it would bring the default back); a relative name is relative to `KRB_KEYTAB_DIR` |
 | `KRB_PRINCIPAL` | `""` | overrides the group principal taken from the keytab |
 | `KRB_REALM` | `FNAL.GOV` | |
-| `KRB_TIMEOUT` | `5` | seconds for each Kerberos call. `0` or a non-integer falls back to `5` in the helpers: `0` would mean "no limit" to `df_timeout`, which a login must never get. The renderer accepts `0`, so the helpers' fallback is the guard (A3 R2) |
+| `KRB_TIMEOUT` | `5` | seconds for each `kinit` (a KDC round trip); calls that touch only a cache or a keytab (`klist`, `klist -k`, `kdestroy`) are bounded by `min(KRB_TIMEOUT, 2)` (1.4: a hung sssd-kcm costs one 2 s wait). `0` or a non-integer falls back to `5` in the helpers: `0` would mean "no limit" to `df_timeout`, which a login must never get. The renderer accepts `0`, so the helpers' fallback is the guard (A3 R2) |
 | `IDENTITY_AUTO` | `on` | capture the person from the delegated login ticket |
 | `IDENTITY_BIND` | `tty` | `tty` (D23) \| `off` |
 | `VAULT_ADDR` | `https://mu2e-mgr-01.fnal.gov:8200` | |
@@ -327,7 +346,7 @@ prefixed `df_` and return 0 on success.
   - `df_now`: epoch.
   - `df_utc`: compact UTC.
   - `df_short_host`, `df_fqdn`.
-  - `df_lock_acquire NAME TIMEOUT_S`: exit status 0 means acquired, 3 busy, 2 usage, 4 state directory unusable. `df_lock_release NAME`. `df_lock_state NAME`: prints `free`, `held <owner> <age_s>` or `stale <owner> <age_s>`, where `<owner>` is `<who>@<host>:<pid>` (`<who>` the person, else the account; `unknown` for a lock directory without an owner file) and `<age_s>` is `-` when unknown. The lock home is `DF_HOME` (default `$HOME`) or `DF_STATE_DIR`; the owner file records `DF_LOCK_PERSON` (default `$MU2EDAQ_PERSON`), `DF_LOCK_VERSION` and `DF_LOCK_CMD`. Semantics in §9.5.
+  - `df_lock_acquire NAME TIMEOUT_S`: exit status 0 means acquired, 3 busy, 2 usage, 4 state directory unusable. A lock directory without any owner file is claimed (1.4; §9.5). `df_lock_release NAME`. `df_lock_state NAME`: prints `free`, `held <owner> <age_s>` or `stale <owner> <age_s>`, where `<owner>` is `<who>@<host>:<pid>` (`<who>` the person, else the account; `unknown` for a lock directory without an owner file) and `<age_s>` is `-` when unknown. The lock home is `DF_HOME` (default `$HOME`) or `DF_STATE_DIR`; the owner file records `DF_LOCK_PERSON` (default `$MU2EDAQ_PERSON`), `DF_LOCK_VERSION` and `DF_LOCK_CMD`. Semantics in §9.5.
   - `df_atomic_write DEST MODE`: content comes on stdin; written to a temp file in the same directory, then renamed.
   - `df_sha256 FILE`: uses `sha256sum`, falling back to `shasum -a 256`.
   - `df_vercmp A B`: prints `-1`, `0` or `1` for strict `vX.Y.Z` (never `$(( ))` arithmetic on leading zeros);
@@ -351,7 +370,7 @@ prefixed `df_` and return 0 on success.
   - `df_cc_class CCNAME UID`: prints `shared`, `delegated`, `ours` or `other` (§10). With an invalid UID everything
     but `""` and `KCM:` is `other`.
   - `df_cc_principal CCNAME`: bounded `klist`, prints the default principal or nothing (MIT `Default principal:`
-    and Heimdal `Principal:`). For an empty CCNAME it runs klist with `KRB5CCNAME` **unset** (MIT reads an empty
+    and Heimdal `Principal:`); status 124 when klist got no answer (1.4: the session then leaves that cache alone). For an empty CCNAME it runs klist with `KRB5CCNAME` **unset** (MIT reads an empty
     `KRB5CCNAME` as a FILE cache named "").
   - `df_is_person PRINCIPAL`: fails closed (no person) when `generated/accounts.tsv` is unreadable, so a delegated
     cache is then kept rather than destroyed.
@@ -361,12 +380,16 @@ prefixed `df_` and return 0 on success.
     pid and time), never an existing name; MIT kinit then creates the file 0600 with `O_EXCL`.
   - `df_person_lookup USER`: sets `df_person_name`, `df_person_email` and `df_person_bad` (the `people.tsv` fields
     ignored because csh cannot quote them: `name`, `email`, `name and email` or empty; §10).
+  - Terminal binding (1.4): `df_tty_session` (`df_tty_sess` = `<sid>.<leader start time>` from `/proc`, empty
+    elsewhere), `df_bind_stale`, `df_emit_bind_session`, `df_pid_is_session_leader PID`; `df_krb_timeout` also sets
+    `df_krb_cache_to`.
   - A3-internal, documented in the file: `df_with_cc`, `df_valid_name`, `df_valid_token`, `df_ssh_key_for`,
     `df_identity_emit`, `df_vault_spnego`, `df_krb_timeout`, `df_person_vars`, `df_vault_vars`.
 - **`lib/trust.sh` (A5; sourced after `lib/common.sh`, never by a login shell; R1):**
   - `df_gnupg_init`: prepares `$DF_HOME/.mu2edaq/gnupg` (§11) and exports `GNUPGHOME`; status 1 if it cannot.
-  - `df_verify_tag CLONE TAG PINNED_FPR_FILE [KEYFILE...]`: prints `ok <fpr>` or `reject <reason>` (§11); returns 0
-    or 6 and leaves `_df_vt_why` (the reason), `_df_vt_detail` (one line) and `_df_vt_fpr`.
+  - `df_verify_tag CLONE TAG PINNED_FPR_FILE [KEYFILE...]`: prints `ok <fpr> <tag object> <commit>` or
+    `reject <reason>` (§11); returns 0, 6 for a trust reason or 4 for an environment reason (1.4, OD-4) and leaves
+    `_df_vt_why` (the reason), `_df_vt_detail` (one line), `_df_vt_fpr`, `_df_vt_tagobj` and `_df_vt_commit`.
   - `df_git SECS ARG...`: git isolated as in §11 and bounded by `df_timeout SECS`; git's status, 124 on timeout.
   - `df_pinned_fprs FILE`: the fingerprints of a pinned list (40 or 64 hex per line, blanks inside allowed, `#`
     comments), upper case, one per line; status 1 if FILE is unreadable or holds none.
@@ -382,7 +405,8 @@ prefixed `df_` and return 0 on success.
 - **`lib/install.sh`, `lib/status.sh`, `lib/packages.sh` (A4):** the installer's own libraries, sourced only by
   `bin/mu2edaq-dotfiles`. Two functions are named here because other streams align with them:
   `df_integrity_scan HOME RELEASE_DIR` (sets `df_int_state` `ok|not-installed|manifest-missing|manifest-corrupt`
-  and `df_int_findings`; §9.1, §17 OD-3) and `df_ssh_expect` (the shared `ssh -G` expectation checker; §13).
+  and `df_int_findings`; it runs `libexec/mu2edaq-integrity --json` of the running tree, bounded to 120 s: one rule
+  set, §9.1, OD-3 done in 1.4) and `df_ssh_expect` (the shared `ssh -G` expectation checker; §13).
 - **csh libraries (A2, tcsh, builtins only):** `lib/frag.csh` (source one fragment: the csh twin of
   `df_frag_pick`, §4), `lib/knobs.csh` and `lib/knobs-interactive.csh` (the built-in knob defaults; equal to
   `core.sh`'s and to `config/defaults.yaml`, tested), `lib/evalcode.csh` (evaluate a helper's output, §7),
@@ -430,13 +454,13 @@ is bash), `--shell=sh` in the sh flavour, `--shell=csh` from `init/login.csh` (`
 | Helper | Usage | Notes |
 |---|---|---|
 | `mu2edaq-session` | `--sh\|--csh [--login]` | The Kerberos, identity and Vault critical section (§10). Ignores HUP, INT, QUIT and TSTP. Reads `tty` first, then only `/dev/null`. Never prompts. Exit 0 (2 usage) |
-| `mu2edaq-identity` | `--sh\|--csh identity [<user> [--krb]\|--clear\|""]` · `krb <id>\|--group\|--back\|--list` · `vault-login` · `whoami` | `identity <user> --krb` prompts for a password on `/dev/tty` and writes a new private cache; `vault-login` kinits the person into a temporary cache on `/dev/tty`. `identity`/`identity ""` = whoami. `whoami` with `--sh`/`--csh` prints its report on stderr (no code); **without a mode** on stdout (A3 R2). `krb <id>` needs `VAULT_TOKEN` or `BAO_TOKEN` and `get-kerberos-ticket --version` >= 1.3.0 (mu2edaq-kerberos v1.3.0 is held, §16: until it is released, `mu2e-krb` refuses with one line and changes nothing) |
+| `mu2edaq-identity` | `--sh\|--csh identity [<user> [--krb]\|--clear\|--logout PID\|""]` · `krb <id>\|--group\|--back\|--list` · `vault-login` · `whoami` | `identity <user> --krb` prompts for a password on `/dev/tty` and writes a new private cache; `vault-login` kinits the person into a temporary cache on `/dev/tty`. `identity`/`identity ""` = whoami. `identity --logout PID` (the logout drivers, 1.4) destroys the `--krb` cache bound to this terminal when PID leads its terminal session, nothing else. `whoami` with `--sh`/`--csh` prints its report on stderr (no code); **without a mode** on stdout (A3 R2). `krb <id>` needs `VAULT_TOKEN` or `BAO_TOKEN` and `get-kerberos-ticket --version` >= 1.3.0 (mu2edaq-kerberos v1.3.0 is held, §16: until it is released, `mu2e-krb` refuses with one line and changes nothing) |
 | `mu2edaq-secrets` | `--sh\|--csh [--file F]` | Precedence: environment > Vault (only when `VAULT_SECRETS=on` and a token is present) > `secrets.env` (§9.7). Exports `MU2EDAQ_SECRETS_LOADED=1`. The fragments pass no `--file` |
 | `mu2edaq-dotenv` | `--sh\|--csh FILE [--prefix P]` | dotenv to code; used by csh for `dotfiles.env`. Without a prefix (or `MU2EDAQ_DOTFILES_`) the §9.6 grammar, and rule "a non-empty knob wins" is decided at eval time (csh cannot pass its shell variables to the helper); other prefixes: the §9.7 grammar. A missing file: no output, status 0. Sourceable as a library: `_DF_DOTENV_LIB=1; . <rt>/libexec/mu2edaq-dotenv` defines `_dv_each_knob FILE CB` and `_dv_each_generic FILE PREFIX CB` |
 | `mu2edaq-tail` | `--shell=bash\|sh\|csh --login=0\|1` | stdin, stdout and stderr are the terminal. Runs: banner → lock state → integrity → update notice → spawn the check → prompt (last) (DESIGN B.9). Reads no stdin (the prompt reads `/dev/tty`); never takes a lock. Always exit 0 (2 usage) |
-| `mu2edaq-integrity` | `[--json] [--home DIR] [--release DIR]` | Exit 0 clean, 1 drift, 2 usage, **4 nothing to check against** (no release: `current` missing or dangling; MANIFEST missing or corrupt; release outside the home; no sha256 tool). Text lines `missing <path>`, `modified <path>`, `unexpected <path>`, sorted by path then status. `--json`: one object, schema `mu2edaq-dotfiles/integrity/1`, `{schema, home, release, release_id, status, clean, counts{missing, modified, unexpected}, files[{status, path}]}`, `status` ∈ `clean drift no-release manifest-missing manifest-corrupt outside-home no-hash-tool no-home`, same exit status. Never writes. Its own local commands are not wrapped one by one; callers bound the whole run (the TAIL: `df_timeout 10`) |
+| `mu2edaq-integrity` | `[--json] [--home DIR] [--release DIR]` | The one integrity scanner (1.4, OD-3: `status`, `verify`, `repair` and the install no-op check run it too). Exit 0 clean, 1 drift, 2 usage, **4 nothing to check against** (no release: `current` missing or dangling; MANIFEST missing or corrupt, which includes a MANIFEST whose sha256 differs from `INSTALLED.json` `manifest_sha256`; release outside the home; no sha256 tool). Text lines `missing <path>`, `modified <path>`, `unexpected <path>`, sorted by path then status. `--json`: one object, schema `mu2edaq-dotfiles/integrity/1`, `{schema, home, release, release_id, status, clean, counts{missing, modified, unexpected}, files[{status, path}]}`, `status` ∈ `clean drift no-release manifest-missing manifest-corrupt outside-home no-hash-tool no-home`, same exit status. Never writes. Its own local commands are not wrapped one by one; callers bound the whole run (the TAIL: `df_timeout 10`) |
 | `mu2edaq-update-check` | `[--force] [--home DIR]` | Detached; takes `check.lock` without waiting; writes `state/latest` (§9.3; DESIGN B.10). Exit 0 done or nothing to do (also `UPDATE_MODE=off` without `--force`), 2 usage, 3 `check.lock` busy (nothing written), 4 state directory unusable |
-| `mu2edaq-verify-tag` | `CLONE TAG --pinned FILE [--keys FILE]... [--home DIR]` | Exit 0 and prints `ok <fpr>`, or exit 6 and prints `reject <reason>` (vocabulary in §11); exit 2 usage. `--home` (default `$DF_HOME`, else `$HOME`) selects the GnuPG home |
+| `mu2edaq-verify-tag` | `CLONE TAG --pinned FILE [--keys FILE]... [--home DIR]` | Exit 0 and prints `ok <fpr> <tag object> <commit>` (1.4: the objects it verified; the installer archives exactly that commit), or prints `reject <reason>` with exit 6 for a trust reason and exit 4 for an environment reason (`df_trust_reason_is_env`; 1.4, OD-4; vocabulary in §11); exit 2 usage. `--home` (default `$DF_HOME`, else `$HOME`) selects the GnuPG home |
 | `gh-credential` | git credential-helper protocol | Uses the system gh first (the first executable `gh` in an absolute PATH directory outside `$HOME`; an empty PATH means `/usr/bin:/bin`), then `~/.local/bin/gh`; no `min_version` check. A silent no-op (exit 0, no output) when gh is absent |
 
 ## 8. `mu2edaq-dotfiles` (`runtime/bin/mu2edaq-dotfiles`, POSIX sh)
@@ -477,7 +501,8 @@ tool's version.
 | 6 | trust/verification failed |
 | 7 | smoke test failed (nothing was activated) |
 
-Per command (A4 §2.1, §2.4 and the `--help` texts): `status` exits 0 without warn/error issues, 1 with them, 2 usage, 4 when the home is
+A verification that fails for an environment reason (timeout, no gpg, clone, pinned list, tag or commit) is
+**4**; only a trust failure is **6** (1.4, OD-4). Per command (A4 §2.1, §2.4 and the `--help` texts): `status` exits 0 without warn/error issues, 1 with them, 2 usage, 4 when the home is
 unusable; `verify` 0 clean, 1 drift, 4 not installed; `install --on-drift abort` with drift exits 1 with
 `aborted:"drift"` and changes nothing; a downgrade without `--allow-downgrade` is 4 (use `rollback`); an unsigned
 dev install into the real `$HOME` without `--yes` is **2** (usage); `repair` exits 5 when it must re-clone and
@@ -509,20 +534,30 @@ refused when `--home` is the real `$HOME` unless `--yes` is also given. A dry ru
 - `status`: `mu2edaq-dotfiles/status/1` (§9.4). `doctor`: `mu2edaq-dotfiles/doctor/1`.
 
 **Idempotence:** the same version, commit and host class, with `current` intact, is a no-op (`changed:false`, no
-release, no backup, no `history.log` line); the packages step still runs (itself idempotent).
+release, no backup, no `history.log` line); the packages step still runs (itself idempotent). The no-op finishes what
+an install killed after the swap left undone (1.4): the trust pin when the verified signer is pinned and the list
+differs, a `history.log` line when none names the current release, `home-id` when absent.
+
+**Choosing a tag (1.4):** `install` without `--version` and `update` without `--to` take the newest **annotated**
+strict tag (newer than the installed one, for update) that verifies, at most 3 candidates newest first, as the update
+check does; a stray lightweight or unsigned tag no longer blocks them. `update` takes `install.lock` before it fetches
+tags.
 
 **Install sequence** (abort before step 8 leaves the account unchanged; checkpoint names of A4 §1 in brackets):
 1. Take the lock, `df_lock_acquire install 0` (busy: exit 3) [`lock`].
 2. Resolve and verify the tag (§11); the release content is taken from `git archive <verified commit>` (`runtime home
-   ssh keys config VERSION`), never from the clone's work tree, and `VERSION` must equal the tag again [`verify`].
+   ssh keys config VERSION`) of exactly the commit the verifier named, never from the clone's work tree, and
+   `VERSION` must equal the tag again; when `refs/tags/<tag>` no longer names the verified tag object after the
+   extraction, nothing is installed (exit 6; 1.4) [`verify`].
 3. Stage `releases/<id>.tmp`: one tar pipeline; files 0644/0755, directories 0755; editor debris skipped; a
    symlink or a path outside the §0 charset stops the install (exit 4) [`stage`].
-4. Render `@RT@` (the final `releases/<id>` path) and `@HOME@` in `init/*.in` and every `home/` stub; select the
+4. Render `@ID@`, `@RT@` (the final `releases/<id>` path) and `@HOME@` in `init/*.in` and every `home/` stub; select the
    ssh fragments (§13): the release's `ssh/config` is `chmod 0644` whatever the umask; a missing `ssh-classes.tsv`
    table or row installs no fragments and warns (exit 1) [`render`].
 5. Write `INSTALLED.sh`, `INSTALLED.csh`, then `MANIFEST`, then `INSTALLED.json` with `manifest_sha256` [`manifest`].
 6. **Smoke tests on this host** [`smoke`], in a scratch HOME whose `.mu2edaq/current` points at the staged release
-   (empty `local/`; `@RT@` resolved through a temporary `releases/<id>` symlink). Each must exit 0 with no output:
+   (empty `local/`; `current -> releases/<id> ->` the staged release, so the drivers' `$HOME/.mu2edaq/releases/<id>`
+   resolves; `@RT@` through a temporary `releases/<id>` symlink). Each must exit 0 with no output:
    - the drivers sourced directly, non-interactively: `bash -c '. ~/.mu2edaq/current/init/bash.sh'`, the same with
      `sh`/`dash` and `init/sh.sh`, `tcsh -f -c 'source $home/.mu2edaq/current/init/csh.csh'`;
    - through the stubs: `. ~/.bashrc`, `. ~/.bash_profile`, `. ~/.profile` under sh, dash and `bash --posix`,
@@ -555,8 +590,10 @@ release, no backup, no `history.log` line); the packages step still runs (itself
   would overwrite are backed up first. Without `--json` the result is text on stdout.
 - **`repair`** re-points a dangling `current` to the newest complete release; restores the stubs from `current/home`
   (drifted ones backed up); moves unexpected files out of the release into the backup; rebuilds a damaged release
-  by reinstalling its version from the clone as a new release; re-clones a missing clone from `UPDATE_REMOTE` at the
-  installed tag (exit 5 if that fails). It does not remove `releases/*.tmp` (the next install's GC does).
+  by reinstalling its version from the clone as a new release; re-clones a missing clone from `UPDATE_REMOTE` (exit
+  5 if that fails) and checks out only the commit the installed verifier accepts for the installed tag, and only if
+  it is the installed commit; otherwise the clone is left without a checkout (exit 6, or 4 for an environment
+  failure; 1.4). It does not remove `releases/*.tmp` (the next install's GC does).
 - **`rollback`** without `--to` switches to the release the current one replaced (`history.log`), else the newest
   other complete release, and restores that release's stubs (drifted ones backed up). It never changes
   `trust-pinned`.
@@ -575,17 +612,16 @@ every release file as unexpected at every interactive start. One malformed line 
 - **Covered:** every stub, `.gitconfig`, `.ssh/config`, and every regular file in the release directory except
   `MANIFEST` itself and `INSTALLED.json` (so `INSTALLED.sh` and `INSTALLED.csh`, which are sourced, are covered).
 - **Integrity reports** (lines sorted by path, then status):
-  - `missing`: the file is absent or unreadable. `mu2edaq-integrity` also counts any file that is not a regular
-    file as missing and never opens it (a FIFO in place of a stub cannot hang a login); A4's scan hashes every
-    listed path (§17 OD-3);
+  - `missing`: the file is absent or unreadable, or not a regular file, which is never opened (a FIFO in place of a
+    stub cannot hang a login or `verify`);
   - `modified`: the hash differs;
   - `unexpected`: a file in the release's `sh.d`, `csh.d`, `functions.d`, `host.d`, `account.d`, `init`, `lib`,
     `libexec` or `bin` that is not in the MANIFEST, **or** a `H/.tcshrc` (it shadows `.cshrc`; reported once).
-    `mu2edaq-integrity` lists every non-directory there (symlinks not followed); A4's scan lists regular files only
-    (§17 OD-3).
-- **Manifest state:** `manifest-missing`; `manifest-corrupt` for a malformed line, and in A4's scan also when the
-  sha256 of MANIFEST differs from `INSTALLED.json` `manifest_sha256` (`mu2edaq-integrity` does not compare it; §17
-  OD-3). `mu2edaq-integrity` maps its `--json` status to the status document's `integrity.status` as: `clean`,
+    Every non-directory there is listed (symlinks not followed: the drivers' `[ -f ]` follows them).
+- **Manifest state:** `manifest-missing`; `manifest-corrupt` for a malformed line (an absolute path, an empty, `.` or
+  `..` component included) and when the sha256 of MANIFEST differs from `INSTALLED.json` `manifest_sha256`. One rule
+  set, implemented once in `mu2edaq-integrity`, which `status`, `verify`, `repair` and the install no-op check run
+  (1.4, OD-3). `mu2edaq-integrity` maps its `--json` status to the status document's `integrity.status` as: `clean`,
   `drift`, `manifest-missing`, `manifest-corrupt` to themselves; `no-release` to `not-installed` when `current` is
   absent (a dangling `current` is `E_INSTALL_FAILED`; `error`); `outside-home`, `no-hash-tool`, `no-home`, a timeout
   or another exit status to `error`. `skipped` (`INTEGRITY=off`, or `install.lock` held) is the status command's
@@ -670,7 +706,10 @@ described by `share/schema/installed-v1.json`.
 ### 9.5 Locks
 - **Acquire:** `mkdir state/<name>.lock`, then write `state/<name>.lock/owner.<shorthost>.<pid>` containing the
   lines `host= pid= started=<epoch> person= version= cmd=`.
-- **If the directory already exists:** if our own owner file is in it, NFS lost the reply and we hold the lock.
+- **If the directory already exists:** if our own owner file is in it, NFS lost the reply and we hold the lock. If it
+  holds no owner file at all (a lost mkdir reply whose retransmission got EEXIST, a holder between its `rm` and
+  `rmdir`, a claimant between its `mkdir` and its owner file), it is claimed; the only-owner check settles contention
+  (1.4). `df_lock_state` still reports such a directory as `held unknown`, aged by its mtime.
 - **Stale:** the lock is stale if its host is this host and the pid is dead, or its age is more than 1800 s
   (`install`) or 600 s (`check`).
 - **Break a stale lock:** move its **owner file(s)** (not the directory) to `state/<name>.lock.stale.<host>.<pid>`,
@@ -766,10 +805,18 @@ can be had, nothing is destroyed or emitted.
   `people.yaml`, so only a hand-edited table is affected.
 - `GIT_SSH_COMMAND="ssh -i $HOME/.ssh/<key> -o IdentitiesOnly=yes"`, where `<key>` is the first existing of `id_<user>_ed25519`, `id_<user>_rsa`, `id_<user>`. If none exists the variable is not set; a `GIT_SSH_COMMAND` of an earlier identity (marker `MU2EDAQ_PERSON_TTY` set) is then unset, and a user's own unmarked one is kept.
 
+**Terminal session** (1.4): wherever a tty marker (`MU2EDAQ_PERSON_TTY`, `MU2EDAQ_VAULT_TTY`, `MU2EDAQ_KRB_TTY`) is
+emitted, `MU2EDAQ_TTY_SESSION=<sid>.<leader start time>` (from `/proc`; not emitted where it is unknown) is emitted
+too. devpts reuses the lowest free `/dev/pts` number, so a tmux pane, screen window or VNC xterm that inherits an old
+environment can get the same name: a marker whose `MU2EDAQ_TTY_SESSION` differs from this process's session belongs
+to another terminal. Without `/proc`, or for markers without a session (an older release), the name alone decides.
+
 **Binding** (`IDENTITY_BIND=tty`), applied on every interactive start, also with `KRB=off`:
-- If `MU2EDAQ_PERSON_TTY` is set and differs from `T`, unset the person variables (`MU2EDAQ_PERSON`, `_SRC`, `_TTY`),
-  the `GIT_*` variables listed above and `MU2EDAQ_IDENTITY_CC`.
-- If `MU2EDAQ_VAULT_TTY` differs from `T`, unset `VAULT_TOKEN`, `BAO_TOKEN` and `MU2EDAQ_VAULT_TTY`.
+- If `MU2EDAQ_PERSON_TTY` is set and differs from `T` (or `MU2EDAQ_TTY_SESSION` names another session), unset the
+  person variables (`MU2EDAQ_PERSON`, `_SRC`, `_TTY`), the `GIT_*` variables listed above and `MU2EDAQ_IDENTITY_CC`.
+- If `MU2EDAQ_VAULT_TTY` differs from `T` (or the session differs), unset `VAULT_TOKEN`, `BAO_TOKEN` and
+  `MU2EDAQ_VAULT_TTY`.
+- `MU2EDAQ_KRB_PREV` (it can name a person's `--krb` TGT) is unset unless `MU2EDAQ_KRB_TTY` is this terminal (1.4).
 - Variables the user set without the `MU2EDAQ_*_TTY` markers are never touched.
 - For the TAIL banner (A3 §1.2): the session ran on this tty iff `MU2EDAQ_KRB_TTY` equals `tty` (or the cache was
   legitimately kept); the person's source is `MU2EDAQ_PERSON_SRC`.
@@ -779,6 +826,14 @@ can be had, nothing is destroyed or emitted.
   `--krb` cache made earlier on this tty is destroyed first and `KRB5CCNAME` goes back to the cache before it.
 - `identity --clear`: destroys the `--krb` cache only if it is `ours` and bound to this tty (otherwise the marker
   is just dropped), restores `MU2EDAQ_KRB_PREV` (else `MU2EDAQ_KRB_CC`, else unset) and unsets the person variables.
+- A Vault token this machinery obtained (`MU2EDAQ_VAULT_TTY` set) belongs to its person: `identity --clear` and
+  `identity <user>` for another user unset `VAULT_TOKEN`, `BAO_TOKEN` and `MU2EDAQ_VAULT_TTY` (1.4); an unmarked token
+  stays.
+- `identity --logout PID` (the logout drivers): the bound `--krb` cache is destroyed when PID leads its terminal
+  session (1.4). `status` counts a valid private cache holding a person principal that no live process of the
+  account names (`/proc/*/environ`) as stale (`W_STALE_CACHES`; `doctor --clean-caches` removes it).
+- `krb --back` refuses when `MU2EDAQ_KRB_TTY` names another terminal, or when the previous cache holds a person who
+  is not this shell's bound identity (1.4).
 - `krb --group`: kinit the group keytab (same lookup as the session) into `MU2EDAQ_KRB_CC` if it is `ours` and this
   tty's, else into a new private cache. `krb --list` reports the current, group, previous and identity caches
   (class, principal, expiry) on stderr. Private caches accumulate (one per interactive tty plus `mu2e-krb` service
@@ -789,7 +844,8 @@ can be had, nothing is destroyed or emitted.
 **Always:**
 - Never write `~/.vault-token`.
 - Never run `ssh-add`.
-- Never `kdestroy` an `ours` or `other` cache.
+- Never `kdestroy` an `ours` or `other` cache, except a person's `--krb` cache bound to this terminal
+  (`identity --clear`, `identity <user>` replacing it, `identity --logout`).
 - Never `kdestroy -A`.
 
 ## 11. Trust and tags (D20, D21)
@@ -815,7 +871,8 @@ version-mismatch`; rule 4: `unsigned gnupg-init revoked-key expired-key expired-
 verify-failed` (git verify-tag failed without one of those) `no-validsig`; rule 5: `unpinned`; and `timeout` from
 any step. **Environment reasons** (`df_trust_reason_is_env`): `timeout no-clone no-git no-gpg no-pinned no-tag
 no-commit gnupg-init`; the update check records them as `error:<reason>`, every other reason as
-`rejected:<reason>` (§9.3).
+`rejected:<reason>` (§9.3); the verifier exits 4 for them and 6 for the others, and so do install and update (1.4,
+OD-4).
 
 **git isolation** (`df_git`, used by the verifier and the update check): `GIT_CONFIG_GLOBAL=/dev/null
 GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0 GIT_ASKPASS=/bin/false SSH_ASKPASS=/bin/false GIT_OPTIONAL_LOCKS=0
@@ -843,9 +900,10 @@ candidate's `config/release-signers.fpr`.
 **The installer's call** (A4 §2.2): `/bin/sh "$RT/libexec/mu2edaq-verify-tag" CLONE TAG --pinned FILE [--keys
 FILE]...`, `RT` = the runtime of the running `mu2edaq-dotfiles`, `HOME` = the target home (a dry run uses a
 temporary HOME, so nothing is written), stdin `/dev/null`, bounded to 180 s by `df_timeout`. Accepted only on exit 0
-with a first line `ok <40 hex>` whose fingerprint is in the pinned file; `reject <reason>` and any other outcome are
-exit 6 (§17 OD-4); a missing verifier or a missing gpg is exit 4. Which runtime runs the verifier during a deploy
-is §17 OD-2.
+with a first line `ok <40 hex> <tag object> <commit>` whose fingerprint is in the pinned file; the installer then
+archives exactly that commit and refuses (exit 6) when the tag ref moved meanwhile. `reject <reason>` with exit 4, a
+verifier timeout and a missing verifier or gpg are exit 4; `reject` with exit 6 and any other outcome are exit 6 (1.4,
+OD-4). Deploy runs the installed release's verifier where a release exists (OD-2).
 
 **After activation:** `trust-pinned` is replaced with the candidate's `config/release-signers.fpr` only if the
 candidate was signed by a key that is currently pinned (a verified tag always was). Dev installs and `rollback`
@@ -900,7 +958,9 @@ no agent, dirmngr or keyboxd socket appears. GnuPG's own dotlocks stay on (§17 
   - `export NAME=VALUE` lines (optionally indented) in a replaced `.profile`, `.bashrc` or `.bash_profile` whose NAME
     matches `*KEY*`, `*TOKEN*`, `*SECRET*` or `*PASSWORD*` (case-sensitive) and whose VALUE is a literal (`'…'`,
     `"…"` without `$`, backquote or `\`, or a bare word) are appended to `secrets.env` (0600) unless the name is
-    already there. Non-literal values (e.g. `$(cat …)`) are only reported (`secrets_not_adopted`). All of them are
+    already there. The value is what sh sets (1.4): a bare word ends at a blank or `;`, a `#` inside it is data
+    (`Pa#ss` is one word); a quoted part followed directly by more characters, and a word starting with `~`, are not
+    adopted (`secrets_not_adopted`). Non-literal values (e.g. `$(cat …)`) are only reported (`secrets_not_adopted`). All of them are
     reported by name only.
   - The `# >>> mu2edaq-controlroom >>>` block is moved to `local/env.sh` (only with its end marker).
   - A legacy `~/.gitconfig`: every `safe.directory` value is appended to `~/.gitconfig.local` with
@@ -1104,7 +1164,24 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   in a status or report document: `E_DOWNGRADE` (installed newer than the target: use rollback), `E_LOCK_HELD`,
   `E_SANDBOX_LEAK`, `E_ROLLBACK_MANUAL` (the previous install was a dev tree), `E_SWITCH_FAILED`,
   `E_NOT_PROCESSED`, `E_PRECONDITION`, `E_PAYLOAD`, `E_NETWORK`, `E_TICKET`, `E_CHECKOUT`, `E_CONFIG`,
-  `E_INVENTORY`, `E_SSH_CONFIG`, `E_REPLAY`, `W_VERSION` (installed version differs, not older).
+  `E_INVENTORY`, `E_SSH_CONFIG`, `E_REPLAY`, `W_VERSION` (installed version differs, not older), and since 1.4
+  `E_OUTCOME_UNKNOWN` (the session ended before its frame; the step may have run) and `E_INTERNAL`.
+- **Local modes (1.4):** `--local` accepts only an account of `config/accounts.yaml`, never root (exit 64; as root,
+  `--local-accounts`). A local run records its uid (`selection.local_uid`); `rollback`, `--resume` and `ingest` of a
+  local run refuse (exit 3) on another host than the recorded one, or for `--local` as another uid, unless
+  `--allow-other-host` (a home both hosts share).
+- **Rollback (1.4)** acts with the source run's settings snapshot (only options given on its own command line, and
+  `runs_dir`, override it) and gives each target the transport its install used (the source run's `tasks.json`);
+  an explicit `--transport git|bundle` wins. An install step journaled with `E_OUTCOME_UNKNOWN` is undone too.
+- **Sessions (1.4):** a session that ended without a frame counts as never started (`blocked`) only for reach
+  `auth_denied dns refused unreachable jump_down` or a connect/banner timeout; a local timeout or an ssh error after
+  the payload was sent may have run the account script: `failed`, for install, uninstall and rollback with
+  `E_OUTCOME_UNKNOWN`. The remote limit is `account_timeout = kind_timeout - (10 + 2 x connect_timeout + 30)`, at
+  least 10 s, so it fires before the local one. An account that `config/accounts.yaml` expects on the host's class is
+  taken out of scope as absent only on its own view or the root path, never on a probe account's login session
+  (blocked `E_UNREACHABLE` otherwise). `--print-commands`: `commands.sh` holds every session to the total cap with
+  round-wide slot directories. An error that ends the tool (a run directory that cannot be created or read, any
+  internal error) is exit 3 (`E_PRECONDITION`, `E_INTERNAL`), never 1.
 - **Settings:** B's `FLEET_DEFAULTS` plus the deploy-only `checkout` (release source checkout, default this
   repository), `runs_dir` (default `<repo>/runs`, git-ignored), `lock_retries` (3) and `lock_retry_delay` (15 s);
   environment `MU2EDAQ_DOTFILES_{CHECKOUT,RUNS_DIR,LOCK_RETRIES,LOCK_RETRY_DELAY}`. They are kept out of the shared
@@ -1164,6 +1241,10 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   `/bin/sh "$MU2EDAQ_PAYLOAD_TREE/runtime/bin/mu2edaq-dotfiles" status --json --source "$MU2EDAQ_PAYLOAD_TREE"
   --no-network [--operator-principal P]`. The Vault probe uses only the staged tree's `generated/config.sh`
   address.
+- **Domains and caps (1.4):** home domains come from deploy's `domains.build_domains` (OD-9; ids keep the report's
+  form `marker:<uuid>`, `nfs|local:<owner>:<inode>`, `unknown:<target>`); a session to a host that is a jump host of
+  the selection counts against its `per_jump` cap; an account expected on the host's class is collected through its
+  own login even when the probe account's `@@exists` says it is absent.
 - **`--out DIR`** (created 0700, files 0600, written atomically): `report.json` (`mu2edaq-dotfiles/fleet-report/1`,
   `share/schema/fleet-report-v1.json`), `report.txt`, `report.html`, and `raw/` with one redacted raw record per
   target (`raw/<account>@<fqdn>.json`) plus `raw/_run.json`; raw records of targets that are not in the run are
@@ -1332,6 +1413,37 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
     confirmed are recorded here as implemented: they fill gaps of 1.2 and contradict no other hand-off, except where
     §17 says so.
 
+- **1.4 (2026-12-09, stream R-FIX: the confirmed findings of the adversarial review, OD-3, OD-4, OD-9, OD-14).**
+  Hand-off `docs/rollout/handoff/RFIX.md` (findings by id, commits, what was not done). Contract changes:
+  - §2, §4, §8: the drivers carry the release id (`@ID@`) and build `$HOME/.mu2edaq/releases/<id>`; the csh driver's
+    safe-mode fallback without `lib/frag.csh`; the smoke-test scratch HOME has the account layout [shell-runtime-1,
+    installer-trust-3].
+  - §3, §7, §10: `identity --logout PID` and its call from the logout drivers (a person's `--krb` TGT does not outlive
+    the login); `MU2EDAQ_TTY_SESSION` paired with every tty marker; `MU2EDAQ_KRB_PREV` bound to `MU2EDAQ_KRB_TTY`;
+    a marked Vault token dropped with its identity; `krb --back` refusals; stale person caches
+    [krb-identity-secrets-1 to -4].
+  - §4: the containment limit of the guards (errexit/nounset inside a local file) and doctor's note; `set -x`/`-v` off
+    around secret-carrying evals; `onintr -` around the csh helper calls [shell-runtime-2, -3, -4].
+  - §5, §6: cache-only Kerberos calls bounded by `min(KRB_TIMEOUT, 2)`; `df_cc_principal` 124; the binding functions
+    of `lib/krb.sh` [performance-failure-modes-1].
+  - §6, §7, §8, §11: the verifier answers `ok <fpr> <tag object> <commit>`, environment reasons exit 4 (OD-4); the
+    installer archives exactly the verified commit and refuses a moved tag; `update` locks before it fetches; the
+    newest annotated verifying tag when no version is given; the no-op path finishes trust, history and home-id;
+    `repair` checks out only the verified installed commit [installer-trust-2, -5, -6, -8].
+  - §6, §7, §9.1: one integrity rule set in `mu2edaq-integrity` (OD-3), linear in the MANIFEST size
+    [performance-failure-modes-2].
+  - §6, §9.5: an ownerless lock directory is claimed [installer-trust-7].
+  - §12: adoption takes a bare word as sh does (`#` inside a word is data) [installer-trust-4].
+  - §14.4: local-mode checks and `--allow-other-host`, rollback settings and transports, `E_OUTCOME_UNKNOWN`,
+    `E_INTERNAL`, internal errors exit 3, the remote time limit margin, the probe-trust rule, the print-mode total cap
+    [fleet-tools-2, -3, -4, -5, -6, -7, -9].
+  - §14.5: domains through `build_domains` (OD-9), the gateway's `per_jump` cap, expected accounts collected through
+    their own login [fleet-tools-5, -8].
+  - Not part of the contract text: doctor's 30-day key-expiry note (DESIGN B.15) [installer-trust-9]; the tail's
+    fork savings [performance-failure-modes-3, -4, -5] and the unwritable-snooze notice [-6]; the measurement rig's
+    `secrets.env` [-7]; OD-14 in A3's hand-off.
+  - DESIGN changes requested from the captain (DESIGN is not edited by R-FIX): RFIX.md section 4.
+
 ## 17. Open decisions
 
 Items the hand-offs left for the captain or the user, or on which two hand-offs disagree. Each has the behaviour
@@ -1496,17 +1608,17 @@ The owner of the remaining work is shown in brackets.
 |---|---|---|
 | OD-1 | Default: the pinned list is trust-pinned ∪ `--trust-fingerprint`; the fallback to the candidate clone's `config/release-signers.fpr` is removed for `--version` installs | [X / 3b fix] |
 | OD-2 | Default: a deploy install runs the INSTALLED release's `current/bin/mu2edaq-dotfiles install --source ~/.mu2edaq/bootstrap --version V` when a release exists. A first install uses the clone's tool and refuses a dirty work tree | [X, required] |
-| OD-3 | Default: one integrity rule set, taking the stricter side, implemented once and used by both `status` and `mu2edaq-integrity` | [3b fix] |
-| OD-4 | Default: verifier failures for environment reasons exit 4 (5 for the network); only trust failures exit 6 | [3b fix] |
+| OD-3 | Default: one integrity rule set, taking the stricter side, implemented once and used by both `status` and `mu2edaq-integrity` | done in 1.4 (R-FIX) |
+| OD-4 | Default: verifier failures for environment reasons exit 4 (5 for the network); only trust failures exit 6 | done in 1.4 (R-FIX) |
 | OD-5 | Default: a dev install counts as v0.0.0 | none |
 | OD-6 | Default: GnuPG dotlocks stay on | none |
 | OD-7 | Default: `installed-v1.json` allows `commit: null` for `dev-*` releases | [X] |
 | OD-8 | **User decision at gate G1**: how automation that commits as a group account satisfies `useConfigOnly` | — |
-| OD-9 | Default: one home-domain implementation, deploy's `build_domains`, using the section 13 class order | [3b fix] |
+| OD-9 | Default: one home-domain implementation, deploy's `build_domains`, using the section 13 class order | done in 1.4 for the report (R-FIX); D-6 (a)/(b) open |
 | OD-10 | Default: `report_checks` and `report_fail_on` join `FLEET_DEFAULTS` | [X] |
 | OD-11 | Default: the report adopts A4's issue conditions | [X] |
 | OD-12 | Default: unchanged | none |
 | OD-13 | Default: readiness marker, reproduce, and fix B if the loss is real | [X] |
-| OD-14 | Default: A1's rule (the `.profile` flag); A3's documentation follows | [3b fix / F] |
+| OD-14 | Default: A1's rule (the `.profile` flag); A3's documentation follows | done in 1.4 (A3 hand-off and helper; F for the user docs) |
 | OD-15 | Done: gate G1 is reset to pending and stream G1 is done; the G2/I/J/M scopes are confirmed as DESIGN C.3; the tracker artifact is published | none |
 | OD-16 | **User decision at the G3 canary pause** (D22/D23, including the shared-cache purge in VNC xterms) | — |
