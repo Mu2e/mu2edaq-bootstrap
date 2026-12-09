@@ -114,7 +114,10 @@ def test_never_scanned_paths_are_never_read(home):
         os.mkfifo(str(mu / d / "fifo"))
     for name in ("secrets.env", "dotfiles.env"):
         os.mkfifo(str(mu / name))
-    os.mkfifo(str(home / ".gitconfig.local"))
+    gl = home / ".gitconfig.local"     # the installed home already has it (INTERFACES 2): replace it
+    if gl.exists() or gl.is_symlink():
+        gl.unlink()
+    os.mkfifo(str(gl))
     (rel / "lib" / "site.local").write_text("x\n")
     manifest = rel / "MANIFEST"
     extra = ["%s  %s" % ("0" * 64, p) for p in (
