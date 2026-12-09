@@ -274,7 +274,8 @@ def test_fresh_ownerless_directory_belongs_to_its_creator_for_the_grace(tmp_path
     res = _run(shell, 'df_lock_acquire install 0; echo "acq=$?"', env)
     took = time.time() - t0
     assert res.stdout == "acq=0\n" and res.stderr == ""
-    assert 1.5 < took < 8, took
+    # The clock has whole seconds: a grace of 2 s is at least 1 s of watching (1.5 claimed at once).
+    assert 0.9 < took < 8, took
 
 
 # ---------------------------------------------------------------------------------------------
