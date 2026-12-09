@@ -549,9 +549,13 @@ risks:
     status: open
   - id: R6
     risk: Automation committing as a group account breaks under user.useConfigOnly.
-    mitigation: Audit at G1; per-account exception.
+    mitigation: >-
+      Audit at G1; OD-8 (user, 2026-12-09): automation sets GIT_* itself, an automation-only account may keep [user]
+      in ~/.gitconfig.local. Crontab check 2026-12-09 (root, 21 accounts plus /etc/cron.d and /etc/crontab) on
+      mu2e-mgr-01 and mu2e-mc1-worker-05: no line calls git. Not covered: crontabs on other hosts, scripts that cron
+      runs which call git themselves, systemd timers.
     owner: D (report rule), captain (G1 review)
-    status: open
+    status: partial
   - id: R7
     risk: MC-1 hosts cannot reach GitHub.
     mitigation: Bundle transport; UPDATE_MODE=off per host class.
