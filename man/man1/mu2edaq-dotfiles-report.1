@@ -61,6 +61,12 @@ where
 expects the account on the host's class, else
 .BR I_NO_HOME ,
 with no other issue for that target.
+A home the account cannot enter (root-owned 0750) is described as well
+.RB ( home_stat.enterable
+false) and gives only
+.B E_HOME_NOT_OWNED
+and
+.BR E_HOME_NOT_WRITABLE .
 The payload's temporary directory under
 .B /tmp
 is the only trace, removed when the session ends.

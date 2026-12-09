@@ -381,7 +381,7 @@ Commands in the Fix column run
 | `E_UNREACHABLE` | host or account not reachable (also: root path without `runuser`, or not uid 0, and no login fallback; or every attempt throttled, reach `throttled`) | check the host (`ssh -v`), the jump host and `--jump-user`; rerun with `--hosts HOST`; throttled: wait a minute, rerun in root mode (1.12) |
 | `E_AUTH_DENIED` | every access mode was denied | valid ticket; your principal in the account's `~/.k5login`; `--access root` where the class allows it |
 | `E_HOME_MISSING` | the home does not exist where the account is expected (the staged status describes it and exits 4; no other issue is reported for the target) | create it with the right owner (Ansible `fix_home_ownership`, or `mkhomedir_helper ACCOUNT`); deploy skips the target until then |
-| `E_HOME_NOT_OWNED` | the home is not owned by the account | `chown ACCOUNT: HOME` (Ansible `fix_home_ownership`); until then only the root path works |
+| `E_HOME_NOT_OWNED` | the home is not owned by the account (when the account cannot even enter it, e.g. `root:root 0750`, the status says only this and `E_HOME_NOT_WRITABLE`, `home_stat.enterable` false, exit 4) | `chown ACCOUNT: HOME` (Ansible `fix_home_ownership`); until then only the root path works |
 | `E_HOME_NOT_WRITABLE` | the account cannot write its home | mode, read-only mount, full filesystem (`df -h HOME`) |
 | `E_SHELL_INVALID` | missing or `nologin` login shell | a valid shell (`/bin/bash`) in passwd/LDAP |
 | `E_GIT_MISSING` | git is not installed | `dnf install git` (install, update and the update check need it) |

@@ -183,8 +183,11 @@ df_stat_owner() {
   printf '%s\n' "$_df_so"
 }
 
+# df_mode4 MODE: MODE as 4 octal digits (stat prints 750 for 0750, and 0 for 0000).
 df_mode4() {
   case ${#1} in
+    1) printf '000%s\n' "$1" ;;
+    2) printf '00%s\n' "$1" ;;
     3) printf '0%s\n' "$1" ;;
     *) printf '%s\n' "$1" ;;
   esac
@@ -274,13 +277,20 @@ df_collect_home() {
   # shellcheck disable=SC2086  # the three whitespace-separated findmnt columns
   set -- $_df_ch_fs
   set +f
-  df_s_home_stat=$(printf '{"exists":true,"owner":%s,"owner_uid":%s,"owner_ok":%s,"mode":%s,"writable":%s,"inode":%s,"fs_source":%s,"fs_type":%s,"fs_target":%s}' \
+  # enterable: false when the account cannot search the home (df_setup_home could not enter it).
+  _df_ch_e=1
+  [ "${df_home_noenter:-0}" = 1 ] && _df_ch_e=0 && _df_ch_w=0
+  df_s_home_stat=$(printf '{"exists":true,"owner":%s,"owner_uid":%s,"owner_ok":%s,"mode":%s,"writable":%s,"inode":%s,"fs_source":%s,"fs_type":%s,"fs_target":%s,"enterable":%s}' \
     "$(df_jsn "$_df_ch_owner")" "$(df_jnum "$_df_ch_uid")" "$(df_jtri "$_df_ch_own")" "$(df_jsn "$_df_ch_mode")" \
     "$(df_jbool "$_df_ch_w")" "$(df_jnum "$df_s_inode")" "$(df_jsn "${1:-}")" "$(df_jsn "${2:-}")" \
-    "$(df_jsn "${3:-}")")
+    "$(df_jsn "${3:-}")" "$(df_jbool "$_df_ch_e")")
   [ "$_df_ch_own" != 0 ] ||
     df_issue E_HOME_NOT_OWNED error "the home belongs to ${_df_ch_owner:-uid $_df_ch_uid}, not to the account (uid $df_uid)"
-  [ "$_df_ch_w" = 1 ] || df_issue E_HOME_NOT_WRITABLE error "the home is not writable by the account"
+  if [ "$_df_ch_e" = 0 ]; then
+    df_issue E_HOME_NOT_WRITABLE error "the account cannot enter the home (mode ${_df_ch_mode:-?}, owner ${_df_ch_owner:-?}): nothing in it can be read or written"
+  elif [ "$_df_ch_w" != 1 ]; then
+    df_issue E_HOME_NOT_WRITABLE error "the home is not writable by the account"
+  fi
   df_collect_home_id
 }
 
@@ -1298,14 +1308,18 @@ df_status_collect() {
   df_status_finish
 }
 
-# df_status_collect_nohome: the document of a home that does not exist (df_home_missing=1, INTERFACES
-# 9.4). home_stat.exists is false and its other fields null; the collectors that only test files in
-# the home run and find nothing (installed false, integrity not-installed, empty legacy, clone, locks,
-# backups, trust and secrets), as do the passwd and PATH facts of shells and git; nothing runs against
-# the home and no network is used: packages, kerberos and ssh are reported empty, not probed, and the
-# Vault request is skipped. No issue is raised: a missing home is E_HOME_MISSING or I_NO_HOME, which
-# need the fleet view (accounts.yaml expected_on), and nothing else applies without a home. Exit 4.
-df_status_collect_nohome() {
+# df_status_collect_unusable: the document of a home that does not exist (df_home_missing=1) or that
+# the account cannot enter (df_home_noenter=1, the MC-1 provisioning bug root:root 0750), INTERFACES
+# 9.4. A missing home: home_stat.exists false and its other fields null, no issue (it is
+# E_HOME_MISSING or I_NO_HOME, which need the fleet view). A home that cannot be entered:
+# home_stat from stat and findmnt of the directory itself (owner, mode, inode, file system; the
+# parent must be searchable), writable and enterable false, and only the home issues
+# (E_HOME_NOT_OWNED, E_HOME_NOT_WRITABLE). Either way the collectors that only test files in the
+# home run and find nothing (installed false, integrity not-installed, empty legacy, clone, locks,
+# backups, trust and secrets), as do the passwd and PATH facts of shells and git; nothing runs
+# against the home and no network is used: packages, kerberos and ssh are reported empty, not
+# probed, and the Vault request is skipped. Exit 4 (the home is unusable, INTERFACES 8).
+df_status_collect_unusable() {
   df_issue_raw=
   df_issue_lines=
   df_issues=
@@ -1314,9 +1328,15 @@ df_status_collect_nohome() {
   df_no_network=1
   df_s_collected=$(df_iso_now)
   df_s_fqdn=$(df_fqdn) || df_s_fqdn=$df_short
-  df_s_inode=
-  df_s_home_stat='{"exists":false,"owner":null,"owner_uid":null,"owner_ok":null,"mode":null,"writable":null,"inode":null,"fs_source":null,"fs_type":null,"fs_target":null}'
-  df_s_home_id=null
+  _df_cn_keep=
+  if [ "${df_home_missing:-0}" = 1 ]; then
+    df_s_inode=
+    df_s_home_stat='{"exists":false,"owner":null,"owner_uid":null,"owner_ok":null,"mode":null,"writable":null,"inode":null,"fs_source":null,"fs_type":null,"fs_target":null,"enterable":null}'
+    df_s_home_id=null
+  else
+    df_collect_home
+    _df_cn_keep=$df_issue_raw
+  fi
   df_collect_installed
   df_collect_integrity
   df_collect_legacy
@@ -1335,7 +1355,7 @@ df_status_collect_nohome() {
   df_collect_git
   df_collect_vault
   df_collect_secrets
-  df_issue_raw=
+  df_issue_raw=$_df_cn_keep
   df_status_finish
   df_s_exit=4
 }
@@ -1370,6 +1390,13 @@ df_status_text() {
     printf '  install, update and repair refuse (exit 4) until the home exists with the right owner\n'
     return 0
   fi
+  if [ "${df_home_noenter:-0}" = 1 ]; then
+    printf 'mu2edaq-dotfiles cannot look into the home of %s@%s: the account cannot enter %s\n' \
+      "$df_account" "$df_short" "$df_h"
+    printf '%s' "$df_issue_lines" | awk -F '\t' '{ printf "  %-5s %s: %s\n", $1, $2, $3 }'
+    printf '  install, update and repair refuse (exit 4) until the home is the account'"'"'s\n'
+    return 0
+  fi
   if [ "$df_s_installed" = 1 ]; then
     printf 'mu2edaq-dotfiles %s (release %s) for %s@%s, installed %s by %s\n' "$df_iv_VERSION" \
       "$df_iv_RELEASE_ID" "$df_account" "$df_short" "$df_iv_INSTALLED_AT" "$df_iv_INSTALLED_BY"
@@ -1395,8 +1422,8 @@ df_cmd_status() {
   df_tmp_make
   trap 'df_cleanup' EXIT
   df_hash_tool || :
-  if [ "${df_home_missing:-0}" = 1 ]; then
-    df_status_collect_nohome
+  if [ "${df_home_missing:-0}" = 1 ] || [ "${df_home_noenter:-0}" = 1 ]; then
+    df_status_collect_unusable
   else
     df_status_collect
   fi

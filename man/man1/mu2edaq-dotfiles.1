@@ -254,7 +254,15 @@ Read-only report of the home (schema
 It works on a home that was never installed, and describes a home that does
 not exist
 .RB ( home_stat.exists
-false, no issues, exit 4) instead of failing without output.
+false, no issues, exit 4) or that the account cannot enter
+.RB ( home_stat.enterable
+false: owner, mode and file system from
+.BR stat ,
+only
+.B E_HOME_NOT_OWNED
+and
+.BR E_HOME_NOT_WRITABLE ,
+exit 4) instead of failing without output.
 It writes, locks and creates nothing in the home, prints nothing but the
 document on stdout
 (with
@@ -761,11 +769,12 @@ smoke test failed; nothing was activated
 .PP
 .B status
 exits 0 without warn or error issues, 1 with them, 4 when the home is unusable;
-for a home that does not exist it still prints its document (with
-.BR \-\-json )
-or one line, and exits 4.
-Every other command refuses a home that does not exist with 4 and creates
-nothing.
+for a home that does not exist, or that the account cannot enter (a root-owned
+0750 home), it still prints its document (with
+.BR \-\-json ;
+.B home_stat.enterable
+false for the latter) or a short text, and exits 4.
+Every other command refuses such a home with 4 and creates nothing.
 .B verify
 exits 0 clean, 1 drift, 4 not installed.
 .SH EXAMPLES

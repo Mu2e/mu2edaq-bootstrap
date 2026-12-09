@@ -132,6 +132,29 @@ def test_a_home_that_does_not_exist(tmp_path, operator):
 
 
 @need_status
+@pytest.mark.skipif(os.geteuid() == 0, reason="root enters a mode 0000 directory")
+def test_a_home_the_account_cannot_enter(tmp_path):
+    """The document for a home the account cannot enter (exit 4, home_stat.enterable false, INTERFACES 9.4)."""
+    stage = h.build_tree(tmp_path / "payload", tools_tsv=TOOLS, packages_tsv=PACKAGES)
+    home = h.new_home(tmp_path)
+    os.chmod(str(home), 0o000)
+    try:
+        r = h.run_df(home, ["status", "--json", "--no-network", "--source", str(stage), "--operator-principal",
+                            PERSONS[1]], tmp_path, script=stage / "runtime" / "bin" / "mu2edaq-dotfiles",
+                     env={"SHIM_ID_UID": str(os.getuid() + 1)})
+    finally:
+        os.chmod(str(home), 0o755)
+    assert r.rc == 4 and r.err == "", r
+    doc = json.loads(r.out)
+    _valid(doc)
+    _no_foreign_principals(r)
+    assert doc["home_stat"]["enterable"] is False and doc["home_stat"]["mode"] == "0000"
+    bad = json.loads(r.out)
+    bad["home_stat"]["enterable"] = "no"
+    assert js.validate(bad, js.load(STATUS_SCHEMA)), "enterable is a boolean or null"
+
+
+@need_status
 def test_clean_install(tmp_path, repo):
     home = h.new_home(tmp_path)
     h.clone_into(repo.path, home, "v0.9.0")

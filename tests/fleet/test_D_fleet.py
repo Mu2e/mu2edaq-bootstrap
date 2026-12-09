@@ -202,6 +202,40 @@ def test_missing_homes_with_the_real_staged_status(tmp_path):
     assert "home directory does not exist" not in stderr
 
 
+@pytest.mark.skipif(os.geteuid() == 0, reason="root enters a mode 0000 directory")
+def test_a_home_the_account_cannot_enter_with_the_real_staged_status(tmp_path):
+    """The MC-1 provisioning bug: /home/<acct> root:root 0750, which the account cannot enter (here: owner root
+    through the fleet's stat, mode 0000). The staged status died ("cannot enter", exit 4) and the report said
+    E_TOOL_BROKEN; with this tree's real status the target is collected (status_rc 4, enterable false) and gets
+    E_HOME_NOT_OWNED and E_HOME_NOT_WRITABLE only."""
+    f = make_fleet(tmp_path, w05_accounts={"mu2etem": {"uid": 48100, "owner": "root", "mode": "0000"}})
+    tem = home(f, W05, "mu2etem")
+    try:
+        argv = ["--inventory", f.inventory, "--source", d.REPO, "--exclude-hosts", "g2gateway02", "--out",
+                f.tmp / "out", "--access", "root", "--targets", "mu2etem@mu2e-mc1-worker-05,mu2eshift@mu2e-mc1-worker-05",
+                "--checks", CHECKS]
+        rc, _stdout, stderr = d.run_report(argv, f.env)
+        doc = json.loads((f.tmp / "out" / "report.json").read_text())
+        assert oct(tem.stat().st_mode & 0o777) == "0o0", "the home stayed as it was"
+    finally:
+        os.chmod(str(tem), 0o755)
+        shutil.rmtree(str(f.control), ignore_errors=True)
+    assert rc == 2, stderr
+    assert d.validate(doc, "fleet-report-v1") == []
+    t = targets(doc)["mu2etem@%s" % W05]
+    assert t["collected"] and t["symbol"] == "x", t
+    assert [i["code"] for i in t["issues"]] == ["E_HOME_NOT_OWNED", "E_HOME_NOT_WRITABLE"], t["issues"]
+    assert "cannot even be entered" in t["issues"][1]["detail"]
+    record = json.loads((f.tmp / "out" / "raw" / ("mu2etem@%s.json" % W05)).read_text())
+    assert record["status_rc"] == 4 and record["error"] is None
+    assert d.jsonschema_lite.validate(record["status"], d.schema("status-v1")) == []
+    hs = record["status"]["home_stat"]
+    assert (hs["exists"], hs["enterable"], hs["owner"], hs["owner_ok"], hs["mode"]) == (True, False, "root", False,
+                                                                                       "0000"), hs
+    shift = targets(doc)["mu2eshift@%s" % W05]
+    assert shift["collected"] and "E_TOOL_BROKEN" not in [i["code"] for i in shift["issues"]]
+
+
 def test_vault_unreachable_names_the_reason_per_host(tmp_path):
     """Live baseline: Vault "ok" on mu2e-mgr-01 (the server) and "unreachable" from the other hosts, with nothing to
     tell a firewall from DNS or TLS trust. The network check now records curl's exit status per host

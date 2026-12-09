@@ -71,6 +71,17 @@ Defects of the read-only baseline report (S-09, 2026-12-09).
 - Tests: the fake curl prints `-w`/`--write-out` (`SHIM_CURL_HTTP_CODE`, the URL map's 4th column); status on a
   missing home (sh, dash, bash --posix), the other commands' refusal, the report on the fake fleet with this tree's
   real status, collect.sh's reasons, rules and host records.
+- **A home the account cannot enter** (the MC-1 provisioning bug, `root:root 0750`) is described by `status` too:
+  owner, mode and file system from `stat`, `home_stat.enterable` false (new optional field), only
+  `E_HOME_NOT_OWNED` / `E_HOME_NOT_WRITABLE`, exit 4; the report gives those codes instead of `E_TOOL_BROKEN`.
+  Modes print with 4 digits (`0000` was `0`).
+- **The ssh class follows the home domain** (captain decision 2026-12-09): `mu2egateway*` (host class `gateway`)
+  get ssh class `mc2`, because mu2egateway01 mounts mu2e-mgr-01's `/home`; `mu2edaq-gateway*` keep `gateway`. A
+  host-class rule may carry its own `ssh_class` (render-config checks it); the install smoke test checks the ssh
+  class's expectation rows only (it also took the host class's, which would have failed every mu2egateway
+  install).
+- **Guard:** deploy refuses a home domain whose hosts map to different ssh classes (`E_DOMAIN_MIXED_SSH_CLASS`, no
+  session), and the report flags it (`W_DOMAIN_MIXED_SSH_CLASS`, warn; 50 codes).
 
 ## [0.9.0] - 2026-12-09
 

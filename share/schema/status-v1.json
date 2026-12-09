@@ -33,7 +33,8 @@
         "inode": {"type": ["integer", "null"], "minimum": 0},
         "fs_source": {"type": ["string", "null"], "description": "findmnt SOURCE; 'server:/export' for NFS"},
         "fs_type": {"type": ["string", "null"], "description": "findmnt FSTYPE (nfs, nfs4, xfs, ...)"},
-        "fs_target": {"type": ["string", "null"], "description": "findmnt TARGET (mount point)"}
+        "fs_target": {"type": ["string", "null"], "description": "findmnt TARGET (mount point)"},
+        "enterable": {"type": ["boolean", "null"], "description": "optional (1.6 (report)): the account can enter (search) the home; false: status could only stat the directory itself (owner, mode, inode, file system), everything else in the document is empty and exit_code is 4; null when the home does not exist"}
       }
     },
     "home_id": {

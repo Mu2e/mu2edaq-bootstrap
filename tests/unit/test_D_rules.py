@@ -282,6 +282,31 @@ def test_a_missing_home_gives_only_the_home_code():
         assert aggregate.symbol_of(t) == symbol
 
 
+def test_a_home_the_account_cannot_enter_gives_only_the_home_codes():
+    """The MC-1 provisioning bug (root:root 0750): status describes the home it cannot enter (enterable false, exit
+    4) and the report gives E_HOME_NOT_OWNED and E_HOME_NOT_WRITABLE, never E_TOOL_BROKEN, and nothing derived from
+    the empty rest of the document."""
+    w05 = "mu2e-mc1-worker-05.fnal.gov"
+    doc = nohome("/home/mu2etem")
+    doc["home_stat"] = {"exists": True, "owner": "root", "owner_uid": 0, "owner_ok": False, "mode": "0750",
+                        "writable": False, "inode": 4242, "fs_source": "mu2e-mc1-worker-17.fnal.gov:/nfshome",
+                        "fs_type": "nfs4", "fs_target": "/home", "enterable": False}
+    doc["issues"] = [rules.make_issue("E_HOME_NOT_OWNED", "status's own").to_json()]
+    assert d.validate(doc, "status-v1") == []
+    t = target(doc, account="mu2etem", host=w05, cls="mc1-worker")
+    issues = rules.evaluate(t, ctx())
+    assert [i.code for i in issues] == ["E_HOME_NOT_OWNED", "E_HOME_NOT_WRITABLE"]
+    assert issues[0].detail == "/home/mu2etem is owned by root, not mu2etem"
+    assert issues[1].detail.startswith("/home/mu2etem cannot even be entered by mu2etem (mode 0750, owner root)")
+    t.issues = issues
+    assert aggregate.symbol_of(t) == "x"
+    own = dict(doc, home_stat=dict(doc["home_stat"], owner="mu2etem", owner_uid=48100, owner_ok=True, mode="0000"))
+    assert codes(target(own, account="mu2etem", host=w05, cls="mc1-worker")) == ["E_HOME_NOT_WRITABLE"]
+    enterable = dict(doc, home_stat=dict(doc["home_stat"], enterable=True))
+    found = codes(target(enterable, account="mu2etem", host=w05, cls="mc1-worker"))
+    assert "W_NOT_INSTALLED" in found, "an enterable home is evaluated in full"
+
+
 def test_coverage_issues():
     absent = target(None, absent=True, expected=True, reach="ok")
     issues = rules.evaluate(absent, ctx())

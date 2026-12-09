@@ -11,7 +11,9 @@ the *check* that enables it, a one-line title and the remediation hint. :func:`e
    with an attempt the host's new-connection rate limit refused gets ``I_THROTTLED`` as well (contract 1.6).
    A status whose ``home_stat.exists`` is false (the home does not exist; status exits 4 with its document) gives
    only ``E_HOME_MISSING`` where ``expected_on`` lists the host class, else ``I_NO_HOME``, plus the host facts of
-   step 4: steps 2 and 3 are skipped, as deploy's plan skips the target.
+   step 4; one whose ``home_stat.enterable`` is false (the account cannot enter its home: the MC-1 root:root 0750
+   provisioning bug) gives only ``E_HOME_NOT_OWNED`` / ``E_HOME_NOT_WRITABLE`` and the host facts. Steps 2 and 3
+   are skipped then, as deploy's plan skips or blocks the target.
 2. **Issues the staged status reported** (``issues`` of status/1) are kept, with the table's severity; unknown
    codes are dropped and reported as run warnings.
 3. **Issues derived from the status fields**, so the report does not depend on the status emitting every code.
@@ -314,10 +316,12 @@ def evaluate(t: Target, ctx: EvalContext) -> List[Issue]:
         return _sorted(out)
 
     s = t.status
-    if _dict(s.get("home_stat")).get("exists") is False:
-        # A home that does not exist (status/1 describes it, exit 4; INTERFACES 9.4): E_HOME_MISSING or I_NO_HOME
-        # says it all, as deploy's plan skips the target; nothing else in the document describes a home. Host facts
-        # (Vault health, sessions, the opt-in probes) still apply.
+    home_stat = _dict(s.get("home_stat"))
+    if home_stat.get("exists") is False or home_stat.get("enterable") is False:
+        # A home that does not exist, or that the account cannot enter (status/1 describes it, exit 4; INTERFACES
+        # 9.4): E_HOME_MISSING or I_NO_HOME, or E_HOME_NOT_OWNED / E_HOME_NOT_WRITABLE, says it all, as deploy's
+        # plan skips or blocks the target; nothing else in the document describes the home. Host facts (Vault
+        # health, sessions, the opt-in probes) still apply.
         _derive_home(out, t, s)
         _derive_facts(out, t, ctx)
         return _sorted(out)
@@ -363,7 +367,10 @@ def _derive_home(out: _Issues, t: Target, s: Mapping[str, Any]) -> None:
     if hs.get("owner_ok") is False:
         out.add("E_HOME_NOT_OWNED", "%s is owned by %s, not %s" % (s.get("home") or "home", hs.get("owner") or "?",
                                                                    t.account))
-    if hs.get("writable") is False:
+    if hs.get("enterable") is False:
+        out.add("E_HOME_NOT_WRITABLE", "%s cannot even be entered by %s (mode %s, owner %s): nothing in it was read"
+                % (s.get("home") or "home", t.account, hs.get("mode") or "?", hs.get("owner") or "?"))
+    elif hs.get("writable") is False:
         out.add("E_HOME_NOT_WRITABLE", "%s is not writable by %s" % (s.get("home") or "home", t.account))
     hid = s.get("home_id")
     if isinstance(hid, dict) and hid.get("present") and hid.get("valid") is False:

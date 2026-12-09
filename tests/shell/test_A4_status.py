@@ -142,7 +142,7 @@ def test_status_describes_a_home_that_does_not_exist(tmp_path, shell, how):
     assert doc["home"] == str(home) and doc["account"] == "mu2etest" and doc["host_class"] == "mc2"
     assert doc["home_stat"] == {"exists": False, "owner": None, "owner_uid": None, "owner_ok": None, "mode": None,
                                 "writable": None, "inode": None, "fs_source": None, "fs_type": None,
-                                "fs_target": None}
+                                "fs_target": None, "enterable": None}
     assert doc["home_id"] is None and doc["installed"] is False and doc["version"] is None
     assert doc["integrity"]["status"] == "not-installed" and doc["issues"] == [] and doc["exit_code"] == 4
     assert doc["kerberos"]["k5login"] == {"present": False, "mode": None, "owner_ok": None, "principals_count": 0,
@@ -181,6 +181,67 @@ def test_every_other_command_refuses_a_home_that_does_not_exist(tmp_path, args):
     assert r.rc == 4, r
     assert "home directory does not exist: %s" % home in r.err, r
     assert not os.path.lexists(str(home)) and h.snapshot(parent) == before
+
+
+needs_non_root = pytest.mark.skipif(os.geteuid() == 0, reason="root enters a mode 0000 directory")
+
+
+@needs_non_root
+@pytest.mark.parametrize("shell", h.shells(), ids=[s[0] for s in h.shells()])
+@pytest.mark.parametrize("owned", [True, False], ids=["owned", "root-owned"])
+def test_status_describes_a_home_the_account_cannot_enter(tmp_path, shell, owned):
+    """The MC-1 provisioning bug: /home/<acct> root:root 0750, which the account cannot enter. status used to die
+    ("cannot enter", exit 4, no document) and the report said E_TOOL_BROKEN. Simulated with a mode 0000 home, and
+    for "root-owned" with an account uid (id shim) that is not the owner. status describes it (INTERFACES 9.4):
+    home_stat from stat of the directory itself, writable and enterable false, only the home issues, exit 4;
+    read-only, silent on stderr, text mode too."""
+    stage = h.build_tree(tmp_path / "payload")
+    script = stage / "runtime" / "bin" / "mu2edaq-dotfiles"
+    home = h.new_home(tmp_path, "mu2etem")
+    (home / ".bashrc").write_text("# legacy\n")
+    env = {} if owned else {"SHIM_ID_UID": str(os.getuid() + 4242)}
+    before = h.snapshot(home)
+    os.chmod(str(home), 0o000)
+    try:
+        r = h.run_df(home, ["status", "--json", "--no-network", "--source", str(stage)], tmp_path, script=script,
+                     shell=shell[1], env=env)
+        text = h.run_df(home, ["status", "--source", str(stage)], tmp_path, script=script, shell=shell[1], env=env)
+    finally:
+        os.chmod(str(home), 0o755)
+    assert r.rc == 4 and r.err == "", r
+    doc = json.loads(r.out)
+    _check_shape_nohome(doc)
+    hs = doc["home_stat"]
+    assert (hs["exists"], hs["enterable"], hs["writable"], hs["mode"]) == (True, False, False, "0000"), hs
+    assert hs["owner_ok"] is owned and isinstance(hs["owner_uid"], int) and hs["inode"] == os.stat(str(home)).st_ino
+    assert doc["home"] == str(home) and doc["installed"] is False and doc["exit_code"] == 4
+    assert doc["legacy"]["files"] == [], "nothing in the home was read"
+    want = ["E_HOME_NOT_WRITABLE"] if owned else ["E_HOME_NOT_OWNED", "E_HOME_NOT_WRITABLE"]
+    assert [i["code"] for i in doc["issues"]] == want, doc["issues"]
+    assert "cannot enter the home (mode 0000" in [i for i in doc["issues"] if i["code"] == "E_HOME_NOT_WRITABLE"][0][
+        "detail"]
+    assert text.rc == 4 and text.err == "", text
+    assert "the account cannot enter %s" % home in text.out and "E_HOME_NOT_WRITABLE" in text.out, text
+    assert h.snapshot(home) == before, "status changed the home"
+
+
+@needs_non_root
+@pytest.mark.parametrize("args", [
+    ["install", "--json", "--no-packages", "--yes"], ["update", "--json"], ["repair", "--yes", "--json"],
+    ["rollback", "--yes", "--json"], ["uninstall", "--yes", "--json"], ["verify", "--json"], ["diff"], ["disable"],
+    ["doctor", "--json"],
+], ids=lambda a: "-".join(a).replace("--", ""))
+def test_every_other_command_refuses_a_home_it_cannot_enter(tmp_path, args):
+    stage = h.build_tree(tmp_path / "payload")
+    home = h.new_home(tmp_path, "mu2etem")
+    before = h.snapshot(home)
+    os.chmod(str(home), 0o000)
+    try:
+        r = h.run_df(home, args, tmp_path, script=stage / "runtime" / "bin" / "mu2edaq-dotfiles")
+    finally:
+        os.chmod(str(home), 0o755)
+    assert r.rc == 4 and "cannot enter %s" % home in r.err, r
+    assert h.snapshot(home) == before
 
 
 def test_status_of_an_installed_home_is_read_only(tmp_path, a4repo):

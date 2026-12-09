@@ -509,8 +509,8 @@ tool's version.
 
 A verification that fails for an environment reason (timeout, no gpg, clone, pinned list, tag or commit) is
 **4**; only a trust failure is **6** (1.4, OD-4). Per command (A4 §2.1, §2.4 and the `--help` texts): `status` exits 0 without warn/error issues, 1 with them, 2 usage, 4 when the home is
-unusable (a home that does not exist still gets its §9.4 document on stdout, with exit 4; every other command
-refuses a missing home with exit 4 and creates nothing; 1.6 (report)); `verify` 0 clean, 1 drift, 4 not installed; `install --on-drift abort` with drift exits 1 with
+unusable (a home that does not exist, or that the account cannot enter, still gets its §9.4 document on stdout,
+with exit 4; every other command refuses such a home with exit 4 and creates nothing; 1.6 (report)); `verify` 0 clean, 1 drift, 4 not installed; `install --on-drift abort` with drift exits 1 with
 `aborted:"drift"` and changes nothing; a downgrade without `--allow-downgrade` is 4 (use `rollback`); an unsigned
 dev install into the real `$HOME` without `--yes` is **2** (usage); `repair` exits 5 when it must re-clone and
 cannot.
@@ -714,6 +714,15 @@ locally.
   unusable, §8). Nothing is created and nothing is printed on stderr. The report turns it into `E_HOME_MISSING`
   where `config/accounts.yaml` expects the account on the host class, else `I_NO_HOME`, and derives nothing else
   from that document, as deploy's plan skips the target (`skipped` `E_HOME_MISSING` / `absent` `I_NO_HOME`).
+- **A home the account cannot enter** (a directory `cd` refuses: the MC-1 provisioning bug, `root:root 0750`; 1.6
+  (report)) is described the same way, except that `home_stat` comes from `stat` and `findmnt` of the directory
+  itself (owner, owner_uid, owner_ok, mode, inode and file system, as far as the parent directory allows),
+  `writable` is `false` and the optional **`home_stat.enterable`** is `false` (`true` for every usable home, `null`
+  for a missing one), and `issues` holds only the home codes `E_HOME_NOT_OWNED` (when another uid owns it) and
+  `E_HOME_NOT_WRITABLE` ("cannot enter"). `exit_code` is **4**. The report gives such a target only those codes
+  (never `E_TOOL_BROKEN`), as deploy's plan blocks it. A home that the account can enter keeps the full document
+  (an enterable root-owned home: `E_HOME_NOT_OWNED` with the rest, exit 1). Modes are printed with 4 digits
+  (`0000`, not `0`).
 - `safe_mode.reason` is the first matching switch of §3 that can be seen from outside a login: `env`, `file`,
   `host-file`, `no-runtime` (`cmdline` and `no-bashrc` are never reported).
 - Status is read-only (it writes, locks and creates nothing in the home), prints nothing but the document on
@@ -1624,6 +1633,17 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
     `SHIM_CURL_HTTP_CODE` or the URL map's 4th column).
   - Not part of the contract text: DESIGN A.2/C.4/C.7 and OPERATIONS 1.3/1.5/1.6 record that MC-1 homes are
     NFS-shared and that mu2egateway01 and mu2e-trk-01 are in the mgr-01 NFS domain.
+  - §9.4: **a home the account cannot enter** (MC-1 provisioning bug, `root:root 0750`) is described as well:
+    `home_stat` from `stat`/`findmnt` of the directory, the new optional `home_stat.enterable` (`false`; `true` for
+    a usable home, `null` for a missing one; `status-v1.json`), only `E_HOME_NOT_OWNED`/`E_HOME_NOT_WRITABLE`, exit
+    4; the report gives only those codes. Modes are printed with 4 digits (`0000`).
+  - §13, §17.1 (captain decision 2026-12-09): **the ssh class follows the home domain**; a host-class rule may
+    carry its own `ssh_class` (`mu2egateway*`: class `gateway`, ssh class `mc2`; `mu2edaq-gateway*` keeps
+    `gateway`); `df_host_class` with a class prefers that class's row matching the host; the install smoke test
+    checks the expectation rows of the ssh class only.
+  - §14.4, §14.5: deploy refuses a home domain whose member hosts map to more than one ssh class (deploy-local
+    `E_DOMAIN_MIXED_SSH_CLASS`, no session) and the report flags it with the new warn code
+    `W_DOMAIN_MIXED_SSH_CLASS` (fleet-only; 50 codes, DESIGN C.2 and both schemas).
 
 ## 17. Open decisions
 
