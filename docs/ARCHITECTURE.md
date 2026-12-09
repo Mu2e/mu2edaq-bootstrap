@@ -77,7 +77,7 @@ flowchart LR
 | ssh fragments | `ssh/config.d/NN-*.conf` | ssh_config | concatenated per ssh class into the release's `ssh/config` |
 | Fleet core | `src/mu2edaq_bootstrap/{settings,inventory,accounts,selectors,versions,sshcmd,classify,payload,executor,access}.py` | Python | settings, inventory, selection, ssh, payload framing, bounded parallel execution |
 | Deploy | `src/mu2edaq_bootstrap/{deploy,discovery,domains,journal,printer}.py`, `share/remote/*.sh` | Python, POSIX sh | plan, discovery, home domains, per-domain install, journal, rollback, print mode |
-| Report | `src/mu2edaq_bootstrap/report/*`, `share/report/*`, `share/schema/*.json` | Python, POSIX sh | read-only collection, 48 issue rules, domains, matrix, text/JSON/HTML |
+| Report | `src/mu2edaq_bootstrap/report/*`, `share/report/*`, `share/schema/*.json` | Python, POSIX sh | read-only collection, 49 issue rules, domains, matrix, text/JSON/HTML |
 
 ## Startup phases
 
@@ -154,13 +154,15 @@ flowchart TD
 Each session is `ssh -F <run>/ssh_config [-J jump_user@jump] login@host 'exec /bin/sh -s'` with a payload
 base64-encoded in one here-document (all or nothing, even when a legacy rc file eats stdin), framed output per
 account, reserved per-account codes 100-105. Root mode runs each account through
-`runuser -u <acct> -- env -i ... /bin/sh <script>` and reads no rc file. `--print-commands` writes each round to
+`runuser -u <acct> -- env -i ... /bin/sh <script>` and reads no rc file; the root sessions of one step that go to one
+host are one session for all their accounts (contract 1.6), and `config/fleet.yaml` puts root first on mgr and
+mc1-worker, so a 21-account host costs one connection per step. `--print-commands` writes each round to
 `commands.sh` for the operator to run; `ingest` replays the recorded rounds through the same logic.
 
 ### Report (`mu2edaq-dotfiles-report`, DESIGN C.2)
 
 Staged `status --json --source <payload tree> --no-network` per account (read-only, schema
-`share/schema/status-v1.json`) → raw records (`report-raw/1`) → 48 rules (`report/rules.py`) → domains, matrix,
+`share/schema/status-v1.json`) → raw records (`report-raw/1`) → 49 rules (`report/rules.py`) → domains, matrix,
 `--compare` → `report.{json,txt,html}`, all redacted (no person principal, e-mail or secret value).
 
 ### Update at login (DESIGN B.9, B.10)
@@ -178,6 +180,14 @@ interactive login shows the notice or the `[y/N]` prompt (15 s); `y` runs the **
   session per NFS home), plus the total (`parallel`, 12). The scheduler takes all of a task's semaphores without
   blocking, or none, and only then starts a **daemon worker thread** for it, so no cap is ever exceeded, there is
   no deadlock on a partial acquisition, and a task blocked on one busy host does not hold up others.
+- **Pacing** (contract 1.6, independent of the caps). One `executor.Pacer` per tool run keeps a sliding window of
+  connection starts per target host: a task for host H starts only while H had fewer than `connect_rate_per_host`
+  (3) starts in the last `connect_rate_window_s` (60 s), over every round and retry; a held task waits in H's queue
+  while other hosts proceed. mu2e-mgr-01 refuses every new connection from the shared gateway for about a minute
+  after a burst, so a refusal from a host that accepted a connection earlier in the run is `throttled`: the
+  scheduler re-queues the task after `throttle_backoff_s` (65 s), at most `throttle_retries` (2) times, then
+  reports reach `throttled`. The pacer's clock is injected (tests run the windows fast). `commands.sh` applies the
+  same window in whole seconds through files under `runs/<id>/rate/`.
 - **Workers** each run one `ssh` subprocess in its own session (`start_new_session`), so a terminal Ctrl-C reaches
   only the tool; on timeout or interrupt the whole process group is killed. `Interrupted` carries the results so
   far; deploy journals them and exits 4.

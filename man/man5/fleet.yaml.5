@@ -45,14 +45,51 @@ example
 .BR "g2gateway01.fnal.gov: mu2edaq" .
 .TP
 .B access_order
-Host class to ordered access modes; root fallback only after
-.BR auth_denied .
+Host class to ordered access modes; the next mode only after
+.B auth_denied
+(or, on the root path, the reserved payload codes 103 and 104), never after a
+timeout, a refusal, a dead jump host or a throttled session.
+The repository's file orders
+.B [root, login]
+for
+.B mgr
+and
+.B mc1\-worker
+(user decision 2026-12-09) and
+.B [login]
+for the other classes.
+Root first keeps a multi-account host to one ssh connection per step: one
+root session runs every account through
+.BR runuser ,
+each account's files written as that account.
+mu2e-mgr-01 throttles new connections from the shared gateway, so one login per
+account (21 on mgr-01) both waits for the pacing and spends the budget every
+other user of the gateway shares.
+Login stays second, for a host that denies root.
 .TP
 .BR limits.total ", " limits.per_jump ", " limits.per_host ", " limits.per_domain
 Concurrency (12, 4, 2, 1);
 .B per_jump
 at most 8 (gateway
 .BR MaxStartups ).
+.TP
+.BR limits.connect_rate_per_host ", " limits.connect_rate_window_s
+Pacing of new ssh connections per target host (3 per 60 s; 0 turns pacing
+off): a session starts only while its host had fewer than
+.B connect_rate_per_host
+starts in the last
+.B connect_rate_window_s
+seconds, counting the whole run and retries.
+Independent of the concurrency caps.
+.TP
+.BR limits.throttle_backoff_s ", " limits.throttle_retries
+A session refused by a host that accepted a connection earlier in the run is
+throttled (the host's new-connection rate limit) and tried again after
+.B throttle_backoff_s
+seconds (65), at most
+.B throttle_retries
+times (2); then its target is unreachable.
+Never a reason for the next access mode.
 .TP
 .BR timeouts.connect ", " timeouts.probe ", " timeouts.install ", " timeouts.verify
 Seconds (15, 60, 900, 60).
@@ -94,10 +131,18 @@ not in the shared file.
 .SH EXAMPLES
 .EX
 access_order:
-  mgr: [login, root]
-  mc1\-worker: [login, root]
+  mgr: [root, login]
+  mc1\-worker: [root, login]
   mc2: [login]
-limits: {total: 12, per_jump: 4, per_host: 2, per_domain: 1}
+limits:
+  total: 12
+  per_jump: 4
+  per_host: 2
+  per_domain: 1
+  connect_rate_per_host: 3
+  connect_rate_window_s: 60
+  throttle_backoff_s: 65
+  throttle_retries: 2
 report:
   checks: [all, keytab\-kinit]
   fail_on: error

@@ -282,19 +282,89 @@ Show a run's plan, progress and outcome
 .RB ( \-\-json :
 .BR mu2edaq-bootstrap/show-run/1 ).
 .SS Access
-Root fallback happens only after
-.B auth_denied
-(or the reserved payload codes 103 and 104 on the root path), never after a
-timeout or a dead jump
-host.
 The per-class order comes from
-.B access_order
-(for example
-.B mgr: [login, root]
+.BR access_order :
+.B mgr: [root, login]
 and
-.BR "mc1\-worker: [login, root]" ;
+.BR "mc1\-worker: [root, login]"
+(user decision 2026-12-09),
 .B [login]
-for the other classes).
+for the other classes.
+The next mode is tried only after
+.B auth_denied
+(or, on the root path, the reserved payload codes 103 no
+.B runuser
+and 104 not uid 0), never after a timeout, a refusal, a dead jump host or a
+throttled session.
+.PP
+In root mode the sessions of one step that go to the same host share
+.B one
+ssh connection: root runs the account script for each account in turn
+through
+.BR "runuser \-u" " ACCOUNT " "\-\- env \-i" ,
+so every file the script writes is owned by that account, and no rc file is
+read.
+Discovery, pre-state, install, verify and the other steps therefore cost one
+connection per host and step, whatever the number of accounts; in login mode
+they cost one per account.
+That is why root comes first on the classes with many accounts: mu2e-mgr-01
+throttles new ssh connections from the shared gateway (see
+.BR "Connection pacing" ).
+Login stays the fallback for a host that denies root.
+.B \-\-access root
+forces the root path for the whole selection,
+.B \-\-access login
+the login path.
+.SS Connection pacing
+A host may rate-limit
+.I new
+ssh connections per source address.
+mu2e-mgr-01 does: on 2026-12-09 about four new connections within seconds
+(a discovery probe and three account sessions, through mu2egateway01) made it
+refuse every new connection from the gateway for 50 to 60 s.
+The source it throttles is the shared gateway, so such a burst blocks every
+user's new connections into the host for that time.
+.PP
+Every run therefore paces new connections per target host: a session to a
+host starts only while that host had fewer than
+.B connect_rate_per_host
+(default 3) starts in the last
+.B connect_rate_window_s
+(default 60) seconds, counting every round of the run (the discovery probe
+included) and every retry.
+A held session waits in its host's queue; sessions for other hosts start as
+the concurrency caps allow.
+In print mode
+.B commands.sh
+applies the same window in whole seconds
+.RB ( <run>/rate/<host> ).
+.PP
+A session that ssh reports as refused (or, through a jump host's
+ControlMaster, as a dead forward) on a host that accepted a connection
+earlier in the run (or while another session to it was running) is
+.BR throttled ,
+not refused: it goes back to the queue after
+.B throttle_backoff_s
+(default 65) seconds, at most
+.B throttle_retries
+(default 2) times; then the target is blocked
+.B E_UNREACHABLE
+with the reach
+.BR throttled .
+A host that refuses from its first connection is refused at once.
+Throttling never triggers the root fallback.
+The journal's
+.B session
+records carry
+.B throttled
+(the attempts the limit refused) and
+.B throttles
+(each retried attempt with its backoff); the
+.B end
+record and the summary count the throttled sessions.
+With pacing, a login-mode step on a host with many accounts takes about
+.I accounts
+/ 3 minutes; root mode takes one connection.
 .SS Home domains
 Targets of one account whose home is the same directory form one domain; one
 install on the
@@ -446,6 +516,22 @@ Sessions through one jump host (default 4, at most 8).
 .TP
 .BI \-\-per\-host " N"
 Sessions to one host (default 2).
+.TP
+.BI \-\-connect\-rate\-per\-host " N"
+New ssh connections to one host per
+.B \-\-connect\-rate\-window\-s
+(default 3; 0 turns pacing off).
+See
+.BR "Connection pacing" .
+.TP
+.BI \-\-connect\-rate\-window\-s " S"
+The pacing window in seconds (default 60).
+.TP
+.BI \-\-throttle\-backoff\-s " S"
+Seconds a throttled session waits before it is tried again (default 65).
+.TP
+.BI \-\-throttle\-retries " N"
+Retries of a throttled session before its target is blocked (default 2).
 .SS Run control
 .TP
 .B \-\-yes
@@ -582,6 +668,23 @@ YAML
 .BR _PER_HOST ,
 .BR _PER_DOMAIN .
 .TP
+.BR connect_rate_per_host ", " connect_rate_window_s ", " throttle_backoff_s ", " throttle_retries
+YAML
+.BR limits.connect_rate_per_host
+(3),
+.BR limits.connect_rate_window_s
+(60),
+.BR limits.throttle_backoff_s
+(65),
+.BR limits.throttle_retries
+(2);
+.BR MU2EDAQ_DOTFILES_CONNECT_RATE_PER_HOST ,
+.BR _CONNECT_RATE_WINDOW_S ,
+.BR _THROTTLE_BACKOFF_S ,
+.BR _THROTTLE_RETRIES .
+See
+.BR "Connection pacing" .
+.TP
 .BR connect_timeout ", " probe_timeout ", " install_timeout ", " verify_timeout
 YAML
 .BR timeouts.connect ,
@@ -686,7 +789,18 @@ and with the bundle transport the bundle tree.
 One directory per round:
 .B tasks.json
 and
-.BR out/<i>.{stdout,stderr,rc,secs,timedout} .
+.BR out/<i>.{stdout,stderr,rc,secs,timedout,throttled}
+.RB ( throttled :
+.RI \(dq N " " FINAL \(dq,
+the attempts a host's rate limit refused, and 1 when the last one was among
+them).
+.TP
+.B rate/<host>
+Print mode: the start times (epoch seconds) of the run's sessions to the
+host, for the pacing window of
+.BR commands.sh ;
+.B rate/<host>.ok
+marks a host that accepted a session.
 .TP
 .BR commands.sh ", " result.json ", " canary.json
 Print-mode commands; the result
@@ -813,6 +927,17 @@ bin/mu2edaq-dotfiles-deploy install \-\-dry\-run \-\-wave W1 \e
     \-\-hosts \(aqmu2e\-mc1\-worker\-{02..16}\(aq \-\-all\-accounts
 bin/mu2edaq-dotfiles-deploy install \-\-wave W1 \-\-version v0.9.0 \e
     \-\-hosts \(aqmu2e\-mc1\-worker\-{02..16}\(aq \-\-all\-accounts
+.EE
+.PP
+Every account of mu2e-mgr-01 in one session per step (root first is the
+default for the mgr class; shown explicitly), and a login-mode verify paced
+more slowly than the default:
+.PP
+.EX
+bin/mu2edaq-dotfiles-deploy install \-\-access root \-\-hosts mu2e\-mgr\-01 \e
+    \-\-all\-accounts \-\-version v0.9.1
+bin/mu2edaq-dotfiles-deploy verify \-\-access login \-\-hosts mu2e\-mgr\-01 \e
+    \-\-all\-accounts \-\-connect\-rate\-per\-host 2 \-\-connect\-rate\-window\-s 90
 .EE
 .PP
 Print mode, from a host without direct ssh to the targets:

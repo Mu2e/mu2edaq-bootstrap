@@ -4,9 +4,10 @@ This file defines the boundaries between the components and the parallel work st
 When `docs/DESIGN.md` and this file disagree, **this file wins**. Change it only through the merge captain,
 and update every consumer named in the affected section in the same change.
 
-Contract version: **1.5** (the 0.9.x/1.x series; 1.1, 1.2 and 1.3 fold in the Phase-1 and Phase-2 hand-offs, 1.4 the
+Contract version: **1.6** (the 0.9.x/1.x series; 1.1, 1.2 and 1.3 fold in the Phase-1 and Phase-2 hand-offs, 1.4 the
 fixes of the adversarial review and of OD-3, OD-4, OD-9 and OD-14 (stream R-FIX), 1.5 the release preparation of
-v0.9.0 (man pages in the release), see §16; decisions still open are in §17). "Stub API 1" (§3) stays frozen for
+v0.9.0 (man pages in the release), 1.6 the fix of the first live run (connection pacing, throttled retries, root
+first on mgr and mc1-worker), see §16; decisions still open are in §17). "Stub API 1" (§3) stays frozen for
 the whole 1.x major series.
 
 ---------------------------------------------------------------------------------------------------------
@@ -699,7 +700,7 @@ There is **one issue per code**: the details of a repeated code are joined with 
 (A4 R14). The status command derives its own issues with the rules it shares with the report (DESIGN C.2), so the
 local command and the report agree, apart from A4's deliberate differences (§17 OD-11); the codes that need the
 fleet view (`E_UNREACHABLE E_AUTH_DENIED E_HOME_MISSING E_TAG_MISMATCH W_KEYTAB_KINIT_FAILED I_ACCOUNT_ABSENT
-I_NO_HOME I_ROOT_PATH_USED I_SHARED_HOME I_ACTIVE_SESSIONS`) are never emitted locally.
+I_NO_HOME I_ROOT_PATH_USED I_SHARED_HOME I_ACTIVE_SESSIONS I_THROTTLED`) are never emitted locally.
 - `exit_code` is the status command's own exit status (§8).
 - `safe_mode.reason` is the first matching switch of §3 that can be seen from outside a login: `env`, `file`,
   `host-file`, `no-runtime` (`cmdline` and `no-bashrc` are never reported).
@@ -1089,6 +1090,10 @@ def parse_output(stdout: str, nonce: str) -> Dict[str, "AccountResult"]    # per
 # executor.py
 @dataclass class Limits: total: int = 12; per_jump: int = 4; per_host: int = 2; per_domain: int = 1
 def run_tasks(tasks: Sequence["Task"], limits: Limits, timeout: float) -> List["TaskResult"]
+# 1.6 (additive): run_tasks(..., *, pacer=None, on_hold=None, on_throttle=None); Task.domains: Tuple[str, ...]
+@dataclass class Pacing: rate: int = 3; window: float = 60.0; backoff: float = 65.0; retries: int = 2   # from_settings
+class Pacer: Pacer(pacing, clock=time.monotonic)   # one per tool run: per-host windows, hosts that accepted
+THROTTLED = "throttled"   # TaskResult.reach after the retries; TaskResult.throttles (retried attempts), .throttled
 # access.py
 def access_order(host: Host, settings) -> Tuple[str,...]                   # ("login","root") etc.
 ```
@@ -1181,7 +1186,7 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   `runs_dir`, override it) and gives each target the transport its install used (the source run's `tasks.json`);
   an explicit `--transport git|bundle` wins. An install step journaled with `E_OUTCOME_UNKNOWN` is undone too.
 - **Sessions (1.4):** a session that ended without a frame counts as never started (`blocked`) only for reach
-  `auth_denied dns refused unreachable jump_down` or a connect/banner timeout; a local timeout or an ssh error after
+  `auth_denied dns refused unreachable jump_down` (1.6: and `throttled`) or a connect/banner timeout; a local timeout or an ssh error after
   the payload was sent may have run the account script: `failed`, for install, uninstall and rollback with
   `E_OUTCOME_UNKNOWN`. The remote limit is `account_timeout = kind_timeout - (10 + 2 x connect_timeout + 30)`, at
   least 10 s, so it fires before the local one. An account that `config/accounts.yaml` expects on the host's class is
@@ -1189,8 +1194,33 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   (blocked `E_UNREACHABLE` otherwise). `--print-commands`: `commands.sh` holds every session to the total cap with
   round-wide slot directories. An error that ends the tool (a run directory that cannot be created or read, any
   internal error) is exit 3 (`E_PRECONDITION`, `E_INTERNAL`), never 1.
-- **Settings:** B's `FLEET_DEFAULTS` plus the deploy-only `checkout` (release source checkout, default this
-  repository), `runs_dir` (default `<repo>/runs`, git-ignored), `lock_retries` (3) and `lock_retry_delay` (15 s);
+- **Connections (1.6):** both tools pace new ssh connections per target host and retry throttled sessions; the
+  rules are the same in deploy and the report:
+  - **pacing:** a session to host H starts only while H had fewer than `connect_rate_per_host` (default 3) session
+    starts in the last `connect_rate_window_s` (default 60) seconds. The window spans every round of the run
+    (discovery probe included) and counts every attempt, retries included; it is independent of the concurrency
+    caps, and holds back only H's queue. 0 turns pacing off. `--print-commands`: `commands.sh` applies the same
+    window in whole seconds (`<run>/rate/<host>`, all rounds of the run);
+  - **throttled:** a session that `classify` calls `refused` or `jump_down` is `throttled` when H accepted a
+    connection (reach `ok` or `auth_denied`) earlier in the run, or when another session to H that started within
+    the window is still running and then proves acceptance (the decision waits for it). A throttled session is
+    queued again after `throttle_backoff_s` (default 65), at most `throttle_retries` (default 2) times; then its
+    reach is `throttled` (`executor.THROTTLED`, a deploy `blocked` `E_UNREACHABLE`). A host that refuses from its
+    first connection stays `refused`, without a retry. `throttled` is never `auth_denied`: no access fallback.
+    `commands.sh` retries an ssh exit 255 whose stderr reads as a refusal on a host that accepted a session in an
+    earlier round or in this one, and writes `out/<i>.throttled` (`N FINAL`);
+  - **record:** journal `session` records carry `throttled` (attempts the limit refused) and, in direct mode,
+    `throttles` (`[{reach rc secs stderr backoff}]`, the retried attempts); `end` carries `throttled` (sessions with
+    a throttled attempt); `result.json` adds `summary.throttled_sessions` when non-zero;
+  - **root sessions per host:** root-mode items of one round that go to the same host with the same payload (kind,
+    arguments, tree, remote command) run as **one** session for all their accounts (`runuser` per account, each
+    account's files written by that account; key `<step>:<n>:root:<host>[<accounts>]`, `meta.targets`, `domains`
+    for the `per_domain` cap; session timeout = per-kind timeout x accounts, `account_timeout` per account).
+    `access_order` in `config/fleet.yaml` is `[root, login]` for `mgr` and `mc1-worker` (17.1, 2026-12-09).
+- **Settings:** B's `FLEET_DEFAULTS` (1.6 adds `connect_rate_per_host` 3, `connect_rate_window_s` 60,
+  `throttle_backoff_s` 65, `throttle_retries` 2: YAML `limits.*`, environment `MU2EDAQ_DOTFILES_{CONNECT_RATE_PER_HOST,
+  CONNECT_RATE_WINDOW_S,THROTTLE_BACKOFF_S,THROTTLE_RETRIES}`, options of the same names on both tools) plus the
+  deploy-only `checkout` (release source checkout, default this repository), `runs_dir` (default `<repo>/runs`, git-ignored), `lock_retries` (3) and `lock_retry_delay` (15 s);
   environment `MU2EDAQ_DOTFILES_{CHECKOUT,RUNS_DIR,LOCK_RETRIES,LOCK_RETRY_DELAY}`. They are kept out of the shared
   `config/fleet.yaml` (§17 OD-10). `meta.json` stores a snapshot of every setting, so `--resume`, `ingest` and
   `rollback` act with the settings of the original run.
@@ -1248,6 +1278,11 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   `/bin/sh "$MU2EDAQ_PAYLOAD_TREE/runtime/bin/mu2edaq-dotfiles" status --json --source "$MU2EDAQ_PAYLOAD_TREE"
   --no-network [--operator-principal P]`. The Vault probe uses only the staged tree's `generated/config.sh`
   address.
+- **Connections (1.6):** pacing and throttled retries as in 14.4. Each throttled attempt is an `attempts[]` entry
+  with reach `throttled`, and gives the info code `I_THROTTLED` (fleet-only, `core`); a target whose attempts were
+  all throttled has reach `throttled` and `E_UNREACHABLE`; a run warning counts the throttled sessions. Root mode
+  is one session per host for every pending account; a root path that answers with the reserved 103/104 moves the
+  accounts to the next mode, as `auth_denied` does. `--local` sessions are not paced.
 - **Domains and caps (1.4):** home domains come from deploy's `domains.build_domains` (OD-9; ids keep the report's
   form `marker:<uuid>`, `nfs|local:<owner>:<inode>`, `unknown:<target>`); a session to a host that is a jump host of
   the selection counts against its `per_jump` cap; an account expected on the host's class is collected through its
@@ -1260,7 +1295,7 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   load, so old raw data gets new rules): `schema key ("<account>@<fqdn>") host{fqdn short class groups jump
   jump_user} account kind expected attempts[{mode login reach rc secs}] reach absent payload_rc error facts{}
   status (the status/1 document or null) status_rc stderr collected_at collector{via (ssh|local|file), mode
-  (login|root), run}`. `reach` is one of B's `REACH` values or `skipped`.
+  (login|root), run}`. `reach` is one of B's `REACH` values, `throttled` (1.6) or `skipped`.
 - **Run file** `mu2edaq-dotfiles/report-run/1` (`raw/_run.json`): `schema id started_at finished_at mode
   (fleet|local|from-dir) tool tool_version collector_host checks fail_on access source from_dir compare interrupted
   warnings repo{url latest releases error} inventory{source sha256 hosts overrides warnings}`.
@@ -1284,7 +1319,11 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   - Behaviour is controlled by `SHIM_<NAME>_RC`, `SHIM_<NAME>_STDOUT_FILE`, `SHIM_<NAME>_STDERR_FILE`,
     `SHIM_<NAME>_SLEEP` and `SHIM_<NAME>_PASSTHROUGH=1`; also `SHIM_RECORD_ENV`, `SHIM_KRB5_ROOT` (relocates
     `/tmp/krb5cc*`), `SHIM_ID_UID`/`SHIM_ID_USER`. A 13th shim, `stat`, emulates GNU `stat` on fake-fleet hosts.
-  - `ssh`/`getent`/`findmnt` read the fake fleet topology from `$FAKE_FLEET` (YAML). Known limit (C-5, D-7): a
+  - `ssh`/`getent`/`findmnt` read the fake fleet topology from `$FAKE_FLEET` (YAML). Since 1.6 a host may carry
+    `rate_limit: {count, window, style}`: the fake ssh refuses a connection when `count` connections from the same
+    source (the previous hop, or the client) arrived within `window` seconds, every attempt counted, with OpenSSH's
+    messages (`style: channel`, or `mux` for the dead forward seen through a ControlMaster), and logs
+    `result: throttled`. Known limit (C-5, D-7): a
     login-mode payload runs its account scripts under `env -i … PATH=/usr/bin:/bin`, which drops `FAKE_FLEET_*` and
     the fakes; C works around it with `tests/fixtures/C/bin/env` first on `MU2EDAQ_PAYLOAD_PATH`.
 - **pytest markers:**
@@ -1471,6 +1510,29 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
     key-expiry note stays a note: no C.2 code, and an expired key that is still pinned stays a trust rejection
     (captain's decision, DESIGN B.15) [BS-005].
 
+- **1.6 (2026-12-09, fix of the first live run: connection pacing, throttled retries, root first).** Branch
+  `fix/connection-pacing`. The first live `mu2edaq-dotfiles-report --hosts mu2e-mgr-01` (21 accounts, login mode,
+  through mu2egateway01 with a ControlMaster) opened a probe and three account sessions within seconds; mgr-01's
+  per-source new-connection rate limit then refused every connection from the shared gateway for 50-60 s, and 16
+  accounts were reported `E_UNREACHABLE` ("refused"), exit 3. DESIGN C.2 changed with it (one code).
+  - §14.2: executor `Pacing`, `Pacer`, `THROTTLED`, `run_tasks(..., pacer, on_hold, on_throttle)`,
+    `TaskResult.throttles/.throttled/.raw_reach`, `Task.domains`; `classify.REACH` is unchanged (`classify` never
+    returns `throttled`).
+  - §14.4: pacing of new connections per target host (`connect_rate_per_host` 3 per `connect_rate_window_s` 60 s,
+    across rounds and retries, independent of the caps); throttle classification (refused or jump_down after an
+    accepted connection, or next to a session that proves acceptance) with `throttle_backoff_s` 65 and
+    `throttle_retries` 2, then reach `throttled` (`blocked` `E_UNREACHABLE`), never a root fallback; the same in
+    `commands.sh` (`rate/<host>`, `out/<i>.throttled`); journal `session.throttled/.throttles`, `end.throttled`,
+    `summary.throttled_sessions`; root-mode sessions of one step and host share one session for all accounts.
+  - §14.5: throttled attempts and reach `throttled` in raw records and `fleet-report-v1.json`, the info code
+    `I_THROTTLED` (49 codes; `status-v1.json` lists it as a fleet-only code), the run warning, root path 103/104
+    falls back to the next mode; §9.4 lists `I_THROTTLED` with the fleet-only codes.
+  - Settings `connect_rate_per_host`, `connect_rate_window_s`, `throttle_backoff_s`, `throttle_retries`
+    (`FLEET_DEFAULTS`, YAML `limits.*`, `MU2EDAQ_DOTFILES_*`, options on both tools; no login knob collides).
+  - User decision (17.1, 2026-12-09): `access_order` `[root, login]` for `mgr` and `mc1-worker`.
+  - Test harness (§15): the fake fleet's per-host `rate_limit: {count, window, style: channel|mux}`; fleet test
+    fixtures turn pacing off (`MU2EDAQ_DOTFILES_CONNECT_RATE_PER_HOST=0`) unless a test asks for it.
+
 ## 17. Open decisions
 
 Items the hand-offs left for the captain or the user, or on which two hand-offs disagree. Each has the behaviour
@@ -1649,3 +1711,14 @@ The owner of the remaining work is shown in brackets.
 | OD-14 | Default: A1's rule (the `.profile` flag); A3's documentation follows | done in 1.4 (A3 hand-off and helper; F for the user docs) |
 | OD-15 | Done: gate G1 is reset to pending and stream G1 is done; the G2/I/J/M scopes are confirmed as DESIGN C.3; the tracker artifact is published | none |
 | OD-16 | **User decision at the G3 canary pause** (D22/D23, including the shared-cache purge in VNC xterms) | — |
+
+**User decision (2026-12-09): root mode for reports and installs on mgr and mc1-worker.** `config/fleet.yaml`
+`access_order` is `[root, login]` for the `mgr` and `mc1-worker` classes (the other classes keep `[login]`). Root
+first keeps a multi-account host to one ssh connection per step: one root session runs every selected account
+through `runuser` (each account's files are written by that account; no rc file is read), for the report and for
+deploy's discovery, pre-state, install and verify. This matters because mu2e-mgr-01 throttles new ssh connections
+from the shared gateway (contract 1.6): one login per account (21 on mgr-01) costs minutes of pacing and spends a
+budget every user of the gateway shares. Login stays the fallback, tried only when root is denied (`auth_denied`,
+or the reserved 103/104 on the root path), so a host that refuses root to an operator still works through the
+accounts' own `~/.k5login`; the fallback rule itself is unchanged (never after a timeout, a refusal, a dead jump or
+a throttled session). Supersedes the captain's earlier "do not change the default access order". [done in 1.6]

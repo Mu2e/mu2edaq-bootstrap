@@ -43,11 +43,17 @@ without
 and
 .BR share/schema ;
 regular files only, deterministic gzip tar, at most 32 MiB), plans the
-sessions (probe
-session, login, root after
+sessions (the classes' access order: root, one session for every account of a
+host, or a probe session and one login per account; the next mode only after
 .BR auth_denied ),
 runs them through
-.BR executor ,
+.B executor
+with one
+.B Pacer
+for the run (throttled attempts become
+.B Attempt
+records with reach
+.BR throttled ),
 and parses the account script's frames
 .RB ( parse_body ).
 .TP
@@ -65,7 +71,7 @@ and the run file
 .TP
 .B rules
 .B RULES
-maps each of the 48 codes of DESIGN C.2 to a
+maps each of the 49 codes of DESIGN C.2 to a
 .B Rule
 with a fixed severity
 .RB ( E_

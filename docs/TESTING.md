@@ -36,6 +36,14 @@ doctor's notes, the tail, the session's fork and time cost), `tests/fleet/test_R
 rule, the print-mode total cap) and `tests/integration/test_R_measure_rig.py`. Tests that need `/proc` or GNU
 `timeout(1)` (terminal sessions, hung-KCM bounds, pid counts) run only in the EL images.
 
+The connection fix (contract 1.6) adds `tests/unit/test_P_pacing.py` (the executor's per-host window and throttle
+retries with a fast injected clock and rate-limited fake hosts), `tests/unit/test_P_commands.py` (the same in
+`commands.sh`), `tests/unit/test_P_root_batch.py` (container, root: one `runuser` session writes each account's
+files as that account) and `tests/fleet/test_P_pacing_fleet.py` (21 accounts on a rate-limited mu2e-mgr-01: report
+and deploy plan with zero refusals, throttled bursts retried, a refusing host not retried, no root fallback on a
+throttle, one root session per host and step). The fake fleet's `rate_limit` host key drives them; the other fleet
+fixtures turn pacing off (`MU2EDAQ_DOTFILES_CONNECT_RATE_PER_HOST=0`).
+
 ## 2. Running
 
 ```sh

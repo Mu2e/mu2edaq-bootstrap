@@ -38,6 +38,9 @@ differs from GitHub's (`E_TAG_MISMATCH`), or when `config/release-signers.fpr` h
 Settings: `config/fleet.yaml`, `~/.config/mu2edaq/bootstrap/{fleet.yaml,.env}`, `<repo>/.env` (template
 `.env.example`), `MU2EDAQ_DOTFILES_*`; command line wins.
 
+Before a run that touches a host with many accounts (mu2e-mgr-01: 21), read 1.12: mgr-01 throttles new ssh
+connections from the shared gateway, and the tools pace their connections and use the root path first there.
+
 Selection (both tools): `--hosts`, `--groups`, `--host-class`, `--accounts` / `--all-accounts`, `--targets
 ACCT@HOST`, `--exclude-*`; terms are globs, `{02..16}` ranges and `{a,b}` alternations, and every term must match
 something (typos are exit 64, never a silently wider run). Deploy needs explicit accounts.
@@ -53,7 +56,8 @@ open reports/baseline/report.html                # self-contained page (macOS; x
 bin/mu2edaq-dotfiles-report --from-dir reports/baseline --json | jq '.summary'   # offline, re-evaluated rules
 ```
 
-Review for G1: the domain map (`report.json` `domains`), targets that need the root path (`I_ROOT_PATH_USED`),
+Review for G1: the domain map (`report.json` `domains`), targets that need the root path (`I_ROOT_PATH_USED`, on
+classes that try login first; mgr and mc1-worker use root first, 1.12),
 blockers (`E_HOME_NOT_OWNED`: root-owned homes on MC-1 are fixed with the Ansible `fix_home_ownership`; `E_*` in
 general), automation that commits as a group account (decide per account, OD-8: a `[user]` in that account's
 `~/.gitconfig.local`, or `GIT_AUTHOR_*`/`GIT_COMMITTER_*` set by the automation), and hand-edited legacy files
@@ -81,8 +85,9 @@ bin/mu2edaq-dotfiles-report --all-accounts --hosts 'mu2e-mc1-worker-{02..16}' \
 bin/mu2edaq-dotfiles-deploy plan --hosts 'mu2e-mc1-worker-{02..16}' --all-accounts
 ```
 
-Read-only: preflight, discovery (one probe session per host as mu2edaq or mu2eshift, root only after
-`auth_denied`), home domains (all MC-2 hosts share mu2e-mgr-01's home: one domain per account, primary mgr-01), and
+Read-only: preflight, discovery (one probe session per host: as root on mgr and mc1-worker, which run every
+account through `runuser` in that one session, login as mu2edaq or mu2eshift only after root was denied; as mu2edaq
+or mu2eshift on the other classes; 1.12), home domains (all MC-2 hosts share mu2e-mgr-01's home: one domain per account, primary mgr-01), and
 the plan table. Blocked targets and why: home not owned or not writable, `nologin` shell, git missing, no access
 path, `E_DOWNGRADE` (installed newer: use rollback), `E_LOCK_STALE` (deploy never breaks a lock: look first),
 `E_LOCK_HELD` (held after 3 re-checks 15 s apart). Absent accounts are `absent`, or `skipped` where
@@ -188,7 +193,9 @@ every session first taking one of the round's total-cap slots (`--parallel`, `li
 by side never exceed it; a watchdog per
 session, the exit status written last; a round never runs twice). `ingest` re-runs the deploy logic and answers the recorded rounds from their outputs, so it decides
 exactly as a direct run would; when the next round is needed it prints the next `! bash` line. Without a ticket on
-the tool's side the ticket check moves into `commands.sh`.
+the tool's side the ticket check moves into `commands.sh`. `commands.sh` paces new connections per host as the
+direct mode does (1.12; whole seconds, `runs/<id>/rate/<host>`, shared by every round of the run) and retries a
+refusal on a host that accepted a session before (`out/<i>.throttled`).
 
 ### 1.8 Rollback of a run [operator]
 
@@ -261,7 +268,7 @@ Target statuses: `in-scope blocked skipped absent current installed would-instal
 uninstalled rolled-back disabled enabled would-rollback would-disable would-enable`.
 
 A session that ended without its frame counts as never started (`blocked`) only when ssh never got there: reach
-`auth_denied`, `dns`, `refused`, `unreachable`, `jump_down`, or a connect or banner timeout. Any other loss (a local
+`auth_denied`, `dns`, `refused`, `unreachable`, `jump_down`, `throttled` (1.12), or a connect or banner timeout. Any other loss (a local
 timeout, an ssh error after the payload was sent) may have run the account script: the target is `failed`, and for
 install, uninstall and rollback the code is `E_OUTCOME_UNKNOWN`. `bin/mu2edaq-dotfiles-deploy verify` shows the real
 state; `rollback --run` undoes such an install. The remote account script is bounded by `account_timeout =
@@ -288,21 +295,77 @@ Deploy-local codes (in `result.json` and the journal only):
 | `E_INTERNAL` | the tool itself failed (exit 3, one line; `MU2EDAQ_DOTFILES_DEBUG=1` adds the traceback) | rerun with `MU2EDAQ_DOTFILES_DEBUG=1` and report it (a defect) |
 | `W_VERSION` | installed version differs, not older | informational; `install` brings it to the target |
 
+### 1.12 Connection pacing, throttling and root mode on multi-account hosts [operator]
+
+**The fact.** mu2e-mgr-01 limits the rate of *new* ssh connections per source address. On 2026-12-09 (10:37 CST) a
+login-mode `mu2edaq-dotfiles-report --hosts mu2e-mgr-01` (21 accounts, through mu2egateway01) opened about four
+connections within seconds (the probe and three account sessions); every later connection was refused on the
+gateway-to-mgr-01 leg for about 50-60 s, after which a single ssh worked again. The client saw `channel 0: open
+failed: connect failed: Connection refused` or `Connection closed by UNKNOWN port 65535`; 16 accounts were reported
+`E_UNREACHABLE` ("refused") and the run exited 3. The throttled source is the **gateway's** address, so a burst
+blocks every user's new connections into mgr-01 for that minute, not only the tool's.
+
+**Root first on multi-account hosts** (user decision 2026-12-09, INTERFACES 17.1). `config/fleet.yaml` orders
+`[root, login]` for `mgr` and `mc1-worker`. In root mode one session per host and step runs every selected account
+through `runuser -u ACCOUNT -- env -i ...` (no rc file read; each account's files are written by that account), so
+the report, discovery, pre-state, install and verify cost one connection to mgr-01 per step instead of 21. Login is
+the fallback, tried only when root is denied (`auth_denied`, or the reserved 103 no `runuser` / 104 not uid 0), so
+a host whose root login is not authorised for you still works through the accounts' own `~/.k5login`. `--access
+root` forces root for a whole selection; `--access login` is still possible, and paced:
+
+```sh
+bin/mu2edaq-dotfiles-report --hosts mu2e-mgr-01 --out reports/mgr01            # root first: 1 connection
+bin/mu2edaq-dotfiles-deploy install --hosts mu2e-mgr-01 --all-accounts --version v0.9.1   # 1 per step
+bin/mu2edaq-dotfiles-report --access login --hosts mu2e-mgr-01 -v               # 21 connections, paced (~7 min)
+```
+
+**Pacing.** Both tools start at most `connect_rate_per_host` (3) new connections per target host per
+`connect_rate_window_s` (60 s), counting every round of the run (the discovery probe and the sessions after it) and
+every retry; a held session waits in its host's queue while other hosts go on. The caps (`--parallel`,
+`--per-jump`, `--per-host`) still apply on top. The tools cannot see other users' connections through the same
+gateway, so the default stays below the observed limit; slow down further with `--connect-rate-per-host 2
+--connect-rate-window-s 90` when the gateway is busy. `--connect-rate-per-host 0` turns pacing off (do not, for
+mgr-01).
+
+**Throttled sessions.** A refusal (or a dead forward through the jump host's ControlMaster) from a host that
+accepted a connection earlier in the run is classified `throttled`, not `refused`: the session is retried after
+`throttle_backoff_s` (65 s, longer than mgr-01's window) at most `throttle_retries` (2) times, then the target is
+unreachable (`E_UNREACHABLE`, reach `throttled`). A host that refuses from its first connection is reported
+`refused` at once. Throttling never triggers the root fallback (only `auth_denied` does). Where to see it:
+
+- report: info `I_THROTTLED` on each target with a throttled attempt (`access[].reach = "throttled"`), a run
+  warning with the count, `-v` prints every hold and retry;
+- deploy: journal `session` records `throttled` (count) and `throttles` (each retried attempt with its backoff),
+  `end.throttled`, `result.json` `summary.throttled_sessions`, and a summary line on stderr; holds and retries are
+  printed on stderr as they happen.
+
+Settings (`limits.*` in `config/fleet.yaml`, `MU2EDAQ_DOTFILES_*`, or the command line of both tools):
+
+| Setting | Default | Option | Environment |
+|---|---|---|---|
+| `connect_rate_per_host` | 3 | `--connect-rate-per-host N` | `MU2EDAQ_DOTFILES_CONNECT_RATE_PER_HOST` |
+| `connect_rate_window_s` | 60 | `--connect-rate-window-s S` | `MU2EDAQ_DOTFILES_CONNECT_RATE_WINDOW_S` |
+| `throttle_backoff_s` | 65 | `--throttle-backoff-s S` | `MU2EDAQ_DOTFILES_THROTTLE_BACKOFF_S` |
+| `throttle_retries` | 2 | `--throttle-retries N` | `MU2EDAQ_DOTFILES_THROTTLE_RETRIES` |
+
+If a run was throttled anyway: wait a minute (the window), rerun only the unreachable targets (`--targets` or
+`--hosts`), in root mode where the class allows it.
+
 ---------------------------------------------------------------------------------------------------------------
 
 ## 2. Issue codes and their fixes
 
-`mu2edaq-dotfiles status` (account) and `mu2edaq-dotfiles-report` (fleet) use one table of 48 codes
+`mu2edaq-dotfiles status` (account) and `mu2edaq-dotfiles-report` (fleet) use one table of 49 codes
 (`src/mu2edaq_bootstrap/report/rules.py`, DESIGN C.2): `E_` error, `W_` warn, `I_` info. The local status never emits
 the fleet-only codes (`E_UNREACHABLE E_AUTH_DENIED E_HOME_MISSING E_TAG_MISMATCH W_KEYTAB_KINIT_FAILED
-I_ACCOUNT_ABSENT I_NO_HOME I_ROOT_PATH_USED I_SHARED_HOME I_ACTIVE_SESSIONS`). Commands in the Fix column run
+I_ACCOUNT_ABSENT I_NO_HOME I_ROOT_PATH_USED I_SHARED_HOME I_ACTIVE_SESSIONS I_THROTTLED`). Commands in the Fix column run
 **[account]** unless they start with `bin/` (**[operator]**).
 
 ### Errors
 
 | Code | Reading | Fix |
 |---|---|---|
-| `E_UNREACHABLE` | host or account not reachable (also: root path without `runuser`, or not uid 0) | check the host (`ssh -v`), the jump host and `--jump-user`; rerun with `--hosts HOST` |
+| `E_UNREACHABLE` | host or account not reachable (also: root path without `runuser`, or not uid 0, and no login fallback; or every attempt throttled, reach `throttled`) | check the host (`ssh -v`), the jump host and `--jump-user`; rerun with `--hosts HOST`; throttled: wait a minute, rerun in root mode (1.12) |
 | `E_AUTH_DENIED` | every access mode was denied | valid ticket; your principal in the account's `~/.k5login`; `--access root` where the class allows it |
 | `E_HOME_MISSING` | the home does not exist where the account is expected | create it with the right owner (Ansible `fix_home_ownership`, or `mkhomedir_helper ACCOUNT`); deploy skips the target until then |
 | `E_HOME_NOT_OWNED` | the home is not owned by the account | `chown ACCOUNT: HOME` (Ansible `fix_home_ownership`); until then only the root path works |
@@ -360,6 +423,7 @@ I_ACCOUNT_ABSENT I_NO_HOME I_ROOT_PATH_USED I_SHARED_HOME I_ACTIVE_SESSIONS`). C
 | `I_SHARED_HOME` | the home is one domain over several hosts | none; one install per domain |
 | `I_K5LOGIN_OPERATOR_ABSENT` | the `--operator-principal` is not in `~/.k5login` | add it if that operator needs login access |
 | `I_ACTIVE_SESSIONS` | the account has active sessions | coordinate before installing; running shells keep the old environment |
+| `I_THROTTLED` | the host's new-connection rate limit refused a session, which was retried after the backoff | none if collected; prefer `--access root` on multi-account hosts, or slower pacing (1.12) |
 
 ---------------------------------------------------------------------------------------------------------------
 
@@ -722,3 +786,6 @@ commit ids) at each merge and re-renders; the published tracker artifact is refr
 - A deploy dry run stages deploy's payload tree, which carries no `man/` (INTERFACES 1.5): its release lists no man
   pages; real installs take `man/` from the verified commit.
 - macOS only: `df_timeout`'s fallback (no `timeout(1)`) signals only the command, not its children.
+- Pacing counts only the tool's own connections; mu2e-mgr-01's limit counts every connection from the shared
+  gateway, so another user's burst can still throttle a run (1.12). The first connection to a host is never
+  retried: a host whose very first session is refused (by the limit or otherwise) is reported `refused`.

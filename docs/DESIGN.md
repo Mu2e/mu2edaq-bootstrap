@@ -648,6 +648,12 @@ contract change of the one integrity rule set (INTERFACES 9.1, OD-3).
   therefore set the jump user themselves (`config/fleet.yaml`); the inventory also gets fixed in cluster-tools.
 - **Gateway limits.** sshd's default `MaxStartups 10:30:100` applies to the gateways that shifters share. Limit
   sessions per jump host and use one ControlMaster per jump host.
+- **Target rate limit (live, 2026-12-09).** mu2e-mgr-01 limits *new* ssh connections per source address: about four
+  within seconds through mu2egateway01 (a probe and three account sessions) and every later connection from the
+  gateway was refused on the gateway-to-mgr-01 leg for 50-60 s. The throttled source is the shared gateway, so a
+  burst blocks every user's new connections into the host. The tools therefore pace new connections per target
+  host (3 per 60 s by default), treat a refusal after an accepted connection as `throttled` (retried after 65 s,
+  at most twice), and use one root session per host for all accounts on mgr and mc1-worker (INTERFACES 14.4, 17.1).
 - **Code to port** from `mu2edaq-trigger-cluster/scripts/verify_mc1_access.py` (copy it; trigger-cluster is a
   personal repo and not a submodule):
   - the GSSAPI-only ssh options;
@@ -688,10 +694,14 @@ then `~/.local/share/mu2edaq-cluster-tools/config/mu2e_daq.yaml`. `config/invent
 and adds g2gateway01/02.
 
 **Access modes:**
-- **auto:** each host class has an order in `fleet.yaml`, for example `[login, root]` for mgr and mc1-worker and
-  `[login]` for everything else.
-- **Root fallback** happens only on `auth_denied`, never on a timeout or a dead jump. The path that was used is
-  recorded.
+- **auto:** each host class has an order in `fleet.yaml`: `[root, login]` for mgr and mc1-worker (user decision
+  2026-12-09: one root session per host and step runs every account through `runuser`, one connection instead of
+  one per account) and `[login]` for everything else.
+- **Fallback** to the next mode happens only on `auth_denied` (or the reserved 103/104 on the root path), never on
+  a timeout, a refusal, a dead jump or a throttled session. The path that was used is recorded.
+- **Pacing** (1.6): at most `connect_rate_per_host` new connections per host per `connect_rate_window_s`, over the
+  whole run; a refusal by a host that accepted a connection earlier is `throttled` and retried after
+  `throttle_backoff_s`, at most `throttle_retries` times (INTERFACES 14.4).
 
 **Steps:**
 1. **Preflight.**

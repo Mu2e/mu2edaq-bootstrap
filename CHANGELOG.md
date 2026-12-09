@@ -3,6 +3,41 @@
 All notable changes to mu2edaq-bootstrap. Versions are strict, annotated, GPG-signed tags `vX.Y.Z` whose `VERSION`
 file equals the tag (decisions D20, D21); see `docs/OPERATIONS.md` section 4 for cutting a release.
 
+## [Unreleased] - 0.9.1
+
+Contract 1.6 (`docs/INTERFACES.md` sections 14 and 16, decision of 17.1 dated 2026-12-09). Fixes the defect of the
+first live report (2026-12-09 10:37 CST): `mu2edaq-dotfiles-report --hosts mu2e-mgr-01` (21 accounts, login mode,
+through mu2egateway01) opened a probe and three account sessions within seconds; mgr-01's per-source rate limit on
+new connections then refused every connection from the shared gateway for 50-60 s, 16 accounts were reported
+`E_UNREACHABLE` ("refused") and the run exited 3.
+
+### Fleet tools (`mu2edaq-dotfiles-deploy`, `mu2edaq-dotfiles-report`)
+
+- **Pacing of new ssh connections per target host**, independent of the concurrency caps: at most
+  `connect_rate_per_host` (3) new connections per `connect_rate_window_s` (60 s) to one host, over every round of a
+  run (the discovery probe and the sessions after it share one window) and every retry; a held host waits while
+  other hosts proceed. Sliding window in the executor (`executor.Pacing`, `executor.Pacer`, clock injectable);
+  `--print-commands` applies the same window in `commands.sh` (whole seconds, `runs/<id>/rate/<host>`).
+- **Throttle-aware classification and retry**: a `refused` (or, through a jump host's ControlMaster, a dead
+  forward, `jump_down`) on a host that accepted a connection earlier in the run, or while another session to it
+  was running, is `throttled`: retried after `throttle_backoff_s` (65 s), at most `throttle_retries` (2) times,
+  then unreachable with reach `throttled`. A host that refuses from its first connection is still `refused`, at
+  once. Throttling never triggers the root fallback.
+- Recorded: report info code **`I_THROTTLED`** (49 codes; DESIGN C.2, both schemas), reach `throttled` in the
+  report's `access` attempts and `reach` (`fleet-report-v1.json`), a run warning with the count, `-v` progress
+  lines; deploy journal `session.throttled` / `session.throttles`, `end.throttled`, `result.json`
+  `summary.throttled_sessions`, stderr notes.
+- New settings in `FLEET_DEFAULTS`, YAML `limits.*`, environment `MU2EDAQ_DOTFILES_{CONNECT_RATE_PER_HOST,
+  CONNECT_RATE_WINDOW_S,THROTTLE_BACKOFF_S,THROTTLE_RETRIES}`, options `--connect-rate-per-host`,
+  `--connect-rate-window-s`, `--throttle-backoff-s`, `--throttle-retries` on both tools.
+- **Root first on multi-account hosts** (user decision 2026-12-09): `config/fleet.yaml` `access_order` is
+  `[root, login]` for `mgr` and `mc1-worker`; login is the fallback after `auth_denied` (or the reserved 103/104 on
+  the root path). Deploy now runs the root sessions of one step and host as **one** session for all their
+  accounts (`runuser` per account, each account's files written by that account); the report already did, and now
+  also falls back to login after 103/104. A 21-account host costs one connection per step.
+- Tests: fake fleet `rate_limit` per host (`count`, `window`, `style: channel|mux`) refusing with OpenSSH's
+  messages; `tests/unit/test_P_{pacing,commands,root_batch}.py`, `tests/fleet/test_P_pacing_fleet.py`.
+
 ## [0.9.0] - 2026-12-09
 
 First release candidate of the managed login environment, contract 1.5 (`docs/INTERFACES.md` section 16,

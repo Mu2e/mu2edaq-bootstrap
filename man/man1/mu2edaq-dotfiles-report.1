@@ -33,7 +33,7 @@ login environment
 .B mu2edaq-dotfiles-report
 collects the state of the managed login environment of every selected account,
 evaluates it
-against one rules table (the 48 issue codes of DESIGN C.2), and writes a text
+against one rules table (the 49 issue codes of DESIGN C.2), and writes a text
 summary, a JSON
 document and a self-contained HTML page.
 It runs on an operator laptop or an operator host, from a checkout of
@@ -59,6 +59,30 @@ is the only trace, removed when the session ends.
 Selection, access, concurrency and settings follow the same rules as
 .BR mu2edaq-dotfiles-deploy (1);
 without an account option the report takes every managed account.
+.PP
+In root mode one session per host collects every selected account: root runs
+the account script for each account in turn through
+.BR "runuser \-u" " ACCOUNT " "\-\- env \-i"
+(no rc file is read), so a host with 21 accounts costs one ssh connection.
+.B config/fleet.yaml
+orders
+.B [root, login]
+for the
+.B mgr
+and
+.B mc1\-worker
+classes (user decision 2026-12-09), and
+.B \-\-access root
+forces root mode for the whole selection.
+This matters because mu2e-mgr-01 throttles new ssh connections from the shared
+gateway (see
+.BR "Connection pacing" ).
+Login is the fallback: it is tried only after root was denied
+.RB ( auth_denied ,
+or the reserved payload codes 103 no
+.B runuser
+and 104 not uid 0).
+.PP
 Login mode first runs one probe session per host as a
 .B probe_accounts
 account, which also lists which other accounts exist, so absent accounts cost
@@ -84,8 +108,49 @@ Domain ids keep the report's form
 .RB ( marker:<uuid> ,
 .BR nfs|local:<owner>:<inode> ,
 .BR unknown:<target> ).
-The root path is used only after
-.BR auth_denied .
+The next access mode is used only after
+.BR auth_denied ;
+never after a timeout, a refusal, a dead jump host or a throttled session.
+.SS Connection pacing
+A host may rate-limit new ssh connections per source address: on 2026-12-09
+a login-mode report of mu2e-mgr-01 (21 accounts) opened a probe and three
+account sessions within seconds, through mu2egateway01, and mu2e-mgr-01 refused
+every later connection from the gateway for 50 to 60 s; 16 accounts were
+reported unreachable.
+The throttled source is the shared gateway, so a burst blocks every user's new
+connections into the host.
+.PP
+The report therefore paces new connections per host: at most
+.B connect_rate_per_host
+(default 3) starts per
+.B connect_rate_window_s
+(default 60) seconds, the probe and retries included; a held session waits
+while sessions to other hosts go on.
+A session refused (or, through a jump host's ControlMaster, a dead forward) by
+a host that accepted a connection earlier in the run is
+.BR throttled :
+it is retried after
+.B throttle_backoff_s
+(default 65) seconds, at most
+.B throttle_retries
+(default 2) times.
+Each throttled attempt appears in the target's
+.B access
+list with the reach
+.B throttled
+and gives the info issue
+.BR I_THROTTLED ;
+a target whose attempts were all throttled has the reach
+.B throttled
+and
+.BR E_UNREACHABLE .
+A host that refuses from its first connection is reported refused at once.
+The run warnings count the throttled sessions;
+.B \-v
+prints each pacing hold and retry.
+A login-mode report of a host with many accounts takes about
+.I accounts
+/ 3 minutes with the defaults; root mode takes one connection.
 .PP
 Every output is redacted: person principals, e-mail addresses (except
 .BR account@host ),
@@ -230,6 +295,10 @@ One line per finished session on stderr.
 .BR \-\-parallel ,
 .BR \-\-per\-jump ,
 .BR \-\-per\-host ,
+.BR \-\-connect\-rate\-per\-host ,
+.BR \-\-connect\-rate\-window\-s ,
+.BR \-\-throttle\-backoff\-s ,
+.BR \-\-throttle\-retries ,
 .BR \-\-config ,
 .BR \-\-env\-file ,
 .BR \-\-inventory ,
@@ -242,7 +311,20 @@ behave as in
 The fleet settings of
 .BR mu2edaq-dotfiles-deploy (1)
 .RB ( FLEET_DEFAULTS ,
-the same precedence and files), plus:
+the same precedence and files; the pacing settings
+.BR connect_rate_per_host ,
+.BR connect_rate_window_s ,
+.B throttle_backoff_s
+and
+.B throttle_retries
+are YAML
+.B limits.*
+and
+.BR MU2EDAQ_DOTFILES_CONNECT_RATE_PER_HOST ,
+.BR _CONNECT_RATE_WINDOW_S ,
+.BR _THROTTLE_BACKOFF_S ,
+.BR _THROTTLE_RETRIES ),
+plus:
 .TP
 .B report_checks
 YAML
@@ -358,6 +440,16 @@ bin/mu2edaq-dotfiles-report \-\-all\-accounts \-\-out reports/baseline
 bin/mu2edaq-dotfiles-report \-\-all\-accounts \e
     \-\-hosts \(aqmu2e\-mc1\-worker\-{02..16}\(aq \e
     \-\-compare reports/baseline/report.json \-\-out reports/W1
+.EE
+.PP
+Every account of mu2e-mgr-01 in one root session (the default for the mgr
+class, shown explicitly), and the same host in login mode with slower pacing
+and every pacing hold shown:
+.PP
+.EX
+bin/mu2edaq-dotfiles-report \-\-access root \-\-hosts mu2e\-mgr\-01 \-\-out reports/mgr01
+bin/mu2edaq-dotfiles-report \-\-access login \-\-hosts mu2e\-mgr\-01 \-v \e
+    \-\-connect\-rate\-per\-host 2 \-\-connect\-rate\-window\-s 90
 .EE
 .PP
 Re-evaluate stored data offline, and check this host only:

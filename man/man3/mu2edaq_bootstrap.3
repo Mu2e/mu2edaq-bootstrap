@@ -65,7 +65,8 @@ renders
 .B FLEET_DEFAULTS
 is the one option table of both tools
 .RB ( "repo_url probe_accounts access access_order jump_user jump_users parallel per_jump" ,
-.BR "per_host per_domain connect_timeout probe_timeout install_timeout verify_timeout" ,
+.BR "per_host per_domain connect_rate_per_host connect_rate_window_s throttle_backoff_s throttle_retries" ,
+.BR "connect_timeout probe_timeout install_timeout verify_timeout" ,
 .BR "command_timeout min_ticket_minutes transport on_drift control_dir report_checks" ,
 .BR report_fail_on );
 .B DEPLOY_OPTIONS
@@ -161,6 +162,11 @@ permits the root fallback
 re-attributes a
 .B jump_down
 through a hop that is proven to work.
+.B classify
+never returns
+.BR throttled :
+the executor assigns it
+.RB ( executor.THROTTLED ).
 .TP
 .B payload
 .B build_payload(kind, *, nonce, accounts, mode, tree_tar, args, script=None, share_dir=None, account_timeout=None)
@@ -177,20 +183,56 @@ no runuser,
 104 root mode without uid 0, 105 setup failed.
 .TP
 .B executor
-.B run_tasks(tasks, limits, timeout, *, on_start=None, on_done=None, cancel=None)
+.B run_tasks(tasks, limits, timeout, *, on_start=None, on_done=None, cancel=None, pacer=None, on_hold=None, on_throttle=None)
 runs
 .B Task
 objects on daemon worker threads under
 .B Limits(total=12, per_jump=4, per_host=2, per_domain=1)
 .RB ( per_jump
-at most 8); see
+at most 8; a task's
+.B domains
+count against
+.B per_domain
+as well); see
 .BR "THREADING MODEL" .
+With a
+.B Pacer(Pacing(rate=3, window=60.0, backoff=65.0, retries=2), clock=time.monotonic)
+(one per tool run, shared by all its calls) a task for host H starts only
+while H had fewer than
+.B rate
+starts in the last
+.B window
+seconds, and a
+.B refused
+or
+.B jump_down
+result on a host that accepted a connection in the run is
+.BR THROTTLED :
+re-queued after
+.B backoff
+seconds, at most
+.B retries
+times
+.RB ( TaskResult.throttles ),
+then final
+.RB ( TaskResult.throttled ,
+.B reach
+.BR throttled ).
+.B Pacing.from_settings(s)
+reads the four settings
+.BR connect_rate_per_host ,
+.BR connect_rate_window_s ,
+.BR throttle_backoff_s ,
+.BR throttle_retries .
 .TP
 .B access
 .B access_order(host, settings)
 returns the modes to try
-.RB ( "(\(dqlogin\(dq, \(dqroot\(dq)"
-etc., or
+.RB ( "(\(dqroot\(dq, \(dqlogin\(dq)"
+for mgr and mc1-worker with the repository's
+.BR fleet.yaml ,
+.B (\(dqlogin\(dq,)
+for the other classes, or
 .B ()
 for no access path);
 .BR may_fall_back ,
