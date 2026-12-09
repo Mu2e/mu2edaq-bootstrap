@@ -245,3 +245,36 @@ def test_report_and_deploy_read_the_same_shared_yaml_without_warnings(fleet):
                           universal_newlines=True, timeout=120, cwd=str(fleet.tmp))
     assert proc.returncode == 0 and "unknown key" not in proc.stdout + proc.stderr, proc
     assert "report_fail_on" in proc.stdout and '"error"' in proc.stdout
+
+
+def test_uninstall_restore_latest_and_a_missing_set_with_the_real_tool(fleet):
+    """C-4 against the real tool: "uninstall --restore latest" brings the legacy files back over the newest set
+    (which holds a drifted managed .bashrc), and a named set that does not exist is refused by the tool before it
+    changes anything."""
+    home = fleet.home(W16, "mu2etem")
+    (home / ".bashrc").write_text("# legacy bashrc\n")
+    (home / ".profile").write_text("# legacy profile\n")
+    target = ["--targets", "mu2etem@mu2e-mc1-worker-16"]
+    assert fleet.deploy("install", "--yes", "--version", "v0.9.0", *target).rc == 0
+    assert (home / ".bashrc").read_text().startswith("# Managed by mu2edaq-bootstrap")
+    with open(str(home / ".bashrc"), "a") as handle:
+        handle.write("# edited\n")
+    second = fleet.deploy("install", "--yes", "--version", "v0.9.1", "--on-drift", "backup", *target)
+    assert second.rc == 0, second
+    sets = sorted(p.name for p in (home / ".mu2edaq" / "backups").iterdir())
+    assert len(sets) == 2
+    result = fleet.deploy("uninstall", "--yes", "--restore", "latest", *target)
+    assert result.rc == 0, result
+    assert (home / ".bashrc").read_text() == "# legacy bashrc\n"
+    assert (home / ".profile").read_text() == "# legacy profile\n"
+    assert not (home / ".mu2edaq" / "current").exists() and not (home / ".gitconfig").exists()
+    assert fleet.statuses()["mu2etem@" + W16] == "uninstalled"
+    # Install again, then ask for a set that does not exist: refused, nothing changed.
+    assert fleet.deploy("install", "--yes", "--version", "v0.9.1", *target).rc == 0
+    before = x.snapshot(home, skip=(".mu2edaq/state", ".mu2edaq/gnupg"))
+    missing = fleet.deploy("uninstall", "--yes", "--restore", "20200101T000000Z", *target)
+    assert missing.rc == 2, missing
+    status = [t for t in fleet.result(fleet.last_run())["targets"] if t["target"] == "mu2etem@" + W16][0]
+    assert status["status"] == "failed", status
+    assert x.diff(before, x.snapshot(home, skip=(".mu2edaq/state", ".mu2edaq/gnupg"))) == []
+    assert fleet.installed(W16, "mu2etem")["version"] == "v0.9.1"
