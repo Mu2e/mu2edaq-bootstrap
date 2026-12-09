@@ -139,8 +139,9 @@ def test_environment(mode, home, tmp_path):
     assert alias["stop-daq"] == "stop-daq.sh"
     assert alias["restart_ots"] == "~/ots_ops/daq-operations/restart_ots.sh"
     assert alias["sshx"] == alias["nodes"] == "ssh-selector"
-    if mode[1] == "dash":
+    if mode[1] == "dash" or (mode[1] == "sh" and not _bin_sh_is_bash()):  # dash, also as /bin/sh (Debian)
         assert alias["setup_online"] == 'echo "setup_online: bash only" >&2; false'
+        assert alias["setup-online"] == 'echo "setup-online: bash only" >&2; false'
     else:
         assert alias["setup_online"] == alias["setup-online"] == 'source "$HOME/bin/setup-online.sh"'
     for f in ("reset", "envreset", "ejc", "_mu2edaq_id"):
