@@ -200,7 +200,10 @@ def test_noninteractive_shells_print_nothing_and_keep_stdin(inst, tmp_path, mode
     assert (got.rc, got.out, got.err) == (want.rc, want.out, want.err), (got, want)
     if want.rc == 0:
         assert got.out in (PAYLOAD.decode(), "transferred\n")
-    assert inst.calls() == [], "a non-interactive shell ran a recording shim"
+    # No recording shim runs because of us: the managed home makes exactly the calls a home without login
+    # files makes (none, or the system rc files' own, e.g. Ubuntu's /etc/profile runs "id -u").
+    calls = [(c["cmd"], c["argv"]) for c in inst.calls()]
+    assert calls == [(c["cmd"], c["argv"]) for c in base.calls()], "a non-interactive shell ran a recording shim"
 
 
 # ============================================================================================================
