@@ -22,7 +22,7 @@ away; they are to be re-confirmed at the canary pause.
 | D2 | Each account gets a clone in `~/.mu2edaq/bootstrap`. Immutable release directories plus an atomic `current` symlink. Frozen stubs in `$HOME`. sha256 MANIFEST |
 | D3 | Background update check (24 h; 4 h after an error). An interactive TTY login prompts `[y/N]` (15 s), with a 24 h snooze per version. The prompt comes last |
 | D4 | bash is primary. sh and csh/tcsh have full parity |
-| D5 | Per-shell git identity, taken from the login principal. The managed `.gitconfig` has no `[user]` block and sets `user.useConfigOnly=true`. `mu2e-identity` and `mu2e-whoami` |
+| D5 | Per-shell git identity, taken from the login principal. The managed `.gitconfig` has no `user.name`/`user.email` and sets `user.useConfigOnly=true` (group automation: a `[user]` in `~/.gitconfig.local` or `GIT_*` variables; decided at G1). `mu2e-identity` and `mu2e-whoami` |
 | D6 | Everything goes to the openbao on mgr-01, including the mu2edaq-kerberos keytabs (the user runs the migration) |
 | D7 | Interim secrets live in `~/.mu2edaq/secrets.env` (0600, dotenv). Legacy `*KEY*/*TOKEN*` exports are moved there |
 | D8 | Supporting tools are detected. Missing ones are installed in user space (pinned + sha256). Never at login |

@@ -4,7 +4,7 @@ This file defines the boundaries between the components and the parallel work st
 When `docs/DESIGN.md` and this file disagree, **this file wins**. Change it only through the merge captain,
 and update every consumer named in the affected section in the same change.
 
-Contract version: **1.1** (the 0.9.x/1.x series; 1.1 folds in the Phase-1 hand-offs, see §16). "Stub API 1" (§3) stays frozen for the whole 1.x major series.
+Contract version: **1.2** (the 0.9.x/1.x series; 1.1 and 1.2 fold in the Phase-1 and Phase-2 hand-offs, see §16). "Stub API 1" (§3) stays frozen for the whole 1.x major series.
 
 ---------------------------------------------------------------------------------------------------------
 
@@ -51,7 +51,7 @@ request into `docs/rollout/handoff/<stream>.md`; the merge captain applies or de
 | `runtime/libexec/{mu2edaq-session,mu2edaq-identity,mu2edaq-secrets,mu2edaq-dotenv}`, `runtime/lib/krb.sh` | A3 |
 | `runtime/bin/mu2edaq-dotfiles`, `runtime/lib/{install.sh,status.sh,packages.sh}` | A4 |
 | `runtime/libexec/{mu2edaq-tail,mu2edaq-integrity,mu2edaq-update-check,mu2edaq-verify-tag}`, `runtime/lib/trust.sh` | A5 |
-| `home/{gitconfig.in,ssh_config.in}`, `ssh/config.d/*`, `config/ssh-expectations.yaml`, `runtime/libexec/gh-credential` | A6 |
+| `home/{gitconfig.in,ssh_config.in}`, `ssh/config.d/*`, `config/ssh-expectations.yaml` (rendered to `generated/ssh-expectations.tsv`), `runtime/libexec/gh-credential` | A6 |
 | `src/mu2edaq_bootstrap/{__init__,settings,inventory,accounts,selectors,versions,sshcmd,classify,payload,executor,access}.py`, `bin/*` | B |
 | `src/mu2edaq_bootstrap/{discovery,domains,journal,printer,deploy}.py`, `share/remote/*`, `config/{fleet,inventory-overrides}.yaml` | C |
 | `src/mu2edaq_bootstrap/report/*`, `share/report/*`, `share/schema/*` | D |
@@ -130,6 +130,8 @@ The stubs in `H` contain only the logic below; everything else lives in the rele
 
 Every stub starts with this header line, which the integrity check and adoption rely on:
 `# Managed by mu2edaq-bootstrap (stub API 1). Do not edit: put changes in ~/.mu2edaq/local/`
+The managed `~/.gitconfig` and `~/.ssh/config` start with the same exact line (so adoption and integrity recognise
+them); their next comment line names where local changes really go: `~/.gitconfig.local` / `~/.ssh/config.local`.
 
 ## 4. Startup phases and fragments
 
@@ -275,7 +277,7 @@ message goes to stderr. Every external call is bounded by `df_timeout`. The exit
 | `mu2edaq-integrity` | `[--json] [--home DIR] [--release DIR]` | Exit 0 clean, 1 drift. Text lines: `modified <path>`, `missing <path>`, `unexpected <path>` |
 | `mu2edaq-update-check` | `[--force] [--home DIR]` | Detached; takes `check.lock` without waiting; writes `state/latest` (§9.3) |
 | `mu2edaq-verify-tag` | `CLONE TAG --pinned FILE [--keys FILE]...` | Exit 0 and prints `ok <fpr>`, or exit 6 and prints `reject <reason>` |
-| `gh-credential` | git credential-helper protocol | Uses the system gh first, then `~/.local/bin/gh`. A silent no-op (exit 0, no output) when gh is absent |
+| `gh-credential` | git credential-helper protocol | Uses the system gh first (the first executable `gh` in an absolute PATH directory outside `$HOME`; an empty PATH means `/usr/bin:/bin`), then `~/.local/bin/gh`; no `min_version` check. A silent no-op (exit 0, no output) when gh is absent |
 
 ## 8. `mu2edaq-dotfiles` (`runtime/bin/mu2edaq-dotfiles`, POSIX sh)
 
@@ -284,7 +286,7 @@ mu2edaq-dotfiles install  [--version vX.Y.Z] [--source DIR] [--home DIR] [--host
                           [--no-network] [--on-drift abort|backup|keep] [--no-packages|--packages-only]
                           [--trust-fingerprint FPR]... [--allow-downgrade] [--deploy-run ID] [--skip-smoke]
 mu2edaq-dotfiles update   [--to vX.Y.Z] [--check] [--from-prompt] [--yes] [--json]
-mu2edaq-dotfiles status   [--json] [--home DIR] [--no-network] [--operator-principal P]     (read-only, §9.4)
+mu2edaq-dotfiles status   [--json] [--home DIR] [--source DIR] [--no-network] [--operator-principal P]   (read-only, §9.4)
 mu2edaq-dotfiles verify   [--home DIR] [--json]                                               (integrity; exit 1 on drift)
 mu2edaq-dotfiles diff     [PATH]
 mu2edaq-dotfiles repair   [--yes]          restores managed files from current/home and current/; drifted files are backed up first
@@ -371,7 +373,9 @@ packages shells kerberos ssh git vault secrets_scan issues exit_code`.
   `operator_listed` (only when `--operator-principal` is given).
 - `kerberos.keytab` lists group service principals only.
 
-Every issue has the form `{"code","severity":"error|warn|info","detail","hint"}`, and its code comes from the list in DESIGN §B.3.
+Every issue has the form `{"code","severity":"error|warn|info","detail","hint"}`, and its code comes from the list in DESIGN §C.2.
+The authoritative machine-readable form is `share/schema/status-v1.json` (stream D; interpretations in
+`docs/rollout/handoff/D.md` §2); INSTALLED.json is described by `share/schema/installed-v1.json`.
 
 ### 9.5 Locks
 - **Acquire:** `mkdir state/<name>.lock`, then write `state/<name>.lock/owner.<shorthost>.<pid>` containing the
@@ -526,7 +530,19 @@ rendered from an `ssh_fragments: {<sshclass>: [<fragment>, ...]}` map in `config
   inside MC-2 the route is **unverified** — A6 picks direct-or-gateway with a comment, and S-01/S-04 confirm it live;
 - IERC test stands through `mu2edaq-gateway.fnal.gov`.
 
-`config/ssh-expectations.yaml` lists `{class, dest, expect:{user?, hostname?, proxyjump?, gssapidelegatecredentials?, warnweakcrypto?}}`. Install smoke tests and `status` both use it, through `ssh -G`.
+`config/ssh-expectations.yaml` has a top-level `expectations:` list of `{class, dest, expect:{...}}`; `class` is the
+**ssh class**; the keywords are `user hostname port proxyjump gssapiauthentication gssapidelegatecredentials
+gssapikeyexchange pubkeyauthentication warnweakcrypto`; `proxyjump: none` means direct. Evaluation is
+`ssh -G -F <cfg> <dest> true` with exit 0 and empty stderr (comparison rules: `docs/rollout/handoff/A6.md` §1.2). It is
+rendered to `generated/ssh-expectations.tsv` (`sshclass dest keyword value`) for the POSIX installer smoke test and
+`status` (D24).
+
+`ssh_fragments` rules: each list is in concatenation order (ascending NN); every class starts with
+`00-ignore-unknown, 10-mgr01-live`; every fragment file must be selected by at least one class. Route table (A6.md
+§1.1): MC-1 workers via g2gateway01 as mu2eshift from non-MC-1 classes; the IERC jump is not selected for `gateway`
+(mu2edaq-gateway would jump through itself) or `teststand`; `*-data*` names are never jumped. The release
+`ssh/config` is the concatenation in list order and is installed mode **0644** regardless of umask (ssh refuses a
+group-writable included file: every ssh of the account would fail).
 
 ## 14. Operator tools (Python) and the remote protocol
 
@@ -646,3 +662,10 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
     `settings.describe`, …) is documented in the module docstrings and `docs/rollout/handoff/B.md`.
   - §15 harness extensions and container package list.
   - Account `kind` ∈ `expert shifter subsystem console batch hwtest`; host-group names match `[a-z0-9][a-z0-9-]*`.
+- **1.2 (2026-12-08, Phase 2 A6/D merged).** §1 `generated/ssh-expectations.tsv`; §3 header of the managed
+  `.gitconfig`/`.ssh/config`; §7 "system gh"; §8 `status --source DIR`; §9.4 issue codes live in DESIGN C.2 and the
+  schemas in `share/schema/`; §13 expectation schema, `ssh_fragments` rules, route table, release `ssh/config` mode
+  0644. INSTALLED.json: empty `signer_fpr`/`deploy_run` are JSON `null` (harness fixed). The report's raw formats
+  (`mu2edaq-dotfiles/report-raw/1`, `report-run/1`) and account-script protocol (`@@facts`, `@@exists`,
+  `@@status rc=N`, `@@end`) are specified in `docs/rollout/handoff/D.md`. Open for integration: `report.*` keys in
+  `config/fleet.yaml` must not warn in deploy (D-5).
