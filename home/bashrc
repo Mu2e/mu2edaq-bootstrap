@@ -11,8 +11,23 @@
 # ~/.mu2edaq/disable.<short hostname>; a missing runtime. Safe mode keeps the system defaults.
 # Recovery: ssh -t ACCOUNT@HOST 'MU2EDAQ_DOTFILES_DISABLE=1 exec bash -l', then
 # mu2edaq-dotfiles doctor.
-# shellcheck source=/dev/null
-[ -f /etc/bashrc ] && . /etc/bashrc
+# The system bashrc first, as before. A script that runs "set -eu" and then sources ~/.bashrc
+# must survive it: "|| :" keeps "set -e" off its status, and "set -u" is lifted around it (the
+# EL and macOS files read unset variables, and that error ends a non-interactive shell).
+if [ -f /etc/bashrc ]; then
+  case $- in
+    *u*)
+      set +u
+      # shellcheck source=/dev/null
+      . /etc/bashrc || :
+      set -u
+      ;;
+    *)
+      # shellcheck source=/dev/null
+      . /etc/bashrc || :
+      ;;
+  esac
+fi
 if [ -z "${_mu2edaq_rc:-}" ] && [ -n "${HOME:-}" ]; then
   _mu2edaq_rc=1
   _mu2edaq_safe=

@@ -196,3 +196,31 @@ def test_noninteractive_leaves_no_driver_state(tmp_path):
     assert r.out == "none\n"
     r = run_shell("dash", home, ". ~/.profile; command -v _mu2edaq_noexit; command -v _mu2edaq_after || echo gone")
     assert r.out == "_mu2edaq_noexit\ngone\n", "sh flavour: only the exit delegate stays"
+
+
+#: Breakages after which the stubs find no entry file (safe mode, no-runtime): no ENV from us.
+NO_ENTRY_BREAKAGES = ("dangling-current", "no-current", "no-init")
+
+
+@pytest.mark.parametrize("kind,src", [
+    ("bash", ". ~/.bashrc"), ("bash", ". ~/.bash_profile"), ("bash", ". ~/.profile"),
+    ("sh", ". ~/.profile"), ("posix", ". ~/.profile"), ("posix", ". ~/.bashrc"), ("dash", ". ~/.profile"),
+], ids=["bash-bashrc", "bash-bash_profile", "bash-profile", "sh", "posix", "posix-bashrc", "dash"])
+@pytest.mark.parametrize("breakage", ("ok",) + a1.BREAKAGES)
+def test_scripts_with_set_eu_can_source_the_login_files(kind, src, breakage, tmp_path):
+    """Scripts often run "set -eu" and then source ~/.bashrc for the environment: they must
+    survive it (the system bashrc reads unset variables), keep their options, and get the ENV
+    phase, also with every broken install of B.11."""
+    if breakage == "unreadable-dotfiles-env" and a1.is_root():
+        pytest.skip("root reads a mode-000 file")
+    home = a1.install(tmp_path)
+    if breakage != "ok":
+        a1.break_install(home, breakage)
+    r = run_shell(kind, home, 'set -eu; %s; echo "A1:OPTS=$-"; echo "A1:ENV=${ENV-}"; echo A1:END=1' % src)
+    got = a1.kv_lines(r.out)
+    assert (r.rc, r.err) == (0, ""), r
+    assert got.get("END") == "1" and "e" in got["OPTS"] and "u" in got["OPTS"], r
+    if breakage in NO_ENTRY_BREAKAGES:
+        assert got["ENV"] == "", r
+    elif breakage != "no-core":  # without lib/core.sh: init/sh.sh exported ENV, init/bash.sh did not
+        assert got["ENV"] == "%s/.mu2edaq/current/init/shrc.sh" % home, r
