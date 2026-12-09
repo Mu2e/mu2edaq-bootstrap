@@ -33,6 +33,12 @@ df_scanned_dirs='sh.d csh.d functions.d host.d account.d init lib libexec bin'
 # df_integrity_scan HOME RELEASE_DIR: set df_int_state (ok | not-installed | manifest-missing |
 # manifest-corrupt) and df_int_findings, lines "<missing|modified|unexpected> <path>" sorted by
 # path. Status 0 only when the MANIFEST could be checked (findings may still exist).
+# One integrity rule set (contract 1.4, OD-3): this runs libexec/mu2edaq-integrity of the
+# running tree, the scanner of the login TAIL, bounded to 120 s. It checks INSTALLED.json
+# manifest_sha256, never opens a file that is not regular (a FIFO is "missing"), reports
+# symlinks in the scanned release directories as unexpected and rejects absolute, "." and
+# ".." MANIFEST paths. A run that could not hash (no sha256 tool, timeout, crash) returns 1 with
+# df_int_state "ok", which status reports as "error".
 df_integrity_scan() {
   df_int_state=ok
   df_int_findings=
@@ -42,44 +48,24 @@ df_integrity_scan() {
     df_int_state=not-installed
     return 1
   fi
-  _df_is_m=$_df_is_r/MANIFEST
-  if [ ! -f "$_df_is_m" ]; then
-    df_int_state=manifest-missing
-    return 1
-  fi
-  if ! LC_ALL=C awk '$0 !~ /^[0-9a-f]{64}  [A-Za-z0-9._\/@+-]+$/ { bad = 1; exit } END { exit bad }' \
-    "$_df_is_m" 2>/dev/null; then
-    df_int_state=manifest-corrupt
-    return 1
-  fi
-  if [ -r "$_df_is_r/INSTALLED.json" ]; then
-    _df_is_want=$(sed -n 's/.*"manifest_sha256"[[:space:]]*:[[:space:]]*"\([0-9a-f]\{64\}\)".*/\1/p' \
-      "$_df_is_r/INSTALLED.json" | head -n 1)
-    if [ -n "$_df_is_want" ] && [ "$_df_is_want" != "$(df_sha256 "$_df_is_m")" ]; then
-      df_int_state=manifest-corrupt
-      return 1
-    fi
-  fi
-  _df_is_t=${df_tmp:-${TMPDIR:-/tmp}}
-  _df_is_list=$_df_is_t/int.list.$$
-  _df_is_sums=$_df_is_t/int.sums.$$
-  awk '{ print $2 }' "$_df_is_m" >"$_df_is_list"
-  [ -n "${df_hasher:-}" ] || df_hash_tool || return 1
-  df_hash_list "$_df_is_h" "$_df_is_list" >"$_df_is_sums"
-  _df_is_pre=.mu2edaq/releases/${_df_is_r##*/}
-  for _df_is_sub in $df_scanned_dirs; do
-    [ -d "$_df_is_r/$_df_is_sub" ] || continue
-    (cd "$_df_is_r" && find "$_df_is_sub" -type f) 2>/dev/null | sed "s|^|$_df_is_pre/|"
-  done >"$_df_is_list.scan"
-  df_int_findings=$(
-    {
-      LC_ALL=C awk 'FILENAME == ARGV[1] { got[$2] = $1; next }
-        FILENAME == ARGV[2] { listed[$2] = 1; if (!($2 in got)) print $2 "\tmissing"; else if (got[$2] != $1) print $2 "\tmodified"; next }
-        { if (!($0 in listed)) print $0 "\tunexpected" }' "$_df_is_sums" "$_df_is_m" "$_df_is_list.scan"
-      if [ -e "$_df_is_h/.tcshrc" ] || [ -L "$_df_is_h/.tcshrc" ]; then printf '.tcshrc\tunexpected\n'; fi
-    } | LC_ALL=C sort | awk -F '\t' '{ print $2 " " $1 }'
-  )
-  rm -f "$_df_is_list" "$_df_is_sums" "$_df_is_list.scan"
+  _df_is_bin=$df_rt/libexec/mu2edaq-integrity
+  [ -f "$_df_is_bin" ] || return 1
+  _df_is_rc=0
+  _df_is_out=$(df_timeout 120 env DF_RT="$df_rt" /bin/sh "$_df_is_bin" --json --home "$_df_is_h" \
+    --release "$_df_is_r" </dev/null 2>/dev/null 3>&-) || _df_is_rc=$?
+  # The top-level status is the one followed by "clean" (the files carry a status each).
+  _df_is_st=$(printf '%s\n' "$_df_is_out" | sed -n 's/.*"status":"\([a-z-]*\)","clean".*/\1/p' | head -n 1)
+  case $_df_is_rc:$_df_is_st in
+    0:clean) return 0 ;;
+    1:drift) ;;
+    4:manifest-missing | 4:manifest-corrupt) df_int_state=$_df_is_st; return 1 ;;
+    4:no-release | 4:no-home) df_int_state=not-installed; return 1 ;;
+    *) return 1 ;;
+  esac
+  # The findings: {"status":"...","path":"..."} objects (paths are in the INTERFACES 0 charset,
+  # so they need no unescaping).
+  df_int_findings=$(printf '%s\n' "$_df_is_out" | sed -e 's/.*"files":\[//' -e 's/\]}[[:space:]]*$//' |
+    tr '}' '\n' | sed -n 's/.*"status":"\([a-z]*\)","path":"\([^"]*\)".*/\1 \2/p')
   return 0
 }
 

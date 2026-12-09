@@ -486,7 +486,21 @@ def write_manifest(home, release_dir):
     path = release_dir / "MANIFEST"
     _write_bytes(path, _manifest_text(_manifest_entries(home, release_dir,
                                                         exclude=MANIFEST_EXCLUDED)).encode(), 0o644)
+    set_manifest_sha256(release_dir)
     return path
+
+
+def set_manifest_sha256(release_dir):
+    # type: (Union[str, Path]) -> None
+    """Make INSTALLED.json's manifest_sha256 name the current MANIFEST, as the installer does
+    whenever it writes one (a MANIFEST whose hash differs is corrupt: INTERFACES 9.1, 1.4)."""
+    release_dir = Path(release_dir)
+    ij = release_dir / "INSTALLED.json"
+    if not ij.is_file() or not (release_dir / "MANIFEST").is_file():
+        return
+    doc = json.loads(ij.read_text())
+    doc["manifest_sha256"] = sha256_file(release_dir / "MANIFEST")
+    _write_bytes(ij, (json.dumps(doc, separators=(",", ":")) + "\n").encode(), 0o644)
 
 
 def read_manifest(path):

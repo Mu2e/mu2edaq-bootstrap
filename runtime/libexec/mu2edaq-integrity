@@ -15,8 +15,10 @@
 # packages/} and *.local (MANIFEST lines naming them are ignored). Only regular files are hashed
 # (a FIFO in place of a managed file is "missing", it is never opened), all in one sha256sum
 # (or "shasum -a 256") run. Exit 0 clean, 1 drift, 2 usage, 4 nothing to check against: no
-# release (current missing or dangling), MANIFEST missing or corrupt, release outside the home,
-# no sha256 tool. --json prints one object (schema mu2edaq-dotfiles/integrity/1) instead of the
+# release (current missing or dangling), MANIFEST missing or corrupt (a malformed line, or its
+# sha256 differs from INSTALLED.json manifest_sha256), release outside the home, no sha256 tool.
+# This is the one integrity rule set (contract 1.4, OD-3): mu2edaq-dotfiles verify, status,
+# repair and the install no-op check run this script too. --json prints one object (schema mu2edaq-dotfiles/integrity/1) instead of the
 # lines, with the same exit status. Never writes anything. POSIX sh.
 
 _me=mu2edaq-integrity
@@ -184,33 +186,61 @@ cd "$_hp" || _finish no-home 4 "cannot enter the home $_hp"
 
 # 1. Validate the MANIFEST with builtins: "<64 hex>  <path>", the path in the INTERFACES 0
 #    charset, relative, without empty, "." or ".." components; one bad line makes it corrupt.
-#    Lines naming never-scanned paths are dropped unread. Regular readable files become the
-#    positional parameters (hashed in one run); anything else is missing at once, unopened.
-#    _valid gets "<hash> <path> <h|m>" lines (h: hashed, m: reported missing already).
-_valid=
-_missing=
-set --
-while IFS= read -r _l || [ -n "$_l" ]; do
-  _h=${_l%%"  "*}
-  _p=${_l#*"  "}
-  if [ "$_h  $_p" != "$_l" ] || [ ${#_h} -ne 64 ]; then _corrupt; fi
-  case $_h in *[!0-9a-f]*) _corrupt ;; esac
-  case $_p in '' | /* | */ | *//* | *[!A-Za-z0-9._/@+-]*) _corrupt ;; esac
-  case /$_p/ in */./* | */../*) _corrupt ;; esac
-  case $_p in
-    .mu2edaq/local | .mu2edaq/local/* | .mu2edaq/state | .mu2edaq/state/* | .mu2edaq/gnupg | \
-      .mu2edaq/gnupg/* | .mu2edaq/backups | .mu2edaq/backups/* | .mu2edaq/packages | \
-      .mu2edaq/packages/* | .mu2edaq/secrets.env | .mu2edaq/dotfiles.env | *.local | *.local/*)
-      continue ;;
-  esac
-  if [ -f "$_p" ] && [ -r "$_p" ]; then
-    set -- "$@" "$_p"
-    _valid="$_valid$_h $_p h$_df_nl"
-  else
-    _valid="$_valid$_h $_p m$_df_nl"
-    _missing="${_missing}missing $_p$_df_nl"
-  fi
-done <"$_manifest"
+#    Lines naming never-scanned paths are dropped unread. _vlist PRINTS one line per entry,
+#    "<hash> <path> h" for a readable regular file (hashed below) or "<hash> <path> m" for
+#    anything else (missing at once, never opened: a FIFO cannot hang a login), or "#corrupt".
+#    The output is captured once: appending to a variable or to "$@" per line re-expands the
+#    whole list each time, which made this loop quadratic (13.8 of 20 ms at 100 lines).
+_vlist() {
+  while IFS= read -r _l || [ -n "$_l" ]; do
+    _h=${_l%%"  "*}
+    _p=${_l#*"  "}
+    if [ "$_h  $_p" != "$_l" ] || [ ${#_h} -ne 64 ]; then echo '#corrupt'; return 0; fi
+    case $_h in *[!0-9a-f]*) echo '#corrupt'; return 0 ;; esac
+    case $_p in '' | /* | */ | *//* | *[!A-Za-z0-9._/@+-]*) echo '#corrupt'; return 0 ;; esac
+    case /$_p/ in */./* | */../*) echo '#corrupt'; return 0 ;; esac
+    case $_p in
+      .mu2edaq/local | .mu2edaq/local/* | .mu2edaq/state | .mu2edaq/state/* | .mu2edaq/gnupg | \
+        .mu2edaq/gnupg/* | .mu2edaq/backups | .mu2edaq/backups/* | .mu2edaq/packages | \
+        .mu2edaq/packages/* | .mu2edaq/secrets.env | .mu2edaq/dotfiles.env | *.local | *.local/*)
+        continue ;;
+    esac
+    if [ -f "$_p" ] && [ -r "$_p" ]; then
+      printf '%s %s h\n' "$_h" "$_p"
+    else
+      printf '%s %s m\n' "$_h" "$_p"
+    fi
+  done <"$_manifest"
+}
+_valid=$(_vlist)
+case $_df_nl$_valid$_df_nl in *"$_df_nl#corrupt$_df_nl"*) _corrupt ;; esac
+
+# 1b. INSTALLED.json names the sha256 of the complete MANIFEST (INTERFACES 9.2): an edited but
+#     well-formed MANIFEST is corrupt too (one rule set with mu2edaq-dotfiles verify and status,
+#     contract 1.4, OD-3). Read with builtins; INSTALLED.json is one line.
+_want_ms=
+if [ -f "$_rp/INSTALLED.json" ] && [ -r "$_rp/INSTALLED.json" ]; then
+  while IFS= read -r _l || [ -n "$_l" ]; do
+    case $_l in *'"manifest_sha256"'*) ;; *) continue ;; esac
+    _l=${_l#*'"manifest_sha256"'}
+    _l=${_l#*\"}
+    _l=${_l%%\"*}
+    if [ ${#_l} -eq 64 ]; then
+      case $_l in *[!0-9a-f]*) ;; *) _want_ms=$_l ;; esac
+    fi
+    break
+  done <"$_rp/INSTALLED.json"
+fi
+
+# The hashed paths become the positional parameters in one expansion (they are in the INTERFACES
+# 0 charset: no blank, no glob character).
+set -f
+_oifs=$IFS
+IFS=$_df_nl
+# shellcheck disable=SC2046 # one word per line, by design
+set -- $(printf '%s\n' "$_valid" | awk '$3 == "h" { print $2 }')
+IFS=$_oifs
+set +f
 
 # _scan: the non-directories in the release directories that login code sources or runs.
 _scan() {
@@ -221,28 +251,32 @@ _scan() {
   [ $# -eq 0 ] || find "$@" ! -type d -print 2>/dev/null
 }
 
-# 2. One awk pass: the missing lines and ~/.tcshrc go straight through; then come the MANIFEST
-#    entries, the hashes and the scanned files, each after a marker line ("#" never starts a
-#    path or a hash). The result is sorted by path, then status.
+# 2. One awk pass: ~/.tcshrc goes straight through; then come the MANIFEST entries, the hashes
+#    (MANIFEST's own last) and the scanned files, each after a marker line ("#" never starts a
+#    path or a hash). The result is sorted by path, then status; "#corrupt" when MANIFEST's hash
+#    is not the one INSTALLED.json names.
 _out=$(
   {
-    printf '%s' "$_missing"
     if [ -e .tcshrc ] || [ -L .tcshrc ]; then
       printf 'unexpected .tcshrc\n'
     fi
-    printf '#valid\n%s' "$_valid"
+    printf '#valid\n%s\n' "$_valid"
     printf '#actual\n'
-    [ $# -eq 0 ] || _hash "$@" 2>/dev/null
+    _hash "$@" "$_manifest" 2>/dev/null
     printf '#found\n'
     _scan
-  } | awk -v pre="$_hp/" '
+  } | awk -v pre="$_hp/" -v mpath="$_manifest" -v mwant="$_want_ms" '
     $0 == "#valid" { sec = 1; next }
     $0 == "#actual" { sec = 2; next }
     $0 == "#found" { sec = 3; next }
     sec == 0 { print; next }
-    sec == 1 { want[$2] = $1; hashed[$2] = ($3 == "h"); next }
+    sec == 1 { if (NF == 3) { want[$2] = $1; hashed[$2] = ($3 == "h") } next }
     sec == 2 {
-      if (length($0) > 66 && substr($0, 65, 2) == "  ") got[substr($0, 67)] = substr($0, 1, 64)
+      if (length($0) > 66 && substr($0, 65, 2) == "  ") {
+        p = substr($0, 67)
+        if (p == mpath) mgot = substr($0, 1, 64)
+        else got[p] = substr($0, 1, 64)
+      }
       next
     }
     sec == 3 {
@@ -252,14 +286,16 @@ _out=$(
       next
     }
     END {
+      if (mwant != "" && mgot != mwant) print "#corrupt"
       for (p in want) {
-        if (!hashed[p]) continue
-        if (!(p in got)) print "missing " p
+        if (!hashed[p]) print "missing " p
+        else if (!(p in got)) print "missing " p
         else if (got[p] != want[p]) print "modified " p
       }
     }
   ' | sort -t ' ' -k2,2 -k1,1
 )
+case $_df_nl$_out$_df_nl in *"$_df_nl#corrupt$_df_nl"*) _out=; _corrupt ;; esac
 if [ -n "$_out" ]; then
   _finish drift 1
 fi

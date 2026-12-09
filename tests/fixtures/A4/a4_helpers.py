@@ -110,6 +110,11 @@ def build_tree(dst, version="0.9.0", edits=None, verifier="accept", tools_tsv=""
     shutil.copyfile(str(REPO_ROOT / "runtime" / "bin" / "mu2edaq-dotfiles"),
                     str(dst / "runtime" / "bin" / "mu2edaq-dotfiles"))
     os.chmod(str(dst / "runtime" / "bin" / "mu2edaq-dotfiles"), 0o755)
+    # status, verify and repair run the one integrity scanner (contract 1.4, OD-3).
+    (dst / "runtime" / "libexec").mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(str(REPO_ROOT / "runtime" / "libexec" / "mu2edaq-integrity"),
+                    str(dst / "runtime" / "libexec" / "mu2edaq-integrity"))
+    os.chmod(str(dst / "runtime" / "libexec" / "mu2edaq-integrity"), 0o755)
     gen = dst / "runtime" / "generated"
     gen.mkdir(parents=True, exist_ok=True)
     for src in sorted((REPO_ROOT / "runtime" / "generated").iterdir()):

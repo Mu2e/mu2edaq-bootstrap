@@ -127,6 +127,7 @@ def test_never_scanned_paths_are_never_read(home):
     entries = manifest.read_text().splitlines() + extra
     entries.sort(key=lambda l: l[66:].encode())
     manifest.write_text("\n".join(entries) + "\n")
+    layout.set_manifest_sha256(rel)
     res = integrity(home, timeout=20)
     assert (res.returncode, res.stdout, res.stderr) == (0, "", "")
 
