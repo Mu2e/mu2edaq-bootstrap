@@ -37,7 +37,9 @@ def test_session_kinit(installed_home, shim_env, shim_calls):
    is set, the shim prints those files and exits with RC (default 0), skipping its default
    behaviour. (`curl` writes the stdout file to `-o FILE` when given.)
 4. **Pass-through.** `SHIM_<NAME>_PASSTHROUGH=1` records the call and then runs the real command
-   (first one on PATH outside `tests/fakes/bin`); exit 127 when there is none.
+   (first one on PATH outside `tests/fakes/bin`, then in the colon list `SHIM_REAL_PATH`, then the
+   system directories); exit 127 when there is none. `SHIM_REAL_PATH` reaches tools such as Homebrew's
+   gpg from a fake fleet host, whose account scripts run with `PATH=/usr/bin:/bin`.
 5. Otherwise the default behaviour below.
 
 `<NAME>` is the command name in upper case: `SHIM_KINIT_RC`, `SHIM_SSH_STDERR_FILE`, ...

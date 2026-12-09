@@ -95,14 +95,16 @@ shim_canned() {
   fi
 }
 
-# shim_find_real NAME: set _shim_real to the first executable NAME on PATH (then /usr/bin, /bin,
-# /usr/sbin, /sbin) that is not in this shim directory. Returns 1 when there is none.
+# shim_find_real NAME: set _shim_real to the first executable NAME on PATH (then $SHIM_REAL_PATH, a
+# colon list for tools outside the system directories such as Homebrew's gpg on a fake fleet host whose
+# PATH is /usr/bin:/bin, then /usr/bin, /bin, /usr/sbin, /sbin) that is not in this shim directory.
+# Returns 1 when there is none.
 shim_find_real() {
   _shim_real=
   _shim_oifs=$IFS
   IFS=:
   set -f
-  for _shim_d in $PATH /usr/bin /bin /usr/sbin /sbin; do
+  for _shim_d in $PATH ${SHIM_REAL_PATH:-} /usr/bin /bin /usr/sbin /sbin; do
     [ -n "$_shim_d" ] || continue
     # -ef (same file) is supported by the test builtin of dash, bash, ksh and busybox.
     # shellcheck disable=SC3013
