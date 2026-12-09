@@ -15,6 +15,7 @@ every tool of /usr/bin and /bin except tcsh and csh.
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -94,8 +95,12 @@ def test_baseline_samples_heads_and_absent_tcsh(tmp_path, shell, no_tcsh_bin):
         assert isinstance(entry["stdout_head"], str) and isinstance(entry["stderr_head"], str)
     for cmd in ("sh -l", "bash -c true"):
         assert smoke[cmd]["stdout_bytes"] == 0 and smoke[cmd]["stderr_bytes"] == 0
-    # the stand-in stubs are silent: whatever bash -l -i prints without a tty, the empty home prints too
-    assert smoke["bash -l -i"]["stderr_head"] == smoke["bash -l -i"]["baseline"]["stderr_head"]
+    # the stand-in stubs are silent: whatever bash -l -i prints without a tty, the empty home prints too (bash on
+    # Linux names its process group: "cannot set terminal process group (23601)", another number in every run)
+    def same(text):
+        return re.sub(r"\(-?[0-9]+\)", "(N)", text)
+
+    assert same(smoke["bash -l -i"]["stderr_head"]) == same(smoke["bash -l -i"]["baseline"]["stderr_head"])
     assert "legacy-rc-file-must-not-run" not in proc.stdout + proc.stderr
     assert leftovers == [], "sandbox, baseline or scratch directory left: %s" % leftovers
 
