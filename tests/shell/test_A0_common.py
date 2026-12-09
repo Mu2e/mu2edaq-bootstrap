@@ -376,13 +376,38 @@ def test_timeout_passes_stdin_and_does_not_hold_output(tmp_path, shell, mode):
 @shells
 def test_timeout_fallback_leaves_no_orphaned_timer(tmp_path, shell):
     """Instant commands make the caller TERM the watchdog right after it starts: the timer
-    sleep must still be killed (regression: it was orphaned and held the stderr pipe)."""
+    sleep must still be killed (regression: it was orphaned and held the stderr pipe).
+
+    What is asserted: no "sleep 37" survives, the pipes reach EOF as soon as the shell exits
+    (nothing it started holds them), and the calls are fast. The time bound is load-tolerant:
+    a TERM that reaches the watchdog after bash checked its pending traps but before "wait"
+    blocks is only acted on when the timer ends, so under load one call in a few hundred waits
+    for its full 37 s timer (reproduced: 1 of 480 calls, 12 loops of 40 on a loaded macOS
+    host). That call is still bounded by the timeout it asked for (the df_timeout contract);
+    only the fallback (no timeout(1), i.e. macOS) has the window. At most two such calls are
+    tolerated; the old fixed "40 calls in < 30 s" failed at 37.4 s under load (A2 R11, A3 R4).
+    """
     _home, env = _env(tmp_path, {"DF_TIMEOUT_FALLBACK": "1"})
-    t0 = time.time()
-    res = _common(shell, 'i=0; while [ $i -lt 40 ]; do df_timeout 37 true || echo "rc=$?"; '
-                         'i=$((i + 1)); done; echo ok', env, timeout=120)
-    assert (res.returncode, res.stdout, res.stderr) == (0, "ok\n", "")
-    assert time.time() - t0 < 30
+    body = ('i=0; while [ $i -lt 40 ]; do t0=$(date +%s); df_timeout 37 true || echo "rc=$?"; '
+            'echo "secs=$(($(date +%s) - t0))" >&2; i=$((i + 1)); done; echo ok')
+    proc = subprocess.Popen(list(shell[1]) + ["-c", ". %s\n%s" % (h.sq(COMMON), body)], env=dict(env),
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        proc.wait(timeout=200)
+        exited = time.monotonic()
+        # EOF on both pipes right after the shell itself exited: an orphaned timer would hold
+        # them until its sleep ends (that would hang "ssh host cmd" in production).
+        out, err = proc.communicate(timeout=10)
+        assert time.monotonic() - exited < 5, "a process the shell started still holds its pipes"
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+            proc.communicate()
+    secs = [int(line[5:]) for line in err.decode().splitlines() if line.startswith("secs=")]
+    rest = [line for line in err.decode().splitlines() if not line.startswith("secs=")]
+    assert (proc.returncode, out.decode(), rest, len(secs)) == (0, "ok\n", [], 40)
+    slow = [s for s in secs if s >= 5]
+    assert len(slow) <= 2 and all(s <= 37 + 2 + 5 for s in slow), secs
     time.sleep(0.5)
     ps = subprocess.run(["ps", "-A", "-o", "args="], capture_output=True, text=True).stdout
     assert [l for l in ps.splitlines() if l.strip() == "sleep 37"] == []
