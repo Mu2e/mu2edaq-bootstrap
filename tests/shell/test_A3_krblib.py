@@ -206,7 +206,11 @@ def test_identity_emit_and_tokens(shell, rt, env):
     rc, out, err = _lib(shell[1], rt, body, env)
     assert rc == 0 and err == ""
     home = env["HOME"]
-    assert out.splitlines() == [
+    # Contract 1.4: the tty marker is paired with the terminal session where /proc tells it.
+    lines = out.splitlines()
+    sess = [l for l in lines if l.startswith("export MU2EDAQ_TTY_SESSION=")]
+    assert len(sess) == (1 if os.path.isfile("/proc/self/stat") else 0), lines
+    assert [l for l in lines if l not in sess] == [
         "export MU2EDAQ_PERSON='testpersona';", "export MU2EDAQ_PERSON_SRC='krb5-login';",
         "export MU2EDAQ_PERSON_TTY='/dev/pts/3';", "export GIT_AUTHOR_NAME='Test Persona';",
         "export GIT_AUTHOR_EMAIL='testpersona@example.org';", "export GIT_COMMITTER_NAME='Test Persona';",

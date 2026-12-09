@@ -29,6 +29,12 @@
 #   identity --clear       Unset the person variables. A cache made by --krb on this tty is
 #                          destroyed and KRB5CCNAME goes back to MU2EDAQ_KRB_PREV (else
 #                          MU2EDAQ_KRB_CC, else unset).
+#   identity --logout PID  Run by the logout drivers (init/bash_logout.sh, init/logout.csh) with
+#                          the exiting shell's pid: when PID leads its terminal session (the
+#                          login shell itself, not a nested one), the --krb cache bound to this
+#                          terminal is destroyed, as --clear would. A person's TGT must not
+#                          outlive the login: every later user of the account can read it.
+#                          Nothing else is touched (never the group cache, D18). Contract 1.4.
 #   identity [""]          Same as whoami.
 #   krb <id>               A service identity through mu2edaq-kerberos (>= 1.3.0):
 #                          get-kerberos-ticket <id> --addr <VAULT_ADDR> --kv-mount <VAULT_KV_MOUNT>
@@ -59,7 +65,7 @@ _i_nl='
 
 _i_usage() {
   printf '%s\n' \
-    "usage: $_i_prog --sh|--csh identity [<user> [--krb] | --clear]" \
+    "usage: $_i_prog --sh|--csh identity [<user> [--krb] | --clear | --logout PID]" \
     "       $_i_prog --sh|--csh krb <id>|--group|--back|--list" \
     "       $_i_prog --sh|--csh vault-login" \
     "       $_i_prog [--sh|--csh] whoami" \
@@ -143,10 +149,28 @@ _i_have_tty() {
   [ "$_i_tty" != notty ] && (: </dev/tty) 2>/dev/null
 }
 
-# _i_bound: status 0 if the person variables belong to this tty (or binding is off).
+# _i_bound: status 0 if the person variables belong to this terminal: this tty and, where it
+# can be told, this terminal session (a reused /dev/pts number is another terminal; contract
+# 1.4), or binding is off.
 _i_bound() {
   [ "${MU2EDAQ_DOTFILES_IDENTITY_BIND:-tty}" = off ] && return 0
-  [ -n "${MU2EDAQ_PERSON_TTY:-}" ] && [ "$MU2EDAQ_PERSON_TTY" = "$_i_tty" ]
+  [ -n "${MU2EDAQ_PERSON_TTY:-}" ] && [ "$MU2EDAQ_PERSON_TTY" = "$_i_tty" ] && ! df_bind_stale
+}
+
+# _i_krb_here: status 0 if MU2EDAQ_KRB_TTY names this terminal (tty and session).
+_i_krb_here() {
+  [ "$_i_tty" != notty ] && [ "${MU2EDAQ_KRB_TTY:-}" = "$_i_tty" ] && ! df_bind_stale
+}
+
+# _i_drop_vault: unset a Vault token this machinery obtained (MU2EDAQ_VAULT_TTY marks it): it
+# belongs to the person it was obtained for. A token the user set without the marker stays.
+_i_drop_vault() {
+  [ -n "${MU2EDAQ_VAULT_TTY:-}" ] || return 0
+  for _i_var in $df_vault_vars; do
+    df_emit_unset "$_i_var"
+    unset "$_i_var"
+  done
+  _i_err "the Vault token of the previous identity was dropped (mu2e-vault-login gets one)"
 }
 
 _i_destroy() {
@@ -235,8 +259,19 @@ _i_identity() {
   _i_user=
   _i_krbflag=0
   _i_clear=0
+  _i_logout=
   for _i_a in "$@"; do
+    if [ "$_i_logout" = next ]; then
+      case $_i_a in '' | *[!0-9]*)
+        _i_err "identity: --logout needs a process id"
+        return 2
+        ;;
+      esac
+      _i_logout=$_i_a
+      continue
+    fi
     case $_i_a in
+      --logout) _i_logout=next ;;
       --krb) _i_krbflag=1 ;;
       --clear) _i_clear=1 ;;
       '') ;;
@@ -253,6 +288,14 @@ _i_identity() {
         ;;
     esac
   done
+  if [ -n "$_i_logout" ]; then
+    if [ "$_i_logout" = next ] || [ -n "$_i_user" ] || [ "$_i_krbflag" = 1 ] || [ "$_i_clear" = 1 ]; then
+      _i_err "identity: --logout takes exactly one process id"
+      return 2
+    fi
+    _i_identity_logout "$_i_logout"
+    return $?
+  fi
   if [ "$_i_clear" = 1 ]; then
     if [ -n "$_i_user" ] || [ "$_i_krbflag" = 1 ]; then
       _i_err "identity: --clear takes no other argument"
@@ -288,6 +331,7 @@ _i_identity() {
     _i_identity_krb "$_i_user"
   else
     _i_drop_identity_cc
+    [ "${MU2EDAQ_PERSON:-}" = "$_i_user" ] || _i_drop_vault
     df_identity_emit "$_i_user" mu2e-identity "$_i_tty" || return 1
     _i_identity_note "$_i_user"
   fi
@@ -321,6 +365,7 @@ _i_identity_krb() {
     return 1
   fi
   _i_drop_identity_cc
+  [ "${MU2EDAQ_PERSON:-}" = "$1" ] || _i_drop_vault
   _i_prev=${KRB5CCNAME-}
   df_identity_emit "$1" mu2e-identity-krb "$_i_tty" || return 1
   _i_set_cc "$_i_new"
@@ -331,9 +376,17 @@ _i_identity_krb() {
   return 0
 }
 
+_i_identity_logout() {
+  [ -n "${MU2EDAQ_IDENTITY_CC:-}" ] || return 0
+  df_pid_is_session_leader "$1" || return 0
+  _i_drop_identity_cc
+  return 0
+}
+
 _i_identity_clear() {
   _i_had=${MU2EDAQ_PERSON:-}
   _i_drop_identity_cc
+  _i_drop_vault
   for _i_var in $df_person_vars; do
     df_emit_unset "$_i_var"
   done
@@ -436,7 +489,7 @@ _i_krb_service() {
 _i_krb_group() {
   _i_uid || return 1
   _i_acct
-  if [ -n "${MU2EDAQ_KRB_CC:-}" ] && [ "${MU2EDAQ_KRB_TTY:-}" = "$_i_tty" ] &&
+  if [ -n "${MU2EDAQ_KRB_CC:-}" ] && _i_krb_here &&
     [ "$(df_cc_class "$MU2EDAQ_KRB_CC" "$_i_uidv")" = ours ]; then
     _i_target=$MU2EDAQ_KRB_CC
   elif ! _i_target=$(df_new_private_cc "$_i_uidv"); then
@@ -475,6 +528,7 @@ _i_krb_group() {
   fi
   df_emit_export MU2EDAQ_KRB_CC "$_i_target"
   df_emit_export MU2EDAQ_KRB_TTY "$_i_tty"
+  df_emit_bind_session
   _i_cc_desc "$_i_target"
   _i_err "group identity: $_i_desc"
   return 0
@@ -484,6 +538,19 @@ _i_krb_back() {
   if [ -z "${MU2EDAQ_KRB_PREV+x}" ]; then
     _i_err "krb --back: nothing to go back to (MU2EDAQ_KRB_PREV is not set)"
     return 1
+  fi
+  # The previous cache belongs to the terminal it was made on, and a person's ticket only to
+  # that person's bound identity (it may be another shifter's mu2e-identity --krb TGT).
+  if [ -n "${MU2EDAQ_KRB_TTY:-}" ] && ! _i_krb_here; then
+    _i_err "krb --back: MU2EDAQ_KRB_PREV belongs to another terminal (${MU2EDAQ_KRB_TTY%%#*}); nothing changed"
+    return 1
+  fi
+  if [ -n "$MU2EDAQ_KRB_PREV" ]; then
+    _i_bp=$(df_cc_principal "$MU2EDAQ_KRB_PREV") || _i_bp=
+    if df_is_person "$_i_bp" && { [ "${_i_bp%@*}" != "${MU2EDAQ_PERSON:-}" ] || ! _i_bound; }; then
+      _i_err "krb --back: the previous cache holds a person's ticket that is not this shell's identity; nothing changed"
+      return 1
+    fi
   fi
   _i_cur=${KRB5CCNAME-}
   _i_set_cc "$MU2EDAQ_KRB_PREV"
@@ -579,6 +646,7 @@ _i_vault_login() {
   df_emit_export VAULT_TOKEN "$df_vault_token"
   df_emit_export BAO_TOKEN "$df_vault_token"
   df_emit_export MU2EDAQ_VAULT_TTY "$_i_tty"
+  df_emit_bind_session
   df_vault_token=
   _i_err "Vault token for $_i_person from ${_i_addr%/} in this shell (tty $_i_tty); not stored on disk"
   return 0
@@ -598,7 +666,9 @@ _i_whoami() {
   printf 'mu2e-whoami\n' >&"$_i_report_fd"
   _i_report account "${_i_acctv:-unknown}@$_i_host (${_i_mode:-report}, tty $_i_tty)"
   if [ -n "${MU2EDAQ_PERSON:-}" ]; then
-    if [ "${MU2EDAQ_PERSON_TTY:-}" = "$_i_tty" ]; then
+    if [ "${MU2EDAQ_PERSON_TTY:-}" = "$_i_tty" ] && df_bind_stale; then
+      _i_bt="$_i_tty, but an earlier terminal session on that name"
+    elif [ "${MU2EDAQ_PERSON_TTY:-}" = "$_i_tty" ]; then
       _i_bt='this tty'
     else
       _i_bt="${MU2EDAQ_PERSON_TTY:-no tty}, not this tty"

@@ -537,6 +537,9 @@ def test_bash_tcsh_parity_of_the_installed_environment(inst, tmp_path, login):
         for key in ("KRB5CCNAME", "MU2EDAQ_KRB_CC"):
             delta[key] = "ours" if x.OURS_RE.match(env.get(key, "")) else env.get(key)
         delta["MU2EDAQ_KRB_TTY"] = "tty" if env.get("MU2EDAQ_KRB_TTY", "").startswith("/dev/") else None
+        # Contract 1.4: the terminal session of the markers (Linux /proc; absent elsewhere).
+        sess = env.get("MU2EDAQ_TTY_SESSION")
+        delta["MU2EDAQ_TTY_SESSION"] = "session" if sess and re.match(r"^\d+(\.\d+)?$", sess) else sess
         if not os.path.exists("/sys/devices/system/cpu/online"):
             delta.pop("CETPKG_J", None)  # INTERFACES 4: sh/bash read /sys only; csh uses getconf
         known = set(ALIASES) | set(IDENTITY_COMMANDS) | {"ejc"} | BASH_ONLY_NAMES

@@ -18,7 +18,11 @@
 #   0. Binding (IDENTITY_BIND=tty, also with KRB=off): when MU2EDAQ_PERSON_TTY is set and is not
 #      T, the person variables (MU2EDAQ_PERSON, _SRC, _TTY, GIT_AUTHOR_*, GIT_COMMITTER_*,
 #      GIT_SSH_COMMAND, MU2EDAQ_IDENTITY_CC) are unset; when MU2EDAQ_VAULT_TTY is set and is not T,
-#      VAULT_TOKEN, BAO_TOKEN and MU2EDAQ_VAULT_TTY are unset. Unmarked variables are untouched.
+#      VAULT_TOKEN, BAO_TOKEN and MU2EDAQ_VAULT_TTY are unset; MU2EDAQ_KRB_PREV, which may name a
+#      person's cache, is unset unless MU2EDAQ_KRB_TTY is T. A marker equal to T still belongs to
+#      another terminal when MU2EDAQ_TTY_SESSION names another terminal session (a reused
+#      /dev/pts number: tmux, screen or a VNC session keep the old values): then all of them are
+#      unset (contract 1.4). Unmarked variables are untouched.
 #   1. KRB=off: nothing else.
 #   2. T = MU2EDAQ_KRB_TTY (T is not notty) and the cache class is not shared: the cache is kept
 #      (nested shell or re-source).
@@ -94,18 +98,33 @@ _s_version() {
 # --------------------------------------------------------------------------------------------
 
 _s_bind() {
+  _s_stale=0
+  _s_krb_here=0
+  [ "$_s_tty" != notty ] && [ "$_s_tty" = "${MU2EDAQ_KRB_TTY:-}" ] && _s_krb_here=1
   [ "${MU2EDAQ_DOTFILES_IDENTITY_BIND:-tty}" = off ] && return 0
-  if [ -n "${MU2EDAQ_PERSON_TTY:-}" ] && [ "$MU2EDAQ_PERSON_TTY" != "$_s_tty" ]; then
+  if df_bind_stale; then
+    _s_stale=1
+    _s_krb_here=0
+    df_emit_unset MU2EDAQ_TTY_SESSION
+    unset MU2EDAQ_TTY_SESSION
+  fi
+  if [ -n "${MU2EDAQ_PERSON_TTY:-}" ] && { [ "$MU2EDAQ_PERSON_TTY" != "$_s_tty" ] || [ "$_s_stale" = 1 ]; }; then
     for _s_var in $df_person_vars; do
       df_emit_unset "$_s_var"
       unset "$_s_var"
     done
   fi
-  if [ -n "${MU2EDAQ_VAULT_TTY:-}" ] && [ "$MU2EDAQ_VAULT_TTY" != "$_s_tty" ]; then
+  if [ -n "${MU2EDAQ_VAULT_TTY:-}" ] && { [ "$MU2EDAQ_VAULT_TTY" != "$_s_tty" ] || [ "$_s_stale" = 1 ]; }; then
     for _s_var in $df_vault_vars; do
       df_emit_unset "$_s_var"
       unset "$_s_var"
     done
+  fi
+  # MU2EDAQ_KRB_PREV names a cache of the context it was made in (after mu2e-identity <user>
+  # --krb and mu2e-krb --group it is that person's TGT): it never travels to another terminal.
+  if [ -n "${MU2EDAQ_KRB_PREV+x}" ] && [ "$_s_krb_here" = 0 ]; then
+    df_emit_unset MU2EDAQ_KRB_PREV
+    unset MU2EDAQ_KRB_PREV
   fi
   return 0
 }
@@ -131,6 +150,7 @@ _s_vault_login() {
     df_emit_export VAULT_TOKEN "$df_vault_token"
     df_emit_export BAO_TOKEN "$df_vault_token"
     df_emit_export MU2EDAQ_VAULT_TTY "$_s_tty"
+    df_emit_bind_session
   else
     df_emit_note "no Vault token: $df_vault_why"
   fi
@@ -188,8 +208,8 @@ _s_main() {
   _s_cc=${KRB5CCNAME:-}
   _s_cls=$(df_cc_class "$_s_cc" "$_s_uid")
 
-  # Same tty and not the shared cache: a nested shell or a re-source keeps what it has.
-  if [ "$_s_tty" != notty ] && [ "$_s_tty" = "${MU2EDAQ_KRB_TTY:-}" ] && [ "$_s_cls" != shared ]; then
+  # Same terminal and not the shared cache: a nested shell or a re-source keeps what it has.
+  if [ "$_s_krb_here" = 1 ] && [ "$_s_cls" != shared ]; then
     return 0
   fi
 
@@ -239,6 +259,7 @@ _s_main() {
   df_emit_export KRB5CCNAME "$_s_new"
   df_emit_export MU2EDAQ_KRB_CC "$_s_new"
   df_emit_export MU2EDAQ_KRB_TTY "$_s_tty"
+  df_emit_bind_session
   [ -z "${MU2EDAQ_KRB_PREV+x}" ] || df_emit_unset MU2EDAQ_KRB_PREV
   [ -z "${MU2EDAQ_IDENTITY_CC+x}" ] || df_emit_unset MU2EDAQ_IDENTITY_CC
   return 0

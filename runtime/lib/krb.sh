@@ -81,6 +81,21 @@
 #                                is never written to a file (~/.vault-token included).
 #   df_krb_timeout               Set df_krb_to to the KRB_TIMEOUT knob (a positive integer; 5 when
 #                                unset or invalid) and df_vault_to to VAULT_TIMEOUT (default 3).
+#   df_tty_session               Set df_tty_sess to this process's terminal session,
+#                                "<sid>.<start>": the session id and the start time (clock ticks
+#                                since boot) of its leader, from /proc (builtins only); empty
+#                                where /proc is missing (macOS). A pseudo-terminal NUMBER is
+#                                reused as soon as its session ends (devpts hands out the lowest
+#                                free index), so the tty name alone does not identify a terminal:
+#                                the markers MU2EDAQ_{PERSON,VAULT,KRB}_TTY are paired with
+#                                MU2EDAQ_TTY_SESSION (contract 1.4).
+#   df_bind_stale                Status 0 when MU2EDAQ_TTY_SESSION names another terminal session
+#                                than this one (both known): every tty marker in the environment
+#                                then belongs to an earlier terminal that had the same name.
+#   df_emit_bind_session         Emit MU2EDAQ_TTY_SESSION=df_tty_sess when it is known and differs
+#                                from the environment; called wherever a tty marker is emitted.
+#   df_pid_is_session_leader PID Status 0 when PID leads its terminal session (its /proc session id
+#                                is PID), or when that cannot be told (no /proc).
 #
 # Variables
 #   df_person_vars   the person-bound variables (INTERFACES 10) plus MU2EDAQ_IDENTITY_CC, the
@@ -97,6 +112,50 @@ _df_krb_tab=$(printf '\t')
 df_person_vars='MU2EDAQ_PERSON MU2EDAQ_PERSON_SRC MU2EDAQ_PERSON_TTY GIT_AUTHOR_NAME GIT_AUTHOR_EMAIL GIT_COMMITTER_NAME GIT_COMMITTER_EMAIL GIT_SSH_COMMAND MU2EDAQ_IDENTITY_CC'
 # shellcheck disable=SC2034 # read by the sourcing helpers
 df_vault_vars='VAULT_TOKEN BAO_TOKEN MU2EDAQ_VAULT_TTY'
+
+df_tty_session() {
+  df_tty_sess=
+  [ -r /proc/self/stat ] || return 1
+  IFS= read -r _df_ts_l </proc/self/stat || return 1
+  _df_ts_l=${_df_ts_l##*) }
+  # shellcheck disable=SC2086 # the fields after the command name: a state letter and numbers
+  set -- $_df_ts_l
+  _df_ts_sid=${4:-}
+  case $_df_ts_sid in '' | *[!0-9]*) return 1 ;; esac
+  _df_ts_st=
+  if [ -r "/proc/$_df_ts_sid/stat" ] && IFS= read -r _df_ts_l <"/proc/$_df_ts_sid/stat"; then
+    _df_ts_l=${_df_ts_l##*) }
+    # shellcheck disable=SC2086
+    set -- $_df_ts_l
+    _df_ts_st=${20:-}
+    case $_df_ts_st in *[!0-9]*) _df_ts_st= ;; esac
+  fi
+  df_tty_sess=$_df_ts_sid${_df_ts_st:+.$_df_ts_st}
+  return 0
+}
+
+df_bind_stale() {
+  [ -n "${df_tty_sess+x}" ] || df_tty_session || :
+  [ -n "${MU2EDAQ_TTY_SESSION:-}" ] && [ -n "$df_tty_sess" ] && [ "$MU2EDAQ_TTY_SESSION" != "$df_tty_sess" ]
+}
+
+df_emit_bind_session() {
+  [ -n "${df_tty_sess+x}" ] || df_tty_session || :
+  [ -n "$df_tty_sess" ] || return 0
+  [ "${MU2EDAQ_TTY_SESSION:-}" = "$df_tty_sess" ] && return 0
+  df_emit_export MU2EDAQ_TTY_SESSION "$df_tty_sess"
+  MU2EDAQ_TTY_SESSION=$df_tty_sess
+}
+
+df_pid_is_session_leader() {
+  case ${1:-} in '' | *[!0-9]*) return 1 ;; esac
+  [ -r "/proc/$1/stat" ] || return 0
+  IFS= read -r _df_sl_l <"/proc/$1/stat" || return 0
+  _df_sl_l=${_df_sl_l##*) }
+  # shellcheck disable=SC2086
+  set -- "$1" $_df_sl_l
+  [ "${5:-}" = "$1" ]
+}
 
 df_krb_timeout() {
   df_krb_to=${MU2EDAQ_DOTFILES_KRB_TIMEOUT:-5}
@@ -383,6 +442,7 @@ df_identity_emit() {
   _df_emit_or_unset MU2EDAQ_PERSON "$1"
   _df_emit_or_unset MU2EDAQ_PERSON_SRC "${2:-}"
   _df_emit_or_unset MU2EDAQ_PERSON_TTY "${3:-}"
+  df_emit_bind_session
   _df_emit_or_unset GIT_AUTHOR_NAME "$df_person_name"
   _df_emit_or_unset GIT_AUTHOR_EMAIL "$df_person_email"
   _df_emit_or_unset GIT_COMMITTER_NAME "$df_person_name"

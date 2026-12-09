@@ -242,6 +242,15 @@ df_is_group_account() {
 
 # df_is_person_principal P: P is name@REALM with no instance and name is not a group account
 # (INTERFACES 10; any realm).
+# df_cc_referenced PATH: status 0 when a live process of this account (or, as root, any process)
+# has PATH in its environment (KRB5CCNAME, MU2EDAQ_IDENTITY_CC, MU2EDAQ_KRB_PREV ...). Linux
+# /proc only; elsewhere every cache counts as referenced, so nothing is ever called orphaned.
+df_cc_referenced() {
+  [ -r /proc/self/environ ] || return 0
+  _df_cr_hit=$(df_timeout 10 grep -l -a -F -e "$1" /proc/[0-9]*/environ </dev/null 2>/dev/null 3>&- | head -n 1) || :
+  [ -n "$_df_cr_hit" ]
+}
+
 df_is_person_principal() {
   case ${1:-} in *@*) ;; *) return 1 ;; esac
   case ${1%@*} in '' | */*) return 1 ;; esac
@@ -1015,12 +1024,24 @@ df_collect_kerberos() {
     _df_ck_priv=$((_df_ck_priv + 1))
     [ "$_df_ck_c" = "$_df_ck_mine" ] && continue
     command -v klist >/dev/null 2>&1 || continue
-    df_timeout 5 klist -s -c "FILE:$_df_ck_c" </dev/null >/dev/null 2>&1 3>&- || df_s_stale=$df_s_stale$_df_ck_c$df_nl
+    if ! df_timeout 5 klist -s -c "FILE:$_df_ck_c" </dev/null >/dev/null 2>&1 3>&-; then
+      df_s_stale=$df_s_stale$_df_ck_c$df_nl
+      continue
+    fi
+    # A valid cache holding a person's ticket (mu2e-identity <user> --krb) that no live process
+    # of the account names any more outlived its shell: anyone using the account could take the
+    # ticket. It counts as stale (and --clean-caches removes it).
+    _df_ck_pp=$(df_timeout 5 klist -c "FILE:$_df_ck_c" </dev/null 2>/dev/null 3>&- |
+      sed -n 's/^Default principal:[[:space:]]*//p' | head -n 1) || _df_ck_pp=
+    if df_is_person_principal "$_df_ck_pp" && ! df_cc_referenced "$_df_ck_c"; then
+      df_s_stale=$df_s_stale$_df_ck_c$df_nl
+    fi
+    _df_ck_pp=
   done
   df_s_stale_n=$(printf '%s' "$df_s_stale" | grep -c .) || df_s_stale_n=0
   # doctor --clean-caches reports what is left after cleaning.
   if [ "$df_s_stale_n" -gt 0 ] && { [ "$df_action" != doctor ] || [ "${opt_clean_caches:-0}" != 1 ]; }; then
-    df_issue W_STALE_CACHES warn "$df_s_stale_n expired or empty private Kerberos cache(s)"
+    df_issue W_STALE_CACHES warn "$df_s_stale_n expired, empty or orphaned (a person's ticket no process uses) private Kerberos cache(s)"
   fi
   df_s_kerberos=$(printf '{"k5login":%s,"keytab":{"dir":%s,"expected":%s,"present":%s,"files":[%s]},"ccache":{"default":%s,"shared_present":%s,"shared_has_person":%s,"private_count":%s,"stale_count":%s}}' \
     "$_df_ck_k5" "$(df_jsn "$_df_ck_dir")" "$(df_jsn "$_df_ck_exp")" "$(df_jbool "$_df_ck_kp")" "$_df_ck_kts" \

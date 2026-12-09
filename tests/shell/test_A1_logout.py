@@ -67,4 +67,7 @@ def test_bash_logout_script_only_sources_local_logout():
     text = (a1.RUNTIME / "init" / "bash_logout.sh").read_text()
     code = [l for l in text.splitlines() if l.strip() and not l.lstrip().startswith("#")]
     assert any("local/logout.sh" in l for l in code)
-    assert not any(w in l for l in code for w in ("kdestroy", "klist", "kinit", "rm ", "mu2edaq-"))
+    assert not any(w in l for l in code for w in ("kdestroy", "klist", "kinit", "rm "))
+    # Contract 1.4: the one helper call destroys a bound person TGT of mu2e-identity --krb.
+    helpers = [l for l in code if "mu2edaq-" in l and "-x " not in l]
+    assert helpers == ['  "$HOME/.mu2edaq/current/libexec/mu2edaq-identity" --sh identity --logout "$$" >/dev/null 2>&1 || :'], helpers
