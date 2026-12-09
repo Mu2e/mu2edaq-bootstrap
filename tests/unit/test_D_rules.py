@@ -326,6 +326,11 @@ def test_k5login_and_keytab_missing_only_for_group_accounts():
     assert {"W_K5LOGIN_MISSING", "W_KEYTAB_MISSING"} <= set(group)
     other = codes(target(copy.deepcopy(doc), account="xpersonal"))
     assert "W_K5LOGIN_MISSING" not in other and "W_KEYTAB_MISSING" not in other
+    # Without a .k5login nothing else is judged about it either, also with --operator-principal (status:
+    # operator_listed false when there is no .k5login; I_K5LOGIN_OPERATOR_ABSENT only with one, A4 R12).
+    doc["kerberos"]["k5login"]["operator_listed"] = False
+    for account in ("mu2eshift", "xpersonal"):
+        assert "I_K5LOGIN_OPERATOR_ABSENT" not in codes(target(copy.deepcopy(doc), account=account)), account
 
 
 def test_tcshrc_is_reported_once_as_shadow_not_as_drift():

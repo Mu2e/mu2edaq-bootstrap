@@ -501,8 +501,9 @@ def _derive_kerberos(out: _Issues, t: Target, s: Mapping[str, Any]) -> None:
     # A missing .k5login or group keytab matters only for the group accounts of config/accounts.yaml (a target
     # with a kind); status gates both codes on generated/accounts.tsv, the same table (A4 hand-off R12).
     group = t.kind is not None
-    if k5.get("present") is False and group:
-        out.add("W_K5LOGIN_MISSING", "~/.k5login does not exist")
+    if k5.get("present") is False:
+        if group:
+            out.add("W_K5LOGIN_MISSING", "~/.k5login does not exist")
     elif k5:
         if k5.get("owner_ok") is False or _mode_bits(k5.get("mode")) & 0o022:
             out.add("W_K5LOGIN_PERMS", "~/.k5login mode %s, owner %s" % (k5.get("mode") or "?",
