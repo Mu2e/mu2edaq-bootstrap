@@ -144,13 +144,19 @@ def test_missing_local_file_and_dangling_release_are_harmless(tmp_path):
 
 
 def _group_writable_config_accepted(tmp_path):
-    """True when this OpenSSH accepts a group-writable config: Debian/Ubuntu carry a patch
+    """True when this OpenSSH accepts a group-writable INCLUDED config: Debian/Ubuntu carry a patch
     (user-group-modes) that allows it when the file's group is the user's private group with no
-    other member. EL (the targets) and macOS refuse it."""
-    probe = tmp_path / "gw-probe.conf"
-    probe.write_text("Host *\n  User probe\n")
-    os.chmod(str(probe), 0o664)
-    res = subprocess.run([SSH, "-G", "-F", str(probe), "probe.invalid", "true"], capture_output=True,
+    other member. EL (the targets) and macOS refuse it. The probe goes through an Include, as the
+    release config does: ssh never checks the permissions of the file named by -F itself."""
+    probe = tmp_path / "gw-probe"
+    probe.mkdir()
+    included = probe / "included.conf"
+    included.write_text("Host *\n  User probe\n")
+    os.chmod(str(included), 0o664)
+    main = probe / "main.conf"
+    main.write_text("Include %s\n" % included)
+    os.chmod(str(main), 0o644)
+    res = subprocess.run([SSH, "-G", "-F", str(main), "probe.invalid", "true"], capture_output=True,
                          stdin=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin", "HOME": str(tmp_path)})
     return res.returncode == 0
 
