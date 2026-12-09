@@ -101,6 +101,12 @@ def _banner_re(version):
     return r"mu2edaq-dotfiles %s \| (?:%s)@%s \|" % (re.escape(version), users, re.escape(x.HOST_SHORT))
 
 
+def _bash_major():
+    """Major version of the bash the harness runs for the kinds bash and posix."""
+    _path, version = layout.find_bash()
+    return version[0] if version else 0
+
+
 def _sh_is_dash():
     """/bin/sh is dash on Debian/Ubuntu (bash on EL and macOS)."""
     try:
@@ -210,11 +216,13 @@ def test_noninteractive_shells_print_nothing_and_keep_stdin(inst, tmp_path, mode
 # Interactive shells: PATH, MANPATH, aliases, functions, prompt, the real helpers
 # ============================================================================================================
 INTERACTIVE = [
-    # id, kind, login
+    # id, kind, login (the -env modes inherit ENV, as a sh started from a login sh does)
     ("bash-login", "bash", True),
     ("bash", "bash", False),
     ("sh-login", "sh", True),
     ("dash-login", "dash", True),
+    ("dash-env", "dash", False),
+    ("posix-env", "posix", False),
     ("tcsh-login", "tcsh", True),
     ("tcsh", "tcsh", False),
 ]
@@ -228,8 +236,12 @@ def test_interactive_environment(inst, mode):
         pytest.skip("tcsh is not installed")
     if kind == "dash" and not _dash_reads_profile(inst.home):
         pytest.skip("this platform's /etc/profile stops dash -l before ~/.profile (EL9/EL10)")
-    flavour = "csh" if kind == "tcsh" else ("sh" if kind == "dash" or (kind == "sh" and _sh_is_dash()) else "bash")
-    tr, env, names = x.capture(kind, inst, login=login, tag="env-" + _id)
+    if kind == "posix" and _bash_major() < 4:
+        pytest.skip("bash 3.2 --posix -i reads ~/.bashrc, not $ENV (A1 test_A1_platform covers it)")
+    flavour = "csh" if kind == "tcsh" else (
+        "sh" if kind in ("dash", "posix") or (kind == "sh" and _sh_is_dash()) else "bash")
+    extra = {"ENV": str(inst.home / ".mu2edaq" / "current" / "init" / "shrc.sh")} if _id.endswith("-env") else {}
+    tr, env, names = x.capture(kind, inst, env=inst.env(**extra), login=login, tag="env-" + _id)
     home = str(inst.home)
     assert "SAFE MODE" not in tr and "rror" not in tr.replace("mu2e-whoami", ""), tr
     path = env["PATH"].split(":")
