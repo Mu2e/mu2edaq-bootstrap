@@ -2,16 +2,18 @@
 # sh.d/14-env (stream A1; INTERFACES section 4, ENV phase: every shell, builtins only).
 #  - PAGER=less unless PAGER is already set. EDITOR is left alone.
 #  - ENV=~/.mu2edaq/current/init/shrc.sh: the start file of interactive non-login sh.
-#  - CETPKG_J (parallel build jobs, as in the legacy .bashrc) = the number of online CPUs, counted
-#    from /sys/devices/system/cpu/online ("0-63", "0-3,8-11", "0") with read and arithmetic,
-#    nothing forked. When the file is missing or does not parse, CETPKG_J is not touched.
+#  - CETPKG_J (parallel build jobs, as in the legacy .bashrc), unless it is already set and not
+#    empty (a person's own value, or the parent shell's, wins; csh 14-env does the same) = the
+#    number of online CPUs, counted from /sys/devices/system/cpu/online ("0-63", "0-3,8-11",
+#    "0") with read and arithmetic, nothing forked. When the file is missing (macOS) or does not
+#    parse, CETPKG_J is not touched.
 if [ -z "${PAGER:-}" ]; then
   PAGER=less
   export PAGER
 fi
 ENV=$HOME/.mu2edaq/current/init/shrc.sh
 export ENV
-if [ -f /sys/devices/system/cpu/online ] && [ -r /sys/devices/system/cpu/online ]; then
+if [ -z "${CETPKG_J:-}" ] && [ -f /sys/devices/system/cpu/online ] && [ -r /sys/devices/system/cpu/online ]; then
   _mu2edaq_cpu_list=
   read -r _mu2edaq_cpu_list </sys/devices/system/cpu/online || :
   _mu2edaq_cpu_n=0

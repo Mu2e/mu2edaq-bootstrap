@@ -2,8 +2,9 @@
 
 The A3/A5 helpers are the contract stubs of tests/fixtures/A1/libexec, so these tests check what
 the runtime itself does: PATH order, MANPATH with its trailing colon, PAGER, ENV, CETPKG_J,
-aliases, functions, prompts, 20-session (once, --login), 30-identity (eval only on success),
-40-tools (VAULT_ADDR/BAO_ADDR, SSH_SELECTOR_CONFIG), 70-secrets conditions, 80-host, 85-account,
+aliases, functions, prompts, 20-session (once, --login, eval only on success), 30-identity (eval
+whatever the status, the helper's status returned), 40-tools (VAULT_ADDR/BAO_ADDR,
+SSH_SELECTOR_CONFIG, as csh.d/40-tools.csh), 70-secrets conditions, 80-host, 85-account,
 the SKIP and TRACE knobs, local files, INSTALLED.sh, the tail (once, last), and the fragment guards
 in interactive shells (warnings for exit and set -e, cwd restored).
 
@@ -162,24 +163,32 @@ def test_cetpkg_j(mode, home, tmp_path):
     # exported, so builds started from this shell see it
     r, got, _ = _run(mode, home, tmp_path, "sh -c 'echo A1:CHILD=${CETPKG_J:-<unset>}'", name="child")
     assert got["CHILD"] == ("<unset>" if want is None else str(want))
+    # an inherited value wins (as in csh); an empty one counts as unset
+    r, got, _ = _run(mode, home, tmp_path, a1.print_vars(["CETPKG_J"]), extra={"CETPKG_J": "3"}, name="inh")
+    assert got["CETPKG_J"] == "3", r
+    r, got, _ = _run(mode, home, tmp_path, a1.print_vars(["CETPKG_J"]), extra={"CETPKG_J": ""}, name="empty")
+    assert got["CETPKG_J"] == ("" if want is None else str(want)), r
 
 
 def test_pager_and_inherited_values_win(home, tmp_path):
     r, got, _ = _run(MODES[0], home, tmp_path, a1.print_vars(["PAGER", "VAULT_ADDR", "BAO_ADDR"]),
                      extra={"PAGER": "most", "VAULT_ADDR": "https://elsewhere.example:8200"})
     assert got["PAGER"] == "most"
-    assert got["VAULT_ADDR"] == got["BAO_ADDR"] == "https://elsewhere.example:8200", "BAO_ADDR copies it"
+    assert got["VAULT_ADDR"] == "https://elsewhere.example:8200"
+    assert got["BAO_ADDR"] == "https://mu2e-mgr-01.fnal.gov:8200", "BAO_ADDR comes from the knob"
 
 
 @pytest.mark.parametrize("extra,dotenv,want_vault,want_bao", [
     ({}, None, "https://mu2e-mgr-01.fnal.gov:8200", "https://mu2e-mgr-01.fnal.gov:8200"),
-    ({"BAO_ADDR": "https://b.example:8200"}, None, "https://b.example:8200", "https://b.example:8200"),
+    ({"BAO_ADDR": "https://b.example:8200"}, None, "https://mu2e-mgr-01.fnal.gov:8200", "https://b.example:8200"),
+    ({"VAULT_ADDR": "https://v.example:8200"}, None, "https://v.example:8200", "https://mu2e-mgr-01.fnal.gov:8200"),
     ({"VAULT_ADDR": "https://v.example:8200", "BAO_ADDR": "https://b.example:8200"}, None,
      "https://v.example:8200", "https://b.example:8200"),
     ({"VAULT_ADDR": ""}, "MU2EDAQ_DOTFILES_VAULT_ADDR=https://knob.example:8200\n",
      "https://knob.example:8200", "https://knob.example:8200"),
-], ids=["knob-default", "bao-only", "both-inherited", "knob-from-dotfiles-env"])
+], ids=["knob-default", "bao-only", "vault-only", "both-inherited", "knob-from-dotfiles-env"])
 def test_vault_addresses(extra, dotenv, want_vault, want_bao, home, tmp_path):
+    """Each variable from the knob only when it is unset or empty (csh.d/40-tools.csh: parity)."""
     if dotenv:
         a1.dotfiles_env(home, dotenv)
     cmd = "sh -c 'echo A1:VAULT_ADDR=$VAULT_ADDR; echo A1:BAO_ADDR=$BAO_ADDR'"  # exported?
@@ -197,14 +206,20 @@ def test_vault_addresses(extra, dotenv, want_vault, want_bao, home, tmp_path):
      ".config/mu2edaq/cluster-tools/mu2e_daq.yaml"),
 ], ids=["none", "third", "second", "first"])
 def test_ssh_selector_config(present, expected, home, tmp_path):
+    """The first candidate that is a regular file, also over an inherited value; nothing changes
+    when none exists (csh.d/40-tools.csh: parity). A directory is not a candidate."""
+    (home / ".config" / "mu2edaq" / "cluster-tools" / "mu2e_daq.yaml").mkdir(parents=True)
     for rel in present:
+        if rel.startswith(".config/"):
+            (home / rel).rmdir()
         a1.write(home / rel, "groups: []\n")
     cmd = "sh -c 'echo A1:SSC=${SSH_SELECTOR_CONFIG-<unset>}'"
     for mode in (MODES[0], MODES[3]):
         r, got, _ = _run(mode, home, tmp_path, cmd, name=mode[0])
         assert got["SSC"] == ("<unset>" if expected is None else "%s/%s" % (home, expected)), mode[0]
-    r, got, _ = _run(MODES[0], home, tmp_path, cmd, extra={"SSH_SELECTOR_CONFIG": "/x/y.yaml"}, name="inh")
-    assert got["SSC"] == "/x/y.yaml", "an inherited value wins"
+        r, got, _ = _run(mode, home, tmp_path, cmd, extra={"SSH_SELECTOR_CONFIG": "/x/y.yaml"},
+                         name=mode[0] + "-inh")
+        assert got["SSC"] == ("/x/y.yaml" if expected is None else "%s/%s" % (home, expected)), mode[0]
 
 
 @pytest.mark.parametrize("mode", [MODES[0], MODES[3]], ids=["bash", "dash"])
@@ -222,10 +237,18 @@ def test_identity_commands(mode, home, tmp_path):
     assert [c for c in a1.stub_calls(env) if c.startswith("mu2edaq-identity")] == [
         "mu2edaq-identity --sh identity alice --krb", "mu2edaq-identity --sh krb --group",
         "mu2edaq-identity --sh vault-login", "mu2edaq-identity --sh whoami -v"]
-    # A failing helper: nothing is evaluated, its status comes back.
+    # A failing helper: its code is still evaluated (it matches what the helper already did, as
+    # in csh), and its status comes back.
     cmd = 'mu2e-identity bob; echo "A1:RC=$?"; echo "A1:ID=${A1_IDENTITY-<unset>}"'
     r, got, _ = _run(mode, home, tmp_path, cmd, extra={"A1_IDENTITY_RC": "3"}, name="fail")
-    assert (got["RC"], got["ID"]) == ("3", "<unset>"), r
+    assert (got["RC"], got["ID"]) == ("3", "identity bob"), r
+    # A helper that succeeds with no code changes nothing; code that fails gives eval's status.
+    cmd = 'A1_IDENTITY=keep; mu2e-krb --list; echo "A1:RC=$?"; echo "A1:ID=$A1_IDENTITY"'
+    r, got, _ = _run(mode, home, tmp_path, cmd, extra={"A1_IDENTITY_CODE": ""}, name="nocode")
+    assert (got["RC"], got["ID"]) == ("0", "keep"), r
+    cmd = 'mu2e-krb --back; echo "A1:RC=$?"'
+    r, got, _ = _run(mode, home, tmp_path, cmd, extra={"A1_IDENTITY_CODE": "false"}, name="evalfail")
+    assert got["RC"] == "1", r
     # Through ~/.mu2edaq/current: still there after current moved to a new release.
     cmd = ('mv ~/.mu2edaq/releases/test ~/.mu2edaq/releases/gone; mkdir -p ~/.mu2edaq/releases/next; '
            'cp -R ~/.mu2edaq/releases/gone/. ~/.mu2edaq/releases/next/; '

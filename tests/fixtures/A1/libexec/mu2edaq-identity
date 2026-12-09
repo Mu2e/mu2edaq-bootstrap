@@ -3,8 +3,10 @@
 # tests. Contract followed: "--sh|--csh identity <user>|--clear|'' . krb <id>|--group|--back|--list .
 # vault-login . whoami". For identity, krb and vault-login it prints eval-able code that records
 # the arguments in A1_IDENTITY; for whoami it prints a report line on stdout (the wrapper must not
-# eval it). One line per call goes to $A1_STUB_LOG. Control: A1_IDENTITY_RC (the code is printed
-# first, then the helper fails: the wrapper must not evaluate it).
+# eval it). One line per call goes to $A1_STUB_LOG. Controls: A1_IDENTITY_RC (exit status; the
+# code is printed first, as the real helper does when a subcommand fails after it changed
+# something: the wrapper evaluates it and returns this status), A1_IDENTITY_CODE (replaces the
+# printed code).
 log=${A1_STUB_LOG:-/dev/null}
 printf 'mu2edaq-identity %s\n' "$*" >>"$log"
 [ "${1:-}" = --sh ] || { echo "mu2edaq-identity: --sh or --csh is required" >&2; exit 2; }
@@ -12,7 +14,13 @@ shift
 sub=${1:-}
 [ "$#" -eq 0 ] || shift
 case $sub in
-  identity | krb | vault-login) printf "export A1_IDENTITY='%s %s';\n" "$sub" "$*" ;;
+  identity | krb | vault-login)
+    if [ -n "${A1_IDENTITY_CODE+set}" ]; then
+      printf '%s\n' "$A1_IDENTITY_CODE"
+    else
+      printf "export A1_IDENTITY='%s %s';\n" "$sub" "$*"
+    fi
+    ;;
   whoami) printf 'whoami-stub %s\n' "$*" ;;
   *) printf 'mu2edaq-identity: unknown subcommand %s\n' "$sub" >&2; exit 2 ;;
 esac
