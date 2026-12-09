@@ -49,7 +49,12 @@
 #                                TOKEN_RE of mu2edaq-kerberos). Such a value is safe inside single
 #                                quotes in sh and csh and inside a curl config string.
 #   df_person_lookup USER        Set df_person_name and df_person_email from generated/people.tsv
-#                                (user name email); defaults <user> and <user>@fnal.gov.
+#                                (user name email); defaults <user> and <user>@fnal.gov. A field
+#                                with a character csh cannot quote (' ! \ ` $; the renderer refuses
+#                                them, so only a hand-edited table has one) is ignored in every
+#                                shell and named in df_person_bad ("name", "email" or both): the
+#                                identity is the same in sh and csh, and none of the four GIT_*
+#                                variables can be dropped by lib/emit.sh.
 #   df_ssh_key_for USER          Print the first existing $HOME/.ssh/id_<user>_ed25519,
 #                                id_<user>_rsa, id_<user> (regular files); status 1 if none.
 #   df_identity_emit USER SRC TTY
@@ -59,8 +64,13 @@
 #                                "ssh -i <key> -o IdentitiesOnly=yes" when df_ssh_key_for finds a
 #                                key. Without a key an inherited GIT_SSH_COMMAND is unset only if
 #                                it belongs to an earlier identity (MU2EDAQ_PERSON_TTY is set).
-#                                A value that cannot be emitted (csh) is unset instead, so no
-#                                variable of an earlier identity survives. Status 1 for a bad USER.
+#                                The four GIT_AUTHOR_*/GIT_COMMITTER_* variables are always
+#                                exported together: the managed .gitconfig sets
+#                                user.useConfigOnly, so a missing one fails every commit (A6).
+#                                Any other value that cannot be emitted (csh) is unset instead,
+#                                so no variable of an earlier identity survives. One note when
+#                                df_person_lookup ignored a people.tsv field. Status 1 for a bad
+#                                USER.
 #   df_vault_spnego CCNAME URL SECS
 #                                Kerberos (SPNEGO) login to OpenBao with the ticket in CCNAME:
 #                                curl -q -s --fail --negotiate -u : --delegation none
@@ -77,7 +87,8 @@
 #                    cache "mu2e-identity <user> --krb" made (A3 extension); tty-bound together.
 #   df_vault_vars    VAULT_TOKEN BAO_TOKEN MU2EDAQ_VAULT_TTY.
 #
-# Internal: _df_keytab_resolve ACCOUNT sets _df_kt_path, _df_kt_princ and _df_kt_why.
+# Internal: _df_keytab_resolve ACCOUNT sets _df_kt_path, _df_kt_princ and _df_kt_why;
+# _df_csh_unquotable VALUE tests for the characters lib/emit.sh drops in csh.
 
 _df_krb_nl='
 '
@@ -313,15 +324,34 @@ df_new_private_cc() {
   return 1
 }
 
+# _df_csh_unquotable VALUE: status 0 if VALUE has a character lib/emit.sh cannot quote for csh.
+_df_csh_unquotable() {
+  case ${1-} in *"'"* | *'!'* | *\\* | *'`'* | *'$'*) return 0 ;; esac
+  return 1
+}
+
 df_person_lookup() {
   df_person_name=${1:-}
   df_person_email=${1:-}@fnal.gov
+  df_person_bad=
   _df_krb_gendir || return 0
   [ -f "$_df_krb_gen/people.tsv" ] && [ -r "$_df_krb_gen/people.tsv" ] || return 0
   while IFS=$_df_krb_tab read -r _df_pl_u _df_pl_n _df_pl_e _df_pl_rest; do
     [ "$_df_pl_u" = "$1" ] || continue
-    case $_df_pl_n in '' | -) ;; *) df_person_name=$_df_pl_n ;; esac
-    case $_df_pl_e in '' | -) ;; *) df_person_email=$_df_pl_e ;; esac
+    case $_df_pl_n in
+      '' | -) ;;
+      *) if _df_csh_unquotable "$_df_pl_n"; then df_person_bad=name; else df_person_name=$_df_pl_n; fi ;;
+    esac
+    case $_df_pl_e in
+      '' | -) ;;
+      *)
+        if _df_csh_unquotable "$_df_pl_e"; then
+          df_person_bad=${df_person_bad:+$df_person_bad and }email
+        else
+          df_person_email=$_df_pl_e
+        fi
+        ;;
+    esac
     break
   done <"$_df_krb_gen/people.tsv"
   return 0
@@ -347,6 +377,9 @@ df_identity_emit() {
   df_valid_name "${1:-}" || return 1
   _df_ie_ours=${MU2EDAQ_PERSON_TTY:+1}
   df_person_lookup "$1"
+  if [ -n "$df_person_bad" ]; then
+    df_emit_note "people.tsv entry of $1: $df_person_bad ignored (a character csh cannot quote); default used"
+  fi
   _df_emit_or_unset MU2EDAQ_PERSON "$1"
   _df_emit_or_unset MU2EDAQ_PERSON_SRC "${2:-}"
   _df_emit_or_unset MU2EDAQ_PERSON_TTY "${3:-}"
