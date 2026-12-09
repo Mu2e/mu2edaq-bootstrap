@@ -470,8 +470,8 @@ rm ~/.mu2edaq/state/update-snooze                # ask again at the next login
   verified. Causes: a development install (it never pins), a deleted state directory, an install killed between its
   `current` swap and its trust step, an install whose release carried no trust list. Clear it with a signed install
   that pins, after checking the fingerprint out of band. The installed version works too: an identical reinstall is
-  a no-op (no new release, no backup, no history line) that still pins a missing or empty list (contract 1.5,
-  BS-004):
+  a no-op (no new release, no backup; a history line only when none names the release yet) that still pins a
+  missing or empty list (contract 1.5, BS-004):
 
   ```sh
   # [account] FPR checked against config/release-signers.fpr of your own checkout
