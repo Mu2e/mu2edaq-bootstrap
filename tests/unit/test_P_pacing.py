@@ -250,17 +250,17 @@ def test_concurrent_first_attempts_wait_for_each_other():
 
 
 def test_other_failures_are_never_throttled():
+    """A denial, a name and a payload failure are never the rate limit. (A connect timeout right after an accepted
+    connection is, since contract 1.7: tests/unit/test_S_pacing_17.py.)"""
     clock = FastClock()
     pacer = Pacer(Pacing(rate=0, backoff=65.0, retries=2), clock=clock)
     pacer.accept("mgr")
     tasks = [Task("denied", host="mgr", fn=lambda t, to, c: (255, "", DENIED % t.host)),
-             Task("timeout", host="mgr", fn=lambda t, to, c: (255, "", "ssh: connect to host mgr port 22: "
-                                                                       "Connection timed out\n")),
              Task("dns", host="mgr", fn=lambda t, to, c: (255, "", "ssh: Could not resolve hostname mgr: Name or "
                                                                    "service not known\n")),
              Task("payload", host="mgr", fn=lambda t, to, c: (3, "", ""))]
     results = run_tasks(tasks, Limits(per_host=4), 30, pacer=pacer)
-    assert [r.reach for r in results] == ["auth_denied", "timeout", "dns", "ok"]
+    assert [r.reach for r in results] == ["auth_denied", "dns", "ok"]
     assert all(not r.throttles for r in results) and pacer.throttles == 0
 
 

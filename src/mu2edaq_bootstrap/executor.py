@@ -55,6 +55,27 @@ listed in ``TaskResult.throttles``. When the retries are used up, the result's `
 ``reach`` :data:`THROTTLED` (the target counts as unreachable). A host that refuses from its first connection
 is never retried. Throttling is not ``auth_denied``, so it never permits the root fallback.
 
+**Across runs, jump hosts and connect timeouts** (contract 1.7). Seven sandbox runs within 75 s on 2026-12-09 each
+paced only their own connections, and the window counted target hosts only, never the jump host a session
+connects to first. Now:
+
+- a :class:`Pacer` with a ``state`` (:class:`~mu2edaq_bootstrap.pacing_state.PacingState`) keeps its window in a
+  file shared by every run of the operator's account: it starts with the other runs' recent starts, and each start
+  is *claimed* under the file's lock (:meth:`Pacer.claim`), so back-to-back or concurrent runs together keep within
+  ``rate`` per ``window`` per host;
+- a session through a jump host J counts as a new connection to J as well, unless a live ControlMaster for
+  (J, jump user) will carry it (``jump_live``, ``sshcmd.MasterProbe``); ``Task.jump_user`` names the hop's
+  account. A direct session to J is one new connection to J (``-o ControlPath=none``, ``sshcmd``);
+- the failed attempt is judged on the host that failed (:func:`throttle_candidate`): the jump host when the hop's
+  own ssh says it could not connect to J (``ssh: connect to host J port N: ...``), else the target. Besides a
+  refusal, a *connect timeout* (ssh's own ``Connection timed out``, ``... port N timed out`` or a jump's
+  ``channel N: open failed: ... timed out``; never the executor's own timeout) is ``throttled`` when that host
+  accepted a connection within ``window`` seconds before the attempt started, in this run or, through the state,
+  in another one: a per-source limit that drops instead of refusing. A refusal still needs only one accepted
+  connection in this run (1.6), or one within the window in another run;
+- a session with ssh's exit status 255 and an empty stderr (OpenSSH's silent ControlMaster client, 1.7) is judged
+  as before (``error``).
+
 Not supported on Windows (process groups); the fleet tools run on Linux and macOS.
 """
 
@@ -65,6 +86,7 @@ import collections
 import math
 import os
 import queue
+import re
 import signal
 import subprocess
 import threading
@@ -72,7 +94,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable, Deque, Dict, List, Optional, Sequence, Set, Tuple
 
-from .classify import classify
+from .classify import HOP_PROVEN, classify
 
 __all__ = [
     "ACCEPTED",
@@ -89,6 +111,7 @@ __all__ = [
     "TaskResult",
     "ThrottledAttempt",
     "run_tasks",
+    "throttle_candidate",
 ]
 
 #: Hard ceiling for ``Limits.per_jump`` (DESIGN C.1: ``--per-jump`` is refused above 8).
@@ -105,6 +128,10 @@ THROTTLED = "throttled"
 THROTTLE_CANDIDATES = frozenset({"refused", "jump_down"})
 #: ``classify`` outcomes that prove the target's sshd accepted a connection.
 ACCEPTED = frozenset({"ok", "auth_denied"})
+#: Kinds of throttle candidates (:func:`throttle_candidate`).
+REFUSAL, CONNECT_TIMEOUT = "refusal", "timeout"
+_HOP_CONNECT = re.compile(r"^ssh: connect to host (?P<host>\S+) port \d+: (?P<why>.*)$", re.I)
+_HOP_TIMEOUT = re.compile(r"^connection to (?P<host>\S+) port \d+ timed out", re.I)
 
 TaskFn = Callable[["Task", float, threading.Event], Tuple[int, str, str]]
 
@@ -194,22 +221,59 @@ class Pacing:
 
 
 class Pacer(object):
-    """Per-run state of :class:`Pacing`: one sliding window of connection starts per target host, and the hosts
-    that accepted a connection in this run (the evidence for :data:`THROTTLED`).
+    """Per-run state of :class:`Pacing`: one sliding window of connection starts per host (targets and, since
+    1.7, jump hosts), and the hosts that accepted a connection (the evidence for :data:`THROTTLED`).
 
     Create one per tool run and pass it to every :func:`run_tasks` call. It is used from the scheduling thread
     only. ``clock`` returns seconds (monotonic); tests inject a fast clock.
+
+    :param state: the persisted window shared with other runs (:class:`~mu2edaq_bootstrap.pacing_state.
+        PacingState`); ``None``: this run's window only (1.6).
+    :param wall: epoch seconds, for the state (tests inject one with ``clock``).
+    :param jump_live: ``(jump host, jump user) -> bool``: a live ControlMaster will carry a session through that
+        hop, so it opens no new connection to the jump host (``sshcmd.MasterProbe.alive``). ``None``: every
+        jumped session counts as a new connection to its jump host.
+    :param owner: the id this pacer's starts carry in the state (default: pid and random hex).
     """
 
-    def __init__(self, pacing: Optional[Pacing] = None, clock: Callable[[], float] = time.monotonic) -> None:
+    def __init__(self, pacing: Optional[Pacing] = None, clock: Callable[[], float] = time.monotonic, *,
+                 state: Any = None, wall: Callable[[], float] = time.time,
+                 jump_live: Optional[Callable[[str, Optional[str]], bool]] = None,
+                 owner: Optional[str] = None) -> None:
         self.pacing = pacing if pacing is not None else Pacing()
         self.clock = clock
+        self.wall = wall
+        self.state = state if state is not None and getattr(state, "enabled", False) else None
+        self.jump_live = jump_live
+        self.owner = owner or "%d-%s" % (os.getpid(), os.urandom(3).hex())
         self._window: Dict[str, Deque[float]] = {}
         self._history: Dict[str, List[float]] = {}
         self._accepted: Set[str] = set()
+        self._accepted_at: Dict[str, float] = {}
         #: Number of tasks the window held back (counted once per task and hold), and throttled attempts seen.
         self.holds = 0
         self.throttles = 0
+        #: New connections counted on jump hosts (sessions without a live master on their hop).
+        self.jump_starts = 0
+        #: The host whose window held the last task back (``ready_for``).
+        self.blocker: Optional[str] = None
+        if self.state is not None:
+            self._seed()
+
+    # -- the window ---------------------------------------------------------------------------------------------
+    def _to_clock(self, wall_time: float) -> float:
+        return self.clock() - (self.wall() - wall_time)
+
+    def _seed(self) -> None:
+        """Start from the other runs' starts within the window (the state's file)."""
+        assert self.state is not None
+        horizon = self.wall() - self.pacing.window
+        for host, entry in self.state.load().items():
+            times = sorted(self._to_clock(t) for t, _owner in entry.get("starts", []) if t > horizon)
+            if times:
+                self._window[host] = collections.deque(times)
+        if not self.state.enabled:
+            self.state = None
 
     def ready_at(self, host: str, now: float) -> float:
         """The earliest time at which a new connection to ``host`` keeps within the rate (``<= now``: now)."""
@@ -226,22 +290,106 @@ class Pacer(object):
             return now
         return starts[len(starts) - rate] + self.pacing.window
 
+    def counted(self, task: "Task") -> List[str]:
+        """The hosts a new session of ``task`` opens a connection to: its host, and its jump host unless the jump
+        is the host itself or a live master carries the hop (``jump_live``)."""
+        hosts = [task.host] if task.host else []
+        jump = task.jump
+        if jump and jump != task.host and task.host:
+            live = False
+            if self.jump_live is not None:
+                try:
+                    live = bool(self.jump_live(jump, task.jump_user))
+                except Exception:  # a probe must never stop the run; no answer counts the connection
+                    live = False
+            if not live:
+                hosts.append(jump)
+        return hosts
+
+    def ready_for(self, task: "Task", now: float) -> float:
+        """:meth:`ready_at` over every host :meth:`counted` gives for ``task`` (sets :attr:`blocker`)."""
+        ready, self.blocker = now, None
+        for host in self.counted(task):
+            at = self.ready_at(host, now)
+            if at > ready:
+                ready, self.blocker = at, host
+        return ready
+
+    def claim(self, task: "Task", now: float) -> Optional[float]:
+        """Record a new connection of ``task`` at ``now`` to every host it counts against, if each window has room;
+        with a state, under the state's lock, so other runs' starts count too. Returns ``None`` when recorded, else
+        the time at which to try again."""
+        hosts = self.counted(task)
+        if not hosts:
+            return None
+        if self.state is not None:
+            claimed, ready_wall, views = self.state.claim(hosts, self.wall(), self.pacing.rate, self.pacing.window,
+                                                          self.owner)
+            if self.state.enabled:
+                for host, times in views.items():
+                    self._window[host] = collections.deque(sorted(self._to_clock(t) for t in times))
+                if not claimed:
+                    rate = self.pacing.rate
+                    self.blocker = next((h for h in hosts if rate and len(views.get(h, ())) >= rate), hosts[0])
+                    return now + max(0.0, ready_wall - self.wall())
+                for host in hosts:
+                    self._history.setdefault(host, []).append(now)
+                self.jump_starts += 1 if len(hosts) > 1 else 0
+                return None
+            self.state = None  # the file failed: this run's own window from here on
+        ready = now
+        for host in hosts:
+            ready = max(ready, self.ready_at(host, now))
+        if ready > now:
+            return ready
+        for host in hosts:
+            self._window.setdefault(host, collections.deque()).append(now)
+            self._history.setdefault(host, []).append(now)
+        self.jump_starts += 1 if len(hosts) > 1 else 0
+        return None
+
     def note_start(self, host: str, now: float) -> None:
-        """Record a new connection to ``host`` at ``now``."""
+        """Record a new connection to ``host`` at ``now`` (no rate check; also in the state)."""
         self._window.setdefault(host, collections.deque()).append(now)
         self._history.setdefault(host, []).append(now)
+        if self.state is not None:
+            self.state.record(host, self.wall() - (self.clock() - now), self.owner)
 
     def starts(self, host: str) -> List[float]:
         """Every recorded start for ``host`` in this run, in order (for tests and diagnostics)."""
         return list(self._history.get(host, ()))
 
+    # -- acceptance ---------------------------------------------------------------------------------------------
     def accept(self, host: str) -> None:
         """``host`` accepted a connection (its sshd answered)."""
+        now = self.clock()
         self._accepted.add(host)
+        self._accepted_at[host] = now
+        if self.state is not None:
+            self.state.accept(host, self.wall())
 
     def accepted(self, host: str) -> bool:
         """True when ``host`` accepted a connection in this run."""
         return host in self._accepted
+
+    def accepted_within(self, host: str, since: float) -> bool:
+        """True when ``host`` accepted a connection at clock time ``since`` or later: in this run, or in another
+        run of the state."""
+        if self._accepted_at.get(host, -math.inf) >= since:
+            return True
+        if self.state is not None:
+            when = self.state.accepted_at(host)
+            if when is not None and self._to_clock(when) >= since:
+                return True
+        return False
+
+    def evidence(self, host: str, kind: str, started: float) -> bool:
+        """Whether a failed attempt of ``kind`` (``refusal`` or ``timeout``, :func:`throttle_candidate`) on
+        ``host`` that started at ``started`` is the host's rate limit: the host accepted a connection within the
+        window before the attempt (any run), or, for a refusal, at any time earlier in this run (1.6)."""
+        if kind == REFUSAL and self.accepted(host):
+            return True
+        return self.accepted_within(host, started - self.pacing.window)
 
 
 @dataclass
@@ -259,6 +407,7 @@ class Task:
     :ivar timeout: seconds for this task; ``None`` uses ``run_tasks``' timeout.
     :ivar fn: callable run instead of ``argv``: ``fn(task, timeout, cancel_event) -> (rc, stdout, stderr)``.
     :ivar meta: free-form caller data, carried through to the result.
+    :ivar jump_user: the account of the ProxyJump hop (1.7: the pacer asks whether a live master carries it).
     """
 
     key: str
@@ -271,6 +420,7 @@ class Task:
     fn: Optional[TaskFn] = None
     meta: Dict[str, Any] = field(default_factory=dict)
     domains: Tuple[str, ...] = ()
+    jump_user: Optional[str] = None
 
 
 @dataclass
@@ -288,6 +438,7 @@ class TaskResult:
     :ivar throttles: earlier attempts of this task that the target's rate limit refused (each was retried).
     :ivar throttled: this (last) attempt was throttled as well and no retry was left: ``reach`` is
         :data:`THROTTLED`.
+    :ivar throttle_on: the host whose rate limit the last throttled attempt met (the target or its jump host).
     """
 
     task: Task
@@ -301,6 +452,7 @@ class TaskResult:
     error: Optional[str] = None
     throttles: List["ThrottledAttempt"] = field(default_factory=list)
     throttled: bool = False
+    throttle_on: Optional[str] = None
 
     @property
     def key(self) -> str:
@@ -329,18 +481,56 @@ class TaskResult:
 
 @dataclass
 class ThrottledAttempt:
-    """An attempt the target's rate limit refused: ``classify``'s view of it (``refused`` / ``jump_down``), ssh's
-    exit status, seconds, its last stderr line, and the backoff before the next attempt."""
+    """An attempt a host's rate limit refused or dropped: ``classify``'s view of it (``refused`` / ``jump_down`` /
+    ``timeout``), ssh's exit status, seconds, its last stderr line, the backoff before the next attempt, and
+    (1.7) the host whose limit it met (the target, or the jump host)."""
 
     reach: str
     rc: Optional[int]
     elapsed: float
     stderr: str
     backoff: float
+    host: Optional[str] = None
 
     def to_json(self) -> Dict[str, Any]:
-        return {"reach": self.reach, "rc": self.rc, "secs": round(self.elapsed, 3), "stderr": self.stderr,
+        data = {"reach": self.reach, "rc": self.rc, "secs": round(self.elapsed, 3), "stderr": self.stderr,
                 "backoff": self.backoff}
+        if self.host:
+            data["host"] = self.host
+        return data
+
+
+def throttle_candidate(task: Task, result: TaskResult) -> Optional[Tuple[str, str]]:
+    """``(kind, host)`` when a failed attempt may be a host's new-connection rate limit, else ``None``.
+
+    ``kind`` is :data:`REFUSAL` (``classify`` says ``refused`` or ``jump_down``) or :data:`CONNECT_TIMEOUT` (ssh's
+    own connect or banner timeout; a session the executor stopped at its timeout is never a candidate, nor one
+    that ssh did not end with 255). ``host`` is the one that failed: the jump host when the hop's own ssh reports
+    ``ssh: connect to host <jump> port N: ...`` (or ``Connection to <jump> port N timed out``), else the target."""
+    if result.cancelled or result.timed_out or result.rc != 255 or not task.host:
+        return None
+    jump = task.jump if task.jump and task.jump != task.host else None
+    if jump:
+        name = jump.lower()
+        for raw in (result.stderr or "").splitlines():
+            line = raw.strip()
+            match = _HOP_CONNECT.match(line)
+            if match and match.group("host").lower() == name:
+                why = match.group("why").lower()
+                if "refused" in why:
+                    return REFUSAL, jump
+                if "timed out" in why:
+                    return CONNECT_TIMEOUT, jump
+                return None
+            match = _HOP_TIMEOUT.match(line)
+            if match and match.group("host").lower() == name:
+                return CONNECT_TIMEOUT, jump
+    reach = result.raw_reach
+    if reach in THROTTLE_CANDIDATES:
+        return REFUSAL, task.host
+    if reach == "timeout":
+        return CONNECT_TIMEOUT, task.host
+    return None
 
 
 class Interrupted(KeyboardInterrupt):
@@ -389,7 +579,7 @@ def run_tasks(
     clock = pacer.clock if pacer is not None else time.monotonic
     started_at: Dict[int, float] = {}  # clock time of each task's latest attempt
     delayed: Dict[int, float] = {}  # throttled tasks: index -> clock time at which they are queued again
-    parked: Dict[str, List[Tuple[int, TaskResult]]] = {}  # host -> refusals waiting for its other sessions
+    parked: Dict[str, List[Tuple[int, TaskResult, str]]] = {}  # host -> candidates waiting for its other sessions
     throttles: Dict[int, List[ThrottledAttempt]] = {}
     held_back: Set[int] = set()
 
@@ -407,18 +597,21 @@ def run_tasks(
         release(index)
         finish(index, result, notify)
 
-    def busy(host: str, since: float, exclude: int) -> bool:
-        """Another session to ``host`` that started at ``since`` or later is still running."""
-        return any(items[i].host == host and started_at.get(i, since) >= since for i in running if i != exclude)
+    def busy(name: str, since: float, exclude: int) -> bool:
+        """Another session to ``name`` (or through it, as its jump host) that started at ``since`` or later is
+        still running."""
+        return any((items[i].host == name or items[i].jump == name) and started_at.get(i, since) >= since
+                   for i in running if i != exclude)
 
-    def throttle(index: int, result: TaskResult) -> None:
+    def throttle(index: int, result: TaskResult, name: str) -> None:
         assert pacer is not None
         pacer.throttles += 1
+        result.throttle_on = name
         attempts = throttles.setdefault(index, [])
         if len(attempts) < pacer.pacing.retries:
             backoff = pacer.pacing.backoff
             attempts.append(ThrottledAttempt(result.raw_reach, result.rc, result.elapsed, _last_line(result.stderr),
-                                             backoff))
+                                             backoff, name))
             delayed[index] = clock() + backoff
             if on_throttle is not None:
                 on_throttle(result, len(attempts), backoff)
@@ -426,41 +619,56 @@ def run_tasks(
         result.throttled = True
         finish(index, result, True)
 
-    def settle(host: str) -> None:
-        """Decide the parked refusals of ``host``: throttled once it accepted a connection, refused once no session
-        to it that could still prove that is running."""
+    def settle(name: str) -> None:
+        """Decide the parked candidates of ``name``: throttled once it has the evidence (``Pacer.evidence``),
+        final once no session to or through it that could still prove acceptance is running."""
         assert pacer is not None
-        waiting = parked.pop(host, [])
+        waiting = parked.pop(name, [])
         keep = []
-        for index, result in waiting:
-            if pacer.accepted(host):
-                throttle(index, result)
-            elif busy(host, started_at[index] - pacer.pacing.window, index):
-                keep.append((index, result))
+        for index, result, kind in waiting:
+            if pacer.evidence(name, kind, started_at[index]):
+                throttle(index, result, name)
+            elif busy(name, started_at[index] - pacer.pacing.window, index):
+                keep.append((index, result, kind))
             else:
                 finish(index, result, True)
         if keep:
-            parked[host] = keep
+            parked[name] = keep
 
     def absorb(index: int, result: TaskResult) -> None:
         release(index)
-        host = items[index].host
+        task = items[index]
+        host = task.host
         if pacer is None or not host or result.cancelled or stop.is_set():
             finish(index, result, True)
             return
         raw = result.raw_reach
         if raw in ACCEPTED:
             pacer.accept(host)
-        if raw in THROTTLE_CANDIDATES:
-            if pacer.accepted(host):
-                throttle(index, result)
-            elif busy(host, started_at[index] - pacer.pacing.window, index):
-                parked.setdefault(host, []).append((index, result))
+        if task.jump and task.jump != host and raw in HOP_PROVEN:
+            pacer.accept(task.jump)  # the hop reached the target: the jump host accepted a connection
+        candidate = throttle_candidate(task, result)
+        if candidate is not None:
+            kind, name = candidate
+            if pacer.evidence(name, kind, started_at[index]):
+                throttle(index, result, name)
+            elif busy(name, started_at[index] - pacer.pacing.window, index):
+                parked.setdefault(name, []).append((index, result, kind))
             else:
                 finish(index, result, True)
         else:
             finish(index, result, True)
         settle(host)
+        if task.jump and task.jump != host:
+            settle(task.jump)
+
+    def hold(index: int, task: Task, ready: float, now: float) -> None:
+        if index not in held_back:
+            assert pacer is not None
+            held_back.add(index)
+            pacer.holds += 1
+            if on_hold is not None:
+                on_hold(task, ready - now)
 
     try:
         while (pending or running or delayed or parked) and not stop.is_set():
@@ -477,20 +685,25 @@ def run_tasks(
                     waiting.append(index)
                     continue
                 if pacer is not None and task.host:
-                    ready = pacer.ready_at(task.host, now)
+                    ready = pacer.ready_for(task, now)
                     if ready > now:
+                        hold(index, task, ready, now)
                         waiting.append(index)
                         next_due = ready if next_due is None else min(next_due, ready)
-                        if index not in held_back:
-                            held_back.add(index)
-                            pacer.holds += 1
-                            if on_hold is not None:
-                                on_hold(task, ready - now)
                         continue
                 held = sched.try_acquire(task)
                 if held is None:
                     waiting.append(index)
                     continue
+                start = clock()
+                if pacer is not None and task.host:
+                    ready = pacer.claim(task, start)  # under the state's lock: another run may have taken the room
+                    if ready is not None:
+                        sched.release(held)
+                        hold(index, task, ready, start)
+                        waiting.append(index)
+                        next_due = ready if next_due is None else min(next_due, ready)
+                        continue
                 if on_start is not None:
                     try:
                         on_start(task)
@@ -498,9 +711,7 @@ def run_tasks(
                         sched.release(held)
                         raise
                 held_back.discard(index)
-                started_at[index] = clock()
-                if pacer is not None and task.host:
-                    pacer.note_start(task.host, started_at[index])
+                started_at[index] = start
                 limit = task.timeout if task.timeout is not None else timeout
                 worker = threading.Thread(
                     target=_worker,
@@ -557,15 +768,16 @@ def _last_line(text: str) -> str:
     return lines[-1][:300] if lines else ""
 
 
-def _stop_queues(pending: List[int], delayed: Dict[int, float], parked: Dict[str, List[Tuple[int, TaskResult]]],
+def _stop_queues(pending: List[int], delayed: Dict[int, float],
+                 parked: Dict[str, List[Tuple[int, TaskResult, str]]],
                  finish: Callable[[int, TaskResult, bool], None]) -> None:
     """On a stop: throttled tasks waiting for their backoff join the unstarted ones (they end ``cancelled``), and
-    parked refusals keep the result they have."""
+    parked candidates keep the result they have."""
     for index in delayed:
         bisect.insort(pending, index)
     delayed.clear()
     for entries in parked.values():
-        for index, result in entries:
+        for index, result, _kind in entries:
             finish(index, result, False)
     parked.clear()
 

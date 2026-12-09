@@ -145,6 +145,9 @@ FLEET_DEFAULTS: Dict[str, Option] = {
                                  help="seconds before a throttled session is tried again"),
     "throttle_retries": Option(2, yaml="limits.throttle_retries",
                                help="retries of a throttled session before its target is unreachable"),
+    # Contract 1.7: the pacing window kept across runs and tools of the operator's account (pacing_state.py).
+    "pacing_state": Option("~/.cache/mu2edaq-bootstrap/pacing-state.json", kind="str", yaml="limits.pacing_state",
+                           help="file of the new-connection window shared by every run (none = this run only)"),
     "connect_timeout": Option(15, yaml="timeouts.connect", help="ssh ConnectTimeout in seconds"),
     "probe_timeout": Option(60, yaml="timeouts.probe", help="seconds allowed for a discovery session"),
     "install_timeout": Option(900, yaml="timeouts.install", help="seconds allowed for an install session"),

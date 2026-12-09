@@ -143,6 +143,9 @@ def build_parser() -> argparse.ArgumentParser:
                         help="wait before a throttled session is tried again (default 65)")
     access.add_argument("--throttle-retries", dest="throttle_retries", type=int, default=None, metavar="N",
                         help="retries of a throttled session before the target is unreachable (default 2)")
+    access.add_argument("--pacing-state", dest="pacing_state", default=None, metavar="FILE",
+                        help="new-connection window shared by every run of both tools "
+                             "(default ~/.cache/mu2edaq-bootstrap/pacing-state.json; none = this run only)")
     report = parser.add_argument_group("report")
     report.add_argument("--checks", dest="report_checks", action="append", default=None, metavar="LIST",
                         help="all (default), or a comma list of %s" % ", ".join(rules.CHECKS))

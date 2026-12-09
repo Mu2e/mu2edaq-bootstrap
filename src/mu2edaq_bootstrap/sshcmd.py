@@ -22,6 +22,20 @@ The file holds, in this order (``ssh_config`` uses the first value obtained for 
 65535`` through ``logdie()`` at INFO level, and ``classify`` relies on that line to tell a failed jump from a
 failed target. ``LogLevel ERROR`` would hide it.
 
+**Direct sessions never share a master** (contract 1.7). A direct session to a jump host matches the jump
+block, and its ``%C`` (a hash of local host, host, port and user) is the same as that of the ProxyJump hop
+``ssh -l <jump user> -F <cfg> -W ... <jump>``, so with ``ControlMaster auto`` it attached to the hop's master
+(or became one). A ControlMaster client logs nothing at INFO when its master dies (OpenSSH's "Control master
+terminated unexpectedly" is a ``debug2`` message), and a ``ControlPersist`` master detaches with its stderr on
+``/dev/null``: the live probe of g2gateway01 on 2026-12-09 ended with ssh exit 255 after 33 s and an *empty*
+stderr. :func:`ssh_argv` therefore gives every direct session ``-o ControlPath=none``; the hops of jumped sessions
+still share one master per (jump host, jump user).
+
+:class:`MasterProbe` tells whether a live master exists for a (jump host, jump user) hop: ``ssh -G`` (no
+connection) gives the expanded ``ControlPath``, and a Unix-socket ``connect()`` to it shows whether a master
+listens. The executor's pacer counts a jumped session as a new connection to its jump host only when there is
+none (contract 1.7).
+
 ``control_dir`` (default ``~/.cache/mu2edaq-bootstrap/cm``) is created with mode 0700 and written to the file as
 an absolute path. A Unix socket path must fit ``sun_path`` (104 bytes on macOS/BSD, 108 on Linux), and OpenSSH
 binds the master at ``<path>.<16 random characters>`` before renaming it, so the directory may be at most 45
@@ -34,17 +48,23 @@ from __future__ import annotations
 
 import os
 import re
+import socket
 import stat
+import subprocess
 import sys
+import threading
+import time
 from pathlib import Path
-from typing import Iterable, List, Optional, Tuple
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 from .inventory import Host, Inventory
 
 __all__ = [
     "CONFIG_NAME",
     "DEFAULT_CONTROL_DIR",
+    "DIRECT_OPTIONS",
     "JUMP_OPTIONS",
+    "MasterProbe",
     "REMOTE_COMMAND",
     "SSH_OPTIONS",
     "SshConfigError",
@@ -86,6 +106,9 @@ TAIL_OPTIONS: Tuple[Tuple[str, str], ...] = (
     ("RequestTTY", "no"),
     ("LogLevel", "INFO"),
 )
+
+#: Command-line options of every direct session (no ``-J``): never attach to, or become, a ControlMaster.
+DIRECT_OPTIONS: Tuple[str, ...] = ("-o", "ControlPath=none")
 
 _SAFE_PATH_RE = re.compile(r"[A-Za-z0-9._/@+,:=-]+")
 _LOGIN_RE = re.compile(r"[a-z_][a-z0-9_-]{0,31}")
@@ -175,12 +198,13 @@ def ssh_argv(
     jump_user: Optional[str],
     remote_cmd: str = REMOTE_COMMAND,
 ) -> List[str]:
-    """Build ``ssh -F <cfg> [-J [<jump_user>@]<jump>] [-p <port>] <login>@<fqdn> <remote_cmd>``.
+    """Build ``ssh -F <cfg> [-J [<jump_user>@]<jump> | -o ControlPath=none] [-p <port>] <login>@<fqdn> <remote_cmd>``.
 
     ``-J`` is added only when ``host.jump`` is set. With ``jump_user`` ``None`` the jump hop logs in with
-    OpenSSH's default user; the fleet tools always pass the fleet.yaml jump account. ``-p`` is added only for a
-    port other than 22. Hostnames, logins and the config path are validated, so no inventory value can be
-    mistaken for an ssh option.
+    OpenSSH's default user; the fleet tools always pass the fleet.yaml jump account. A direct session (no jump)
+    gets :data:`DIRECT_OPTIONS` (``-o ControlPath=none``, contract 1.7): it never shares a jump host's master, so
+    every error it meets is printed by this ssh. ``-p`` is added only for a port other than 22. Hostnames,
+    logins and the config path are validated, so no inventory value can be mistaken for an ssh option.
 
     :raises SshConfigError: on an invalid login, jump user, hostname or config path.
     """
@@ -196,10 +220,89 @@ def ssh_argv(
             argv += ["-J", "%s@%s" % (jump_user, host.jump)]
         else:
             argv += ["-J", host.jump]
+    else:
+        argv += list(DIRECT_OPTIONS)
     if host.port and host.port != 22:
         argv += ["-p", str(int(host.port))]
     argv += ["%s@%s" % (login, host.fqdn), remote_cmd]
     return argv
+
+
+class MasterProbe(object):
+    """Whether a live ControlMaster exists for a (jump host, jump user) hop of a run's ssh configuration.
+
+    :meth:`alive` resolves the hop's ``ControlPath`` once per run with ``ssh -G -F <cfg> [-l <user>] <jump>``
+    (which reads the configuration and makes no connection), then tries a Unix-socket ``connect()`` to it: a
+    master that listens accepts it (and drops the client that sends no hello). The answer is cached for ``ttl``
+    seconds, so a scheduler that asks on every pass does not knock on the master each time. Anything that goes
+    wrong (no ssh, ``ControlPath none``, no socket, a stale socket file) means "no live master", the conservative
+    answer for pacing: the session counts as a new connection to the jump host.
+
+    :param cfg: the run's ssh_config (``write_ssh_config``).
+    :param ssh: the ssh client to ask for ``-G``.
+    :param clock: monotonic seconds (tests inject one).
+    """
+
+    def __init__(self, cfg: Path, ssh: str = "ssh", ttl: float = 1.0,
+                 clock: Callable[[], float] = time.monotonic) -> None:
+        self.cfg = str(cfg)
+        self.ssh = ssh
+        self.ttl = float(ttl)
+        self.clock = clock
+        self._paths: Dict[Tuple[str, Optional[str]], Optional[str]] = {}
+        self._seen: Dict[Tuple[str, Optional[str]], Tuple[float, bool]] = {}
+        self._lock = threading.Lock()
+
+    def control_path(self, jump: str, user: Optional[str]) -> Optional[str]:
+        """The expanded ``ControlPath`` of the hop (``None``: no multiplexing, or ssh could not tell)."""
+        key = (jump, user)
+        with self._lock:
+            if key in self._paths:
+                return self._paths[key]
+        path: Optional[str] = None
+        try:
+            _check_host(jump)
+            argv = [self.ssh, "-G", "-F", self.cfg]
+            if user:
+                _check_login(user, "jump user")
+                argv += ["-l", user]
+            proc = subprocess.run(argv + [jump], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, timeout=10, check=False)
+            if proc.returncode == 0:
+                for line in proc.stdout.decode("utf-8", "replace").splitlines():
+                    word, _sep, value = line.partition(" ")
+                    if word.lower() == "controlpath" and value.strip() and value.strip().lower() != "none":
+                        path = value.strip()
+                        break
+        except (OSError, ValueError, subprocess.SubprocessError):
+            path = None
+        with self._lock:
+            self._paths[key] = path
+        return path
+
+    def alive(self, jump: str, user: Optional[str]) -> bool:
+        """True when a master for (``jump``, ``user``) accepts a connection on its control socket now."""
+        key = (jump, user)
+        now = self.clock()
+        with self._lock:
+            seen = self._seen.get(key)
+            if seen is not None and now - seen[0] < self.ttl:
+                return seen[1]
+        path = self.control_path(jump, user)
+        live = False
+        if path:
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            sock.settimeout(0.5)
+            try:
+                sock.connect(path)
+                live = True
+            except OSError:
+                live = False
+            finally:
+                sock.close()
+        with self._lock:
+            self._seen[key] = (now, live)
+        return live
 
 
 # --------------------------------------------------------------------------------------------------------------

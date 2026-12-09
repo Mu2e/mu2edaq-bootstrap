@@ -143,8 +143,9 @@ def test_unsafe_run_dir_refused(tmp_path, control_dir):
 
 def test_argv_direct_and_jumped(cfg):
     direct = INV.hosts["mu2e-dl-01.fnal.gov"]
+    # Contract 1.7: a direct session never attaches to (or becomes) a ControlMaster.
     assert ssh_argv(cfg, direct, "mu2edaq", "mu2edaq") == [
-        "ssh", "-F", str(cfg), "mu2edaq@mu2e-dl-01.fnal.gov", "exec /bin/sh -s"]
+        "ssh", "-F", str(cfg), "-o", "ControlPath=none", "mu2edaq@mu2e-dl-01.fnal.gov", "exec /bin/sh -s"]
     worker = INV.hosts["mu2e-mc1-worker-16.fnal.gov"]
     assert ssh_argv(cfg, worker, "root", worker.jump_user) == [
         "ssh", "-F", str(cfg), "-J", "mu2edaq@g2gateway01.fnal.gov", "root@mu2e-mc1-worker-16.fnal.gov",
@@ -155,7 +156,7 @@ def test_argv_direct_and_jumped(cfg):
 
 def test_argv_port(cfg):
     host = Host("node.example.org", "node", (), "mc2", None, None, port=2222)
-    assert ssh_argv(cfg, host, "mu2eshift", None)[3:5] == ["-p", "2222"]
+    assert ssh_argv(cfg, host, "mu2eshift", None)[3:7] == ["-o", "ControlPath=none", "-p", "2222"]
     host22 = Host("node.example.org", "node", (), "mc2", None, None, port=22)
     assert "-p" not in ssh_argv(cfg, host22, "mu2eshift", None)
 

@@ -29,7 +29,10 @@ the per-run ssh_config of ``sshcmd.write_ssh_config``, and one ``executor.Pacer`
 is recorded as an attempt with reach ``throttled`` (rule ``I_THROTTLED``); a target whose attempts were all
 throttled ends with reach ``throttled`` (``E_UNREACHABLE``). Throttling never moves a target to the next access
 mode. ``classify.JumpLedger`` re-attributes ``jump_down`` through a jump hop that is proven to work to the target
-(``refused``).
+(``refused``). Since contract 1.7 the pacer keeps its window in the pacing state shared with deploy and earlier
+runs (``pacing_state``), counts a session through a jump host without a live ControlMaster as a new connection to
+the jump host (``sshcmd.MasterProbe``), and judges a connect timeout on a host (or its jump host) that accepted a
+connection within the window as ``throttled`` too (executor module documentation).
 
 ``--local`` runs the same payload on this machine through ``/bin/sh -s`` (login mode as the current user, root
 mode as root).
@@ -56,6 +59,7 @@ from ..access import access_order, jump_login, may_fall_back
 from ..classify import JumpLedger
 from ..executor import Interrupted, Limits, Pacer, Pacing, Task, TaskResult, run_tasks
 from ..inventory import Host, Inventory
+from ..pacing_state import open_state
 from ..payload import (
     RC_ABSENT,
     RC_NO_RUNUSER,
@@ -68,7 +72,7 @@ from ..payload import (
     new_nonce,
     parse_output,
 )
-from ..sshcmd import ssh_argv
+from ..sshcmd import MasterProbe, ssh_argv
 from .model import SCHEMA_STATUS, STATUS_KEYS, Attempt, HostInfo, Target, utc_iso
 from .redact import Redactor
 
@@ -330,7 +334,8 @@ class Collector(object):
     :param session_fn: replaces the ssh command of every session (``--local``, and tests; see :data:`SessionFn`).
     :param via: ``ssh`` or ``local``, recorded in every target's ``collector``.
     :param progress: called with a one-line message per finished session (and per pacing hold or throttle).
-    :param pacer: the run's :class:`~mu2edaq_bootstrap.executor.Pacer`; default one from ``settings``, none for
+    :param pacer: the run's :class:`~mu2edaq_bootstrap.executor.Pacer`; default one from ``settings`` (with the
+        pacing state of ``settings.pacing_state`` and the jump-host master probe of ``ssh_config``), none for
         ``via="local"`` (no connection is made).
     """
 
@@ -347,7 +352,14 @@ class Collector(object):
         self.session_fn = session_fn
         self.via = via
         self.progress = progress
-        self.pacer = pacer if pacer is not None or via == "local" else Pacer(Pacing.from_settings(settings))
+        if pacer is None and via != "local":
+            self.state = open_state(settings) if session_fn is None else None
+            probe = MasterProbe(ssh_config).alive if ssh_config is not None and session_fn is None else None
+            pacer = Pacer(Pacing.from_settings(settings), state=self.state, jump_live=probe,
+                          owner="report:%s" % (run_id or os.getpid()))
+        else:
+            self.state = None
+        self.pacer = pacer
         #: Sessions with a throttled attempt, and those whose every attempt was throttled.
         self.throttled_sessions = 0
         self.throttled_final = 0
@@ -395,6 +407,10 @@ class Collector(object):
             for state in touched.values():
                 if state.pending:  # every account still pending was denied in this mode
                     self._advance_mode(state)
+        if self.state is not None:
+            self.warnings.extend("pacing state: %s" % w for w in self.state.warnings)
+            if self.state.error:
+                self.warnings.append("pacing state: %s; pacing counted this run's connections only" % self.state.error)
         if self.throttled_sessions and self.pacer is not None:
             self.warnings.append(
                 "%d session(s) met a host's new-connection rate limit (throttled) and were retried after %s s; %d "
@@ -453,13 +469,17 @@ class Collector(object):
 
         def hold(task: Task, seconds: float) -> None:
             if self.progress is not None and self.pacer is not None:
-                self.progress("pacing: %s waits %.0f s (%s)" % (task.key, seconds + 0.5,
-                                                                 self.pacer.pacing.describe()))
+                blocker = self.pacer.blocker or task.host
+                what = "" if blocker == task.host else " (jump host %s)" % blocker
+                self.progress("pacing: %s waits %.0f s%s (%s)" % (task.key, seconds + 0.5, what,
+                                                                   self.pacer.pacing.describe()))
 
         def throttled(result: TaskResult, retry: int, backoff: float) -> None:
             if self.progress is not None and self.pacer is not None:
-                self.progress("throttled: %s refused after an accepted connection (rate limit); retry %d of %d in "
-                              "%.0f s" % (result.key, retry, self.pacer.pacing.retries, backoff))
+                how = "connect timeout" if result.raw_reach == "timeout" else "refused"
+                self.progress("throttled: %s: %s by %s after an accepted connection (rate limit); retry %d of %d in "
+                              "%.0f s" % (result.key, how, result.throttle_on or result.task.host, retry,
+                                          self.pacer.pacing.retries, backoff))
 
         try:
             results = run_tasks(tasks, limits, float(self.opts.timeout + self.opts.connect_timeout + 15),
@@ -497,12 +517,13 @@ class Collector(object):
                      _p: bytes = payload) -> Tuple[int, str, str]:
                 return fn(_s.host_state.host, _s.mode, _s.login, _s.accounts, _a, _s.nonce, _p)
 
-            return Task(key=key, host=host.fqdn, jump=self._cap_jump(host), timeout=timeout, fn=call, meta=meta)
+            return Task(key=key, host=host.fqdn, jump=self._cap_jump(host), timeout=timeout, fn=call, meta=meta,
+                        jump_user=jump_login(host, self.settings) if host.jump else None)
         if self.ssh_config is None:
             raise ValueError("Collector needs ssh_config (or session_fn)")
         argv = ssh_argv(self.ssh_config, host, session.login, jump_login(host, self.settings))
         return Task(key=key, argv=argv, stdin=payload, host=host.fqdn, jump=self._cap_jump(host), timeout=timeout,
-                    meta=meta)
+                    meta=meta, jump_user=jump_login(host, self.settings) if host.jump else None)
 
     def _cap_jump(self, host: Host) -> Optional[str]:
         """The jump host whose per_jump cap a session to ``host`` counts against."""

@@ -97,7 +97,7 @@ hosts:
     rate_limit:              # optional: a per-source new-connection rate limit (contract 1.6)
       count: 3               #   refuse when this many connections from one source (the previous hop,
       window: 60             #   or the client) arrived within window seconds; every attempt counts
-      style: channel         #   channel | mux: what a refused jump-to-target leg prints (see ssh below)
+      style: channel         #   channel | mux | drop: what a refused leg prints (see ssh below)
     hang: false              # true: connects, then never runs the command (killed by timeout)
     env: {}                  # extra environment for remote commands on this host
     path: /usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin   # remote PATH (fakes are always first)
@@ -167,7 +167,11 @@ ssh process (`ROOT/ratelimit/<host>@<source>`). The refusal reads like `refused`
 `ssh: connect to host H port 22: Connection refused`; behind a jump: the `channel 0: open failed`
 lines), or with `style: mux` like a refusal seen through the jump host's ControlMaster:
 `Stdio forwarding request failed: Session open refused by peer` + `Connection closed by UNKNOWN
-port 65535`. Its exit record has `result: throttled`.
+port 65535`, or with `style: drop` (contract 1.7: a limit that drops instead of refusing) like a connect
+timeout on the leg that hit it (direct: `ssh: connect to host H port 22: Connection timed out`, plus
+`Connection closed by UNKNOWN port 65535` when H is a jump hop; behind a jump: `channel 0: open failed:
+connect failed: Connection timed out` + `stdio forwarding failed` + `Connection closed by UNKNOWN port 65535`).
+Its exit record has `result: throttled`.
 
 `Connection closed by UNKNOWN port 65535` follows when a jump hop itself fails, and when the
 target cannot be reached behind a jump; not after a direct failure or a target's

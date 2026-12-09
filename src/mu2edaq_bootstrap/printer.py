@@ -27,11 +27,16 @@ the number of its attempts that a host's rate limit refused.
 **commands.sh** (bash): sessions through one jump host run under one ``xargs -P <per_jump>``, direct sessions under
 one ``xargs -P`` with the rest of the total cap; ``mkdir`` slot directories bound the sessions per host. With
 pacing on, a session starts only when its host had fewer than ``connect_rate_per_host`` starts in the last
-``connect_rate_window_s`` (whole seconds, ``<run>/rate/<host>``, shared by every round of the run), and an ssh exit
-255 that looks like a refusal on a host that accepted a session before (in an earlier round, or in this one) is
-retried after ``throttle_backoff_s``, at most ``throttle_retries`` times (``out/<i>.throttled``: ``N FINAL``).
-Each session has a watchdog (TERM to its process group at the timeout, KILL 2 s later) and writes its exit status
-last, so ``ingest`` sees a session either complete or not at all. The script refuses to run a round twice.
+``connect_rate_window_s`` (whole seconds, ``<run>/rate/<host>``, shared by every round of the run, plus
+``rate/<host>.seed``: the other runs' starts from the pacing state, written when the script is generated), and a
+session through a jump host without a live master (``ssh -O check``) passes the jump host's gate as well (1.7). An
+ssh exit 255 that looks like a refusal on a host that accepted a session before (in an earlier round, or in this
+one), or like a connect timeout on a host that accepted one within the window (``rate/<host>.seen``: epoch of the
+last acceptance, by this run or, seeded, by another), is retried after ``throttle_backoff_s``, at most
+``throttle_retries`` times (``out/<i>.throttled``: ``N FINAL``); the failing host is the jump host when the hop's own
+ssh names it. ``ingest`` adds the script's starts and acceptances to the pacing state. Each session has a watchdog
+(TERM to its process group at the timeout, KILL 2 s later) and writes its exit status last, so ``ingest`` sees a
+session either complete or not at all. The script refuses to run a round twice.
 
 Python 3.9, standard library only.
 """
@@ -51,8 +56,9 @@ from .classify import JumpLedger, classify
 from .executor import ACCEPTED, THROTTLED, Limits, Pacer, Pacing, Task, TaskResult, run_tasks
 from .inventory import Host
 from .journal import Journal, RunDir, read_json, write_json
+from .pacing_state import PacingState, open_state
 from .payload import AccountResult, build_payload, new_nonce, parse_output
-from .sshcmd import REMOTE_COMMAND, ssh_argv
+from .sshcmd import REMOTE_COMMAND, MasterProbe, ssh_argv
 
 __all__ = [
     "DirectRunner",
@@ -247,12 +253,14 @@ class _Runner:
 
     :param pacing: new-connection pacing and throttle retries (default ``Pacing.from_settings(settings)``).
     :param notify: called with one line when pacing holds a host back or a session is throttled (direct mode).
+    :param state: the pacing window shared with other runs (1.7); default ``pacing_state.open_state(settings)``
+        for a run with an ssh configuration and the real clock, ``False`` for none.
     """
 
     def __init__(self, run: RunDir, payloads: Payloads, journal: Journal, settings: Any,
                  limits: Limits, ledger: Optional[JumpLedger] = None, first_round: int = 1,
                  pacing: Optional[Pacing] = None, notify: Optional[Callable[[str], None]] = None,
-                 clock: Optional[Callable[[], float]] = None) -> None:
+                 clock: Optional[Callable[[], float]] = None, state: Any = None) -> None:
         self.run = run
         self.payloads = payloads
         self.journal = journal
@@ -261,8 +269,16 @@ class _Runner:
         self.ledger = ledger or JumpLedger()
         self.index = first_round - 1
         self.pacing = pacing if pacing is not None else Pacing.from_settings(settings)
-        self.pacer = Pacer(self.pacing, clock=clock) if clock is not None else Pacer(self.pacing)
+        if state is None:
+            state = open_state(settings) if payloads.cfg is not None and clock is None else None
+        self.state: Optional[PacingState] = state or None
+        probe = MasterProbe(payloads.cfg).alive if payloads.cfg is not None else None
+        kwargs: Dict[str, Any] = {"state": self.state, "jump_live": probe, "owner": "deploy:%s" % run.id}
+        if clock is not None:
+            kwargs["clock"] = clock
+        self.pacer = Pacer(self.pacing, **kwargs)
         self.notify = notify
+        self._state_noted = False
         #: Hosts that accepted a session in this run (``commands.sh`` retries refusals only on these).
         self.accepted: Set[str] = set()
         #: Sessions of this run with at least one throttled attempt, and those that gave up throttled.
@@ -312,6 +328,17 @@ class _Runner:
             self.journal.write("session", **session.journal_fields(round_index, name))
         return sessions
 
+    def note_state(self) -> None:
+        """Say once why the pacing state is not used, or that it was reset (direct mode notifies)."""
+        if self._state_noted or self.state is None or self.notify is None:
+            return
+        notes = list(self.state.warnings)
+        if self.state.error:
+            notes.append("%s; pacing counts this run's connections only" % self.state.error)
+        for note in notes:
+            self.notify("pacing state: %s" % note)
+        self._state_noted = bool(notes)
+
     def pause(self, seconds: float) -> None:  # pragma: no cover - trivial
         raise NotImplementedError
 
@@ -340,13 +367,15 @@ class DirectRunner(_Runner):
             tasks.append(Task(key=spec.key, argv=argv, stdin=self.payloads.payload(spec, nonce),
                               host=None if spec.local else spec.host.fqdn, jump=self.payloads.cap_jump(spec),
                               domain=spec.domain, domains=tuple(spec.domains), timeout=spec.timeout,
-                              meta={"index": index}))
+                              meta={"index": index},
+                              jump_user=access.jump_login(spec.host, self.settings) if spec.host.jump else None))
             stored.append(self._stored(spec, index, nonce, argv))
             nonces.append(nonce)
         write_json(rdir / "tasks.json", {"round": round_index, "name": name, "tasks": stored})
         default = max(spec.timeout for spec in specs)
         results: List[TaskResult] = run_tasks(tasks, self.limits, default, pacer=self.pacer,
                                               on_hold=self._on_hold, on_throttle=self._on_throttle)
+        self.note_state()
         raw = []
         for index, result in enumerate(results):
             throttle = (len(result.throttles), result.throttled, [a.to_json() for a in result.throttles])
@@ -358,13 +387,18 @@ class DirectRunner(_Runner):
 
     def _on_hold(self, task: Task, seconds: float) -> None:
         if self.notify is not None:
-            self.notify("pacing: %s holds %s for %.0f s (%s)" % (task.host, task.key, math.ceil(seconds),
-                                                                 self.pacing.describe()))
+            host = self.pacer.blocker or task.host
+            what = "" if host == task.host else " (jump host of %s)" % task.host
+            self.notify("pacing: %s%s holds %s for %.0f s (%s)" % (host, what, task.key, math.ceil(seconds),
+                                                                   self.pacing.describe()))
 
     def _on_throttle(self, result: TaskResult, retry: int, backoff: float) -> None:
         if self.notify is not None:
-            self.notify("throttled: %s was refused by %s after an accepted connection (rate limit); retry %d of %d "
-                        "in %.0f s" % (result.key, result.task.host, retry, self.pacing.retries, backoff))
+            host = result.throttle_on or result.task.host
+            how = ("did not answer (connect timeout) after accepting a connection within %s s" % _seconds(
+                self.pacing.window)) if result.raw_reach == "timeout" else "refused after an accepted connection"
+            self.notify("throttled: %s: %s %s (rate limit); retry %d of %d in %.0f s"
+                        % (result.key, host, how, retry, self.pacing.retries, backoff))
 
 
 class PrintRunner(_Runner):
@@ -404,6 +438,7 @@ class PrintRunner(_Runner):
                     self._write_commands(rdir, round_index, name, stored)
                 raise Pending(rdir, commands, missing, len(stored))
             nonces = [item["nonce"] for item in stored]
+            self._merge_rate_files()
             return self._finish(round_index, name, specs, nonces, raw)
         os.makedirs(str(rdir / "out"), mode=0o700, exist_ok=True)
         os.makedirs(str(rdir / "payload"), mode=0o700, exist_ok=True)
@@ -421,9 +456,62 @@ class PrintRunner(_Runner):
         commands = self._write_commands(rdir, round_index, name, stored)
         raise Pending(rdir, commands, len(stored), len(stored))
 
+    def _owner(self) -> str:
+        return "commands:%s" % self.run.id
+
+    def _merge_rate_files(self) -> None:
+        """Add the starts and acceptances ``commands.sh`` wrote under ``<run>/rate/`` to the pacing state (once:
+        entries already there are skipped, so every ``ingest`` may do it)."""
+        if self.state is None:
+            return
+        rate = self.run.path / "rate"
+        if not rate.is_dir():
+            return
+        starts: Dict[str, List[float]] = {}
+        seen: Dict[str, float] = {}
+        for path in sorted(rate.iterdir()):
+            name = path.name
+            if name.endswith((".lock", ".ok", ".seed")) or not path.is_file():
+                continue
+            try:
+                words = path.read_text(encoding="utf-8").split()
+            except OSError:
+                continue
+            numbers = [float(w) for w in words if w.isdigit()]
+            if name.endswith(".seen"):
+                if numbers:
+                    seen[name[:-len(".seen")]] = max(numbers)
+            elif numbers:
+                starts[name] = numbers
+        if starts or seen:
+            self.state.merge(starts, seen, self._owner())
+
+    def _seeds(self, stored: List[Dict[str, Any]]) -> Tuple[Dict[str, List[int]], Dict[str, int]]:
+        """The other runs' starts and last acceptances (pacing state) of the round's hosts and jump hosts."""
+        if self.state is None:
+            return {}, {}
+        names: Set[str] = set()
+        for item in stored:
+            if not item.get("local"):
+                names.add(item["host"]["fqdn"])
+                if item.get("cap_jump"):
+                    names.add(item["cap_jump"])
+        starts: Dict[str, List[int]] = {}
+        seen: Dict[str, int] = {}
+        for host, entry in self.state.load().items():
+            if host not in names:
+                continue
+            times = sorted(int(t) for t, owner in entry.get("starts", []) if owner != self._owner())
+            if times:
+                starts[host] = times
+            if entry.get("accepted") is not None:
+                seen[host] = int(entry["accepted"])
+        return starts, seen
+
     def _write_commands(self, rdir: Path, round_index: int, name: str, stored: List[Dict[str, Any]]) -> Path:
+        seed, seen = self._seeds(stored)
         text = render_commands(self.run.path, rdir.name, stored, self.limits, self.version, pacing=self.pacing,
-                               accepted=sorted(self.accepted))
+                               accepted=sorted(self.accepted), seed=seed, seen=seen)
         own = rdir / "commands.sh"
         for path in (own, self.run.file("commands.sh")):
             fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o700)
@@ -490,8 +578,10 @@ _COMMANDS_HEAD = r"""#!/usr/bin/env bash
 # then continue the run:                     mu2edaq-dotfiles-deploy ingest @RUNDIR@
 # Limits: @PER_JUMP@ sessions at a time through one jump host (xargs -P), @PER_HOST@ per host and
 # @TOTAL@ in all (slot directories). Each session has a watchdog; its exit status is written last.
-# Pacing: at most @RATE@ new connections per host in @WINDOW@ s (0 = off; rate/<host>, every round of the run);
-# a refusal by a host that accepted a session before is retried after @BACKOFF@ s, at most @RETRIES@ times.
+# Pacing: at most @RATE@ new connections per host in @WINDOW@ s (0 = off; rate/<host>, every round of the run, and
+# rate/<host>.seed, the other runs' starts); a session through a jump host without a live master passes the jump
+# host's gate too. A refusal by a host that accepted a session before, or a connect timeout on a host that
+# accepted one within the window (rate/<host>.seen), is retried after @BACKOFF@ s, at most @RETRIES@ times.
 set -u
 run_dir=@RUNDIR_Q@
 round=@ROUND_Q@
@@ -512,19 +602,21 @@ task() {
 }
 
 rate_gate() {
-    # Start a session to $host only when it had fewer than $rate starts in the last $window seconds.
-    [ "$rate" -gt 0 ] && [ -n "$host" ] || return 0
-    rf=rate/$host
+    # Start a connection to host $1 only when it had fewer than $rate starts in the last $window seconds
+    # (this run's rate/$1 and the other runs' rate/$1.seed).
+    [ "$rate" -gt 0 ] && [ -n "$1" ] || return 0
+    rf=rate/$1
     while :; do
         if mkdir "$rf.lock" 2>/dev/null; then
             now=$(date +%s)
             n=0
-            if [ -f "$rf" ]; then
+            for f in "$rf" "$rf.seed"; do
+                [ -f "$f" ] || continue
                 while read -r t; do
                     case $t in '' | *[!0-9]*) continue ;; esac
                     [ $((t + window)) -lt "$now" ] || n=$((n + 1))
-                done <"$rf"
-            fi
+                done <"$f"
+            done
             if [ "$n" -lt "$rate" ]; then
                 printf '%s\n' "$now" >>"$rf"
                 rmdir "$rf.lock"
@@ -541,6 +633,48 @@ throttled_like() {
     # (not a denial, a name, a timeout or a route).
     grep -Eiq 'permission denied|too many authentication|could not resolve|timed out|no route to host|network is unreachable|host is down' "$1" && return 1
     grep -Eiq 'connection refused|unknown port 65535|stdio forwarding (request )?failed|connection (closed|reset) by' "$1"
+}
+
+timeout_like() {
+    # ssh's own connect or banner timeout (a per-source limit that drops instead of refusing).
+    grep -Eiq 'permission denied|too many authentication|could not resolve|no route to host|network is unreachable|host is down' "$1" && return 1
+    grep -Eiq 'timed out' "$1"
+}
+
+candidate() {
+    # Sets ckind (refusal|timeout) and chost (the host that failed: the jump host when the hop's own ssh names
+    # it) for the stderr file $1; returns 1 when the failure is not a rate limit's.
+    ckind=
+    chost=$host
+    if [ -n "$jump" ] && grep -iqF -e "ssh: connect to host $jump port " -e "connection to $jump port " "$1"; then
+        chost=$jump
+        if grep -iF -e "ssh: connect to host $jump port " "$1" | grep -iq 'refused'; then
+            ckind=refusal
+        elif grep -iF -e "ssh: connect to host $jump port " -e "connection to $jump port " "$1" | grep -iq 'timed out'; then
+            ckind=timeout
+        fi
+    elif throttled_like "$1"; then
+        ckind=refusal
+    elif timeout_like "$1"; then
+        ckind=timeout
+    fi
+    [ -n "$ckind" ]
+}
+
+evidence() {
+    # evidence KIND HOST START: HOST accepted a connection in this run (a refusal) or within $window seconds
+    # before START (any run, rate/HOST.seen).
+    [ "$1" = refusal ] && [ -e "rate/$2.ok" ] && return 0
+    [ -s "rate/$2.seen" ] || return 1
+    read -r seen <"rate/$2.seen" || return 1
+    case $seen in '' | *[!0-9]*) return 1 ;; esac
+    [ $(($3 - seen)) -le "$window" ]
+}
+
+accepted() {
+    # accepted HOST: it accepted a connection now.
+    : >"rate/$1.ok"
+    date +%s >"rate/$1.seen.tmp" && mv -f "rate/$1.seen.tmp" "rate/$1.seen"
 }
 
 one() {
@@ -578,8 +712,12 @@ one() {
     final=0
     rm -f "$d/out/$i.throttled"
     while :; do
-        rate_gate
+        rate_gate "$host"
+        if [ -n "$jump" ] && ! ssh -F "$cfg" -O check ${juser:+-l "$juser"} "$jump" >/dev/null 2>&1; then
+            rate_gate "$jump" # no live master for the hop: a new connection to the jump host
+        fi
         start=$SECONDS
+        t0=$(date +%s)
         rm -f "$d/out/$i.timedout"
         set -m
         "${argv[@]}" <"$d/payload/$i" >"$d/out/$i.stdout" 2>"$d/out/$i.stderr" &
@@ -599,14 +737,15 @@ one() {
         wait "$pid"
         rc=$?
         if [ -n "$host" ] && [ "$rc" -ne 255 ]; then
-            : >"rate/$host.ok"
+            accepted "$host"
+            [ -z "$jump" ] || accepted "$jump"
         fi
-        if [ -n "$host" ] && [ "$rc" -eq 255 ] && [ -e "rate/$host.ok" ] && [ ! -e "$d/out/$i.timedout" ] &&
-            throttled_like "$d/out/$i.stderr"; then
+        if [ -n "$host" ] && [ "$rc" -eq 255 ] && [ ! -e "$d/out/$i.timedout" ] &&
+            candidate "$d/out/$i.stderr" && evidence "$ckind" "$chost" "$t0"; then
             tries=$((tries + 1))
             if [ "$tries" -le "$retries" ]; then
-                printf 'commands.sh: %s %s throttled by %s (rate limit); retry %s of %s in %s s\n' \
-                    "$i" "$label" "$host" "$tries" "$retries" "$backoff" >&2
+                printf 'commands.sh: %s %s throttled by %s (rate limit); retry %s of %s in %s s (%s)\n' \
+                    "$i" "$label" "$chost" "$tries" "$retries" "$backoff" "$ckind" >&2
                 sleep "$backoff"
                 continue
             fi
@@ -635,6 +774,7 @@ fi
 _COMMANDS_TAIL = r"""rm -rf "$d/slots" rate/*.lock
 mkdir -p "$d/out" "$d/slots" rate || exit 3
 @ACCEPTED@
+@SEEDS@
 @GROUPS@
 wait
 : >"$d/out/.complete"
@@ -649,11 +789,14 @@ fi
 
 
 def render_commands(run_dir: Path, round_name: str, stored: List[Dict[str, Any]], limits: Limits,
-                    version: str, pacing: Optional[Pacing] = None, accepted: Sequence[str] = ()) -> str:
+                    version: str, pacing: Optional[Pacing] = None, accepted: Sequence[str] = (),
+                    seed: Optional[Dict[str, List[int]]] = None, seen: Optional[Dict[str, int]] = None) -> str:
     """The bash text of ``commands.sh`` for one recorded round (see the module documentation).
 
     :param pacing: new-connection pacing and throttle retries; ``None`` turns both off.
     :param accepted: hosts that accepted a session in an earlier round (their refusals may be throttles).
+    :param seed: per host, the other runs' connection starts (epoch seconds) from the pacing state (1.7).
+    :param seen: per host, the last time any run saw it accept a connection (epoch seconds; 1.7).
     """
     cases = []
     groups: Dict[Optional[str], List[str]] = {}
@@ -663,8 +806,12 @@ def render_commands(run_dir: Path, round_name: str, stored: List[Dict[str, Any]]
         argv = item["argv"]
         host = "" if item.get("local") else item["host"]["fqdn"]
         remote = remote or not item.get("local")
-        cases.append("    %s) host=%s; timeout=%d; label=%s; argv=(%s) ;;" % (
-            ident, shlex.quote(host), max(1, int(round(float(item["timeout"])))), shlex.quote(item["key"]),
+        jump, juser, cfg = _hop_of(argv)
+        if jump == host:
+            jump, juser = "", ""
+        cases.append("    %s) host=%s; jump=%s; juser=%s; cfg=%s; timeout=%d; label=%s; argv=(%s) ;;" % (
+            ident, shlex.quote(host), shlex.quote(jump), shlex.quote(juser), shlex.quote(cfg),
+            max(1, int(round(float(item["timeout"])))), shlex.quote(item["key"]),
             " ".join(shlex.quote(str(arg)) for arg in argv)))
         groups.setdefault(item.get("cap_jump"), []).append(ident)
     jump_groups = sorted(key for key in groups if key)
@@ -691,7 +838,30 @@ def render_commands(run_dir: Path, round_name: str, stored: List[Dict[str, Any]]
     # Hosts that accepted a session in an earlier round: a refusal from them may be the rate limit.
     marks = "\n".join(": >%s" % shlex.quote("rate/%s.ok" % h) for h in accepted if h and "/" not in h) \
         if pacing else ""
-    return head + body + _COMMANDS_TAIL.replace("@ACCEPTED@", marks).replace("@GROUPS@", "\n".join(lines))
+    seeds = []
+    if pacing:
+        for h, times in sorted((seed or {}).items()):
+            if h and "/" not in h and times:
+                seeds.append("printf '%%s\\n' %s >%s" % (" ".join(str(int(t)) for t in times),
+                                                          shlex.quote("rate/%s.seed" % h)))
+        for h, when in sorted((seen or {}).items()):
+            if h and "/" not in h:
+                seeds.append("[ -s %s ] || printf '%%s\\n' %d >%s" % (
+                    shlex.quote("rate/%s.seen" % h), int(when), shlex.quote("rate/%s.seen" % h)))
+    return head + body + _COMMANDS_TAIL.replace("@ACCEPTED@", marks).replace("@SEEDS@", "\n".join(seeds)) \
+        .replace("@GROUPS@", "\n".join(lines))
+
+
+def _hop_of(argv: Sequence[Any]) -> Tuple[str, str, str]:
+    """``(jump host, jump user, ssh config)`` of an ssh command line (``-J [user@]jump``, ``-F cfg``)."""
+    jump = juser = cfg = ""
+    words = [str(a) for a in argv]
+    for flag, value in zip(words, words[1:]):
+        if flag == "-J" and not jump:
+            juser, _sep, jump = value.rpartition("@")
+        elif flag == "-F" and not cfg:
+            cfg = value
+    return jump, juser, cfg
 
 
 def _seconds(value: float) -> str:

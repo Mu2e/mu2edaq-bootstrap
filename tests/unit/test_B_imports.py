@@ -11,7 +11,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[2]
 PKG = REPO / "src" / "mu2edaq_bootstrap"
 B_MODULES = ["__init__", "settings", "inventory", "accounts", "selectors", "versions", "sshcmd", "classify",
-             "payload", "executor", "access"]
+             "payload", "executor", "access", "pacing_state"]
 ALLOWED_THIRD_PARTY = {"yaml", "_yaml"}
 
 # Evaluated in a fresh interpreter: import every B module and classify every module that got loaded.

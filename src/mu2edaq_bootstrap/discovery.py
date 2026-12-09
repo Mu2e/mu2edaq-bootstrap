@@ -318,9 +318,17 @@ def _probe_spec(host: Host, mode: str, login: str, accounts: Tuple[str, ...], pr
 
 
 def _reach_text(session: Session) -> str:
-    """The reach of a failed session; a throttled one says how often the rate limit refused it."""
+    """The reach of a failed session with ssh's own last message (contract 1.7); a throttled one says how often
+    the rate limit refused it. An ssh exit 255 without any message is said as such."""
     if session.reach == THROTTLED:
         return "throttled (the host's new-connection rate limit refused %d attempt(s))" % max(1, session.throttled)
+    if session.reach in ("ok", "auth_denied"):
+        return session.reach
+    lines = [line.strip() for line in (session.stderr or "").splitlines() if line.strip()]
+    if lines:
+        return "%s: %s" % (session.reach, lines[-1][:200])
+    if session.rc == 255 and not session.timed_out:
+        return "%s: ssh exited 255 without a message" % session.reach
     return session.reach
 
 

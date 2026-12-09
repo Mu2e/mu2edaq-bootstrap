@@ -145,7 +145,11 @@ def test_root_mode_fleet_report(fleet):
     ssh_calls = [c["argv"] for c in read_shim_log(fleet.log, cmd="ssh")]
     sessions = [argv for argv in ssh_calls if argv and argv[-1] == "exec /bin/sh -s"]
     assert all(argv[0] == "-F" for argv in sessions)
-    assert [argv for argv in ssh_calls if argv not in sessions] == [["-V"]] * 3  # host facts: ssh -V on 3 hosts
+    # host facts: ssh -V on 3 hosts; besides, the pacer's master probe resolves the jump hop's ControlPath with
+    # ssh -G (contract 1.7: no connection; a jumped session counts on the jump host unless a master carries it)
+    others = [argv for argv in ssh_calls if argv not in sessions]
+    assert [argv for argv in others if argv[0] != "-G"] == [["-V"]] * 3
+    assert all(argv[-3:] == ["-l", "mu2edaq", GW] for argv in others if argv[0] == "-G")
     to_worker = [argv for argv in sessions if "root@%s" % W05 in argv]
     assert to_worker and to_worker[0][2:4] == ["-J", "mu2edaq@%s" % GW]
     assert sorted(argv[-2] for argv in sessions) == sorted("root@%s" % h for h in (GW, MGR, TRK, TS, W05))
@@ -322,7 +326,8 @@ def test_jump_host_down(tmp_path):
         assert (target["reach"], target["symbol"]) == ("jump_down", "~")
         assert target["issues"][0]["code"] == "E_UNREACHABLE" and GW in target["issues"][0]["detail"]
     assert cells(doc)["Farm MC1"] == {"mu2edaq": "~", "mu2eshift": "~"}
-    assert len(read_shim_log(f.log, cmd="ssh")) == 1  # the probe found the jump dead: no second session
+    # the probe found the jump dead: no second session (an ssh -G of the master probe makes no connection)
+    assert len([c for c in read_shim_log(f.log, cmd="ssh") if c["argv"][0] != "-G"]) == 1
     assert "jump down" in stdout
 
 
@@ -413,7 +418,17 @@ def test_h16_report_changes_no_mtime_on_the_hosts(fleet):
         assert doc["summary"]["collected"] >= 2
         assert d.diff_snapshots(hosts_before, host_snapshot(fleet)) == [], args
         assert leftovers(fleet) == [], args  # the payload removed its work directory
-    assert d.diff_snapshots(home_before, d.snapshot(fleet.env["HOME"])) == []  # nor in the operator's HOME
+    # nor in the operator's HOME, but for the pacing state the fleet tools share (contract 1.7: the window of new
+    # connections across runs); with --pacing-state none not even that
+    state = ".cache/mu2edaq-bootstrap/pacing-state.json"
+    allowed = {".cache", ".cache/mu2edaq-bootstrap", state, state + ".lock"}
+    changed = d.diff_snapshots(home_before, d.snapshot(fleet.env["HOME"]))
+    assert [c for c in changed if c.split(":")[0].split(" ", 1)[1] not in allowed] == []
+    assert "created %s" % state in changed
+    home_before = d.snapshot(fleet.env["HOME"])
+    rc, stdout, stderr, _doc = run(fleet, *runs[1], "--checks", CHECKS, "--pacing-state", "none", out="out-none")
+    assert rc in (1, 2, 3), stderr
+    assert d.diff_snapshots(home_before, d.snapshot(fleet.env["HOME"])) == []
     t = targets(doc)
     shift = json.loads((fleet.tmp / "out0" / "report.json").read_text())
     root_t = targets(shift)["mu2eshift@%s" % MGR]

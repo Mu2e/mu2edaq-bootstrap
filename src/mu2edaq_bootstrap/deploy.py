@@ -28,7 +28,9 @@ all its rounds, and a refusal by a host that accepted a connection before is ``t
 after ``--throttle-backoff-s`` (65 s), at most ``--throttle-retries`` (2) times, and is then blocked
 ``E_UNREACHABLE``; throttling never triggers the root fallback. For hosts with many accounts whose class allows the
 root path (mgr, mc1-worker), ``--access root`` does ``plan``, ``verify`` and ``status``-like steps for every account
-of a host in one session (``runuser``) instead of one login per account.
+of a host in one session (``runuser``) instead of one login per account. Since contract 1.7 the window is shared by
+every run of both tools (``--pacing-state``), jump hosts are counted, a connect timeout after an accepted connection
+is throttled too, and direct sessions never use a ControlMaster (executor and pacing_state module documentation).
 
 Configuration precedence: command line > ``MU2EDAQ_DOTFILES_*`` environment > ``.env`` (``--env-file``,
 ``<repo>/.env``, ``~/.config/mu2edaq/bootstrap/.env``) > YAML (``--config``,
@@ -218,6 +220,9 @@ def build_parser() -> _Parser:
                        metavar="S", help="wait before a throttled session is tried again (default 65)")
     group.add_argument("--throttle-retries", dest="throttle_retries", type=_non_negative_int, default=None,
                        metavar="N", help="retries of a throttled session before it is unreachable (default 2)")
+    group.add_argument("--pacing-state", dest="pacing_state", default=None, metavar="FILE",
+                       help="new-connection window shared by every run of both tools "
+                            "(default ~/.cache/mu2edaq-bootstrap/pacing-state.json; none = this run only)")
 
     release = _Parser(add_help=False)
     group = release.add_argument_group("release")

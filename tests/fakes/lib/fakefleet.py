@@ -46,7 +46,7 @@ TOP_KEYS = {"root", "defaults", "hosts"}
 HOST_KEYS = {"aliases", "ip", "class", "os", "reach", "via", "logins", "connect_delay", "hang", "env",
              "path", "root_fs", "accounts", "shell", "fs", "rate_limit"}
 RATE_LIMIT_KEYS = {"count", "window", "style"}
-RATE_LIMIT_STYLES = ("channel", "mux")
+RATE_LIMIT_STYLES = ("channel", "mux", "drop")
 ACCOUNT_KEYS = {"uid", "gid", "group", "gecos", "home", "shell", "home_exists", "mode", "owner", "store", "fs"}
 FS_KEYS = {"source", "fstype", "target", "inode"}
 
@@ -617,7 +617,14 @@ class Failure(object):
         # type: (str) -> str
         if self.kind == "throttled":
             # A per-source new-connection rate limit answers with a TCP reset: "Connection refused" on the leg
-            # that hit it. Behind a ControlMaster on the jump ("mux") the client sees only the dead forward.
+            # that hit it. Behind a ControlMaster on the jump ("mux") the client sees only the dead forward. A limit
+            # that drops the SYN instead ("drop", contract 1.7) reads as a connect timeout on the leg that hit it.
+            if self.style == "drop":
+                if self.index == 0:
+                    msg = "ssh: connect to host %s port %s: Connection timed out" % (self.host, port)
+                    return msg if self.is_target else msg + "\nConnection closed by UNKNOWN port 65535"
+                return ("channel 0: open failed: connect failed: Connection timed out\nstdio forwarding failed\n"
+                        "Connection closed by UNKNOWN port 65535")
             if self.index == 0:
                 msg = "ssh: connect to host %s port %s: Connection refused" % (self.host, port)
                 return msg if self.is_target else msg + "\nConnection closed by UNKNOWN port 65535"
