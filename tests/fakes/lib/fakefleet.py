@@ -18,6 +18,7 @@ Python 3.9, standard library; PyYAML only when a topology is loaded. Tests may i
 module (tests/helpers/fleet.py does) for Fleet, Host, Account and the sandbox mapping.
 """
 
+import fcntl
 import fnmatch
 import grp
 import json
@@ -43,7 +44,9 @@ FAKES_BIN = FAKES_DIR / "bin"
 REACH_VALUES = ("ok", "dns", "refused", "timeout", "unreachable", "auth_denied")
 TOP_KEYS = {"root", "defaults", "hosts"}
 HOST_KEYS = {"aliases", "ip", "class", "os", "reach", "via", "logins", "connect_delay", "hang", "env",
-             "path", "root_fs", "accounts", "shell", "fs"}
+             "path", "root_fs", "accounts", "shell", "fs", "rate_limit"}
+RATE_LIMIT_KEYS = {"count", "window", "style"}
+RATE_LIMIT_STYLES = ("channel", "mux")
 ACCOUNT_KEYS = {"uid", "gid", "group", "gecos", "home", "shell", "home_exists", "mode", "owner", "store", "fs"}
 FS_KEYS = {"source", "fstype", "target", "inode"}
 
@@ -123,6 +126,16 @@ class Host(object):
         self.logins = None if logins is None else [str(x) for x in logins]
         self.connect_delay = float(data.get("connect_delay") or 0)
         self.hang = bool(data.get("hang"))
+        self.rate_limit = None  # type: Optional[Tuple[int, float, str]]
+        limit = data.get("rate_limit")
+        if limit is not None:
+            _check_keys(limit, RATE_LIMIT_KEYS, "host %s rate_limit" % fqdn)
+            count, window = int(limit.get("count", 3)), float(limit.get("window", 60))
+            style = str(limit.get("style") or "channel")
+            if count < 1 or window <= 0 or style not in RATE_LIMIT_STYLES:
+                raise FleetError("host %s: rate_limit needs count >= 1, window > 0 and style %s"
+                                 % (fqdn, "|".join(RATE_LIMIT_STYLES)))
+            self.rate_limit = (count, window, style)
         self.env = {str(k): str(v) for k, v in (data.get("env") or {}).items()}
         self.path = str(data.get("path") or DEFAULT_PATH)
         root_fs = dict(DEFAULT_ROOT_FS)
@@ -595,12 +608,24 @@ def resolve(args):
 
 
 class Failure(object):
-    def __init__(self, index, host, user, kind, is_target):
-        # type: (int, str, str, str, bool) -> None
+    def __init__(self, index, host, user, kind, is_target, style="channel"):
+        # type: (int, str, str, str, bool, str) -> None
         self.index, self.host, self.user, self.kind, self.is_target = index, host, user, kind, is_target
+        self.style = style
 
     def message(self, port):
         # type: (str) -> str
+        if self.kind == "throttled":
+            # A per-source new-connection rate limit answers with a TCP reset: "Connection refused" on the leg
+            # that hit it. Behind a ControlMaster on the jump ("mux") the client sees only the dead forward.
+            if self.index == 0:
+                msg = "ssh: connect to host %s port %s: Connection refused" % (self.host, port)
+                return msg if self.is_target else msg + "\nConnection closed by UNKNOWN port 65535"
+            if self.style == "mux":
+                return ("Stdio forwarding request failed: Session open refused by peer\n"
+                        "Connection closed by UNKNOWN port 65535")
+            return ("channel 0: open failed: connect failed: Connection refused\nstdio forwarding failed\n"
+                    "Connection closed by UNKNOWN port 65535")
         if self.kind == "auth_denied":
             msg = "%s@%s: Permission denied (%s)." % (self.user, self.host, AUTH_METHODS)
             return msg if self.is_target else msg + "\nConnection closed by UNKNOWN port 65535"
@@ -613,6 +638,31 @@ class Failure(object):
             return msg if self.is_target else msg + "\nConnection closed by UNKNOWN port 65535"
         return ("channel 0: open failed: connect failed: %s\nstdio forwarding failed\n"
                 "Connection closed by UNKNOWN port 65535" % reason)
+
+
+def rate_limited(fleet, host, source):
+    # type: (Fleet, Host, str) -> bool
+    """Count this connection to ``host`` from ``source`` (the previous hop, or "client") and say whether the
+    host's ``rate_limit`` refuses it: refused when ``count`` connections from the same source arrived within the
+    last ``window`` seconds, refused ones included (every attempt counts, as with iptables ``recent --update``).
+    The state is shared by every fake ssh process: ``ROOT/ratelimit/<host>@<source>``."""
+    if host.rate_limit is None:
+        return False
+    count, window, _style = host.rate_limit
+    folder = fleet.root / "ratelimit"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / ("%s@%s" % (host.fqdn, source))
+    with open(str(path) + ".lock", "a") as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        now = time.time()
+        try:
+            stamps = [float(x) for x in path.read_text().split()]
+        except (OSError, ValueError):
+            stamps = []
+        recent = [t for t in stamps if t > now - window]
+        refused = len(recent) >= count
+        path.write_text("".join("%.6f\n" % t for t in recent + [now]))
+    return refused
 
 
 def connect(fleet, user, host_name, jumps):
@@ -632,10 +682,13 @@ def connect(fleet, user, host_name, jumps):
             kind = host.reach
         elif host.via and not _via_ok(fleet, host, prev):
             kind = "timeout"
+        elif rate_limited(fleet, host, prev[1].fqdn if prev else "client"):
+            kind = "throttled"
         elif not host.can_login(hop_user):
             kind = "auth_denied"
         if kind:
-            return None, Failure(index, hop_name, hop_user, kind, is_target)
+            style = host.rate_limit[2] if (host is not None and host.rate_limit) else "channel"
+            return None, Failure(index, hop_name, hop_user, kind, is_target, style)
         prev = (hop_user, host)
     return host, None
 

@@ -94,6 +94,10 @@ hosts:
                              #   "host" (any jump user) or "user@host"; direct = timeout
     logins: [mu2eshift, root]  # accounts sshd accepts; default: every account except root
     connect_delay: 0         # seconds before the connection outcome (success or failure)
+    rate_limit:              # optional: a per-source new-connection rate limit (contract 1.6)
+      count: 3               #   refuse when this many connections from one source (the previous hop,
+      window: 60             #   or the client) arrived within window seconds; every attempt counts
+      style: channel         #   channel | mux: what a refused jump-to-target leg prints (see ssh below)
     hang: false              # true: connects, then never runs the command (killed by timeout)
     env: {}                  # extra environment for remote commands on this host
     path: /usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin   # remote PATH (fakes are always first)
@@ -156,6 +160,15 @@ Failures print exactly what OpenSSH prints, rc 255:
 | `refused` / `timeout` / `unreachable` (or `via` not met) | `ssh: connect to host H port 22: Connection refused` / `Connection timed out` / `No route to host` | `channel 0: open failed: connect failed: <reason>` + `stdio forwarding failed` |
 | `auth_denied` or not in `logins` | `U@H: Permission denied (publickey,gssapi-keyex,gssapi-with-mic).` | same |
 
+A host with `rate_limit` refuses a connection when `count` connections from the same source (the
+previous hop, or the client for a direct connection) arrived within the last `window` seconds,
+refused attempts included (as iptables `recent --update` counts); the state is shared by every fake
+ssh process (`ROOT/ratelimit/<host>@<source>`). The refusal reads like `refused` above (direct:
+`ssh: connect to host H port 22: Connection refused`; behind a jump: the `channel 0: open failed`
+lines), or with `style: mux` like a refusal seen through the jump host's ControlMaster:
+`Stdio forwarding request failed: Session open refused by peer` + `Connection closed by UNKNOWN
+port 65535`. Its exit record has `result: throttled`.
+
 `Connection closed by UNKNOWN port 65535` follows when a jump hop itself fails, and when the
 target cannot be reached behind a jump; not after a direct failure or a target's
 `Permission denied`. On success the command runs locally as `<login shell> -c "<command words joined by
@@ -173,7 +186,7 @@ SIGHUP). `exec /bin/sh -s` with a payload on stdin works. The exit status is the
 `-O check|exit` succeed; `-W` is unsupported; `-q` is ignored.
 
 Besides the `call` record, the fake ssh appends an `exit` record to `SHIM_LOG`:
-`{"event":"exit","cmd":"ssh","pid":…,"rc":…,"result":"ok|dns|refused|timeout|unreachable|auth_denied|nologin|config_error|no_shell","host":…,"user":…,"jumps":["u@h"],"failed_at":…,"secs":…}`;
+`{"event":"exit","cmd":"ssh","pid":…,"rc":…,"result":"ok|dns|refused|timeout|unreachable|auth_denied|throttled|nologin|config_error|no_shell","host":…,"user":…,"jumps":["u@h"],"failed_at":…,"secs":…}`;
 `pid` matches the call record, so tests can measure concurrency per jump host.
 `shim_calls("ssh", events=("exit",))` reads them.
 

@@ -64,6 +64,9 @@ def test_example_fleet_loads():
     ({"hosts": {"h.fnal.gov": {"accounts": {"a": {"home": "/data/a", "fs": {"target": "/home"}}}}}},
      "is not below its mount target"),
     ({"bogus": 1}, "unknown key(s) bogus"),
+    ({"hosts": {"h.fnal.gov": {"rate_limit": {"count": 0}}}}, "rate_limit needs count >= 1"),
+    ({"hosts": {"h.fnal.gov": {"rate_limit": {"style": "rst"}}}}, "rate_limit needs"),
+    ({"hosts": {"h.fnal.gov": {"rate_limit": {"burst": 3}}}}, "unknown key(s) burst"),
 ])
 def test_topology_validation(tmp_path, topology, message):
     with pytest.raises(fakefleet().FleetError) as err:
@@ -303,6 +306,41 @@ def test_hanging_host_and_connect_delay(fake_fleet):
     start = time.monotonic()
     assert ssh(env, "u@slow.fnal.gov", "true")[0] == 0
     assert time.monotonic() - start >= 0.9
+
+
+def test_rate_limit_refuses_new_connections_per_source(fake_fleet, shim_calls):
+    """Contract 1.6: ``rate_limit`` refuses a connection when ``count`` connections from the same source arrived
+    within ``window`` seconds (refused ones count); direct and through a jump (channel and ControlMaster styles),
+    with the messages the operator tools classify; the window is per source; it clears after ``window``."""
+    from mu2edaq_bootstrap.classify import classify
+
+    env = fake_fleet({"hosts": {
+        "gw.fnal.gov": {"accounts": {"u": {}}},
+        "lim.fnal.gov": {"rate_limit": {"count": 2, "window": 1.5}, "accounts": {"u": {}}},
+        "mux.fnal.gov": {"via": ["gw.fnal.gov"], "rate_limit": {"count": 1, "window": 30, "style": "mux"},
+                         "accounts": {"u": {}}}}})
+    outcomes = [ssh(env, "u@lim.fnal.gov", "true") for _ in range(3)]
+    assert [rc for rc, _o, _e in outcomes] == [0, 0, 255]
+    assert outcomes[2][2].strip() == "ssh: connect to host lim.fnal.gov port 22: Connection refused"
+    assert classify(255, outcomes[2][2], False) == "refused"
+    # through a jump: another source, its own window, the jump-to-target leg refused
+    rc, _out, err = ssh(env, "-J", "u@gw.fnal.gov", "u@lim.fnal.gov", "true")
+    assert rc == 0
+    ssh(env, "-J", "u@gw.fnal.gov", "u@lim.fnal.gov", "true")
+    rc, _out, err = ssh(env, "-J", "u@gw.fnal.gov", "u@lim.fnal.gov", "true")
+    assert rc == 255 and "channel 0: open failed: connect failed: Connection refused" in err
+    assert classify(rc, err, False) == "refused"
+    # ControlMaster style: only the dead forward reaches the client
+    assert ssh(env, "-J", "u@gw.fnal.gov", "u@mux.fnal.gov", "true")[0] == 0
+    rc, _out, err = ssh(env, "-J", "u@gw.fnal.gov", "u@mux.fnal.gov", "true")
+    assert rc == 255 and err.splitlines() == ["Stdio forwarding request failed: Session open refused by peer",
+                                             "Connection closed by UNKNOWN port 65535"]
+    assert classify(rc, err, False) == "jump_down"
+    exits = shim_calls("ssh", events=("exit",))
+    assert [e["result"] for e in exits if e["host"] == "lim.fnal.gov"] == ["ok", "ok", "throttled", "ok", "ok",
+                                                                            "throttled"]
+    time.sleep(1.6)  # the window has passed for the direct source
+    assert ssh(env, "u@lim.fnal.gov", "true")[0] == 0
 
 
 # --- root path: runuser -----------------------------------------------------------------------
