@@ -868,7 +868,9 @@ def _rollback_selection(source: RunDir):
     hosts = {fqdn: host_from_json(data) for fqdn, data in (meta.get("hosts") or {}).items()}
     steps = []
     for record in source.records():
-        if record.get("event") == "step" and record.get("step") == "install" and record.get("outcome") == "installed":
+        # An install whose outcome is unknown (the session ended before its frame) may have run: undo it too.
+        if record.get("event") == "step" and record.get("step") == "install" and (
+                record.get("outcome") == "installed" or record.get("code") == "E_OUTCOME_UNKNOWN"):
             steps.append(record)
     transports = _source_transports(source)
     plan = []
@@ -1406,7 +1408,11 @@ def _sessions(ctx: Ctx, step: str, items: Sequence[Item]) -> Dict[str, Outcome]:
             specs.append(SessionSpec(
                 key="%s:%d:%s:%s" % (step, attempt, mode, item.target.key), kind=item.kind, host=item.target.host,
                 mode=mode, login=access.login_user(mode, account), accounts=(account,), args=item.args,
-                tree=item.tree, timeout=kind_timeout, account_timeout=max(10, int(kind_timeout) - 15),
+                # The remote limit must fire before the local one: the local timer counts from the ssh
+                # spawn (connect, jump, GSSAPI, payload transfer), the remote one from the script's start.
+                tree=item.tree, timeout=kind_timeout,
+                account_timeout=max(10, int(kind_timeout) - (10 + 2 * int(getattr(ctx.settings, "connect_timeout", 15)
+                                                                          or 15) + 30)),
                 domain=item.domain, remote_cmd=item.remote_cmd, local=bool(ctx.local),
                 meta={"step": step, "target": item.target.key, "attempt": attempt}))
             owners.append(ident)
@@ -1438,13 +1444,38 @@ def _sessions(ctx: Ctx, step: str, items: Sequence[Item]) -> Dict[str, Outcome]:
     return outcomes
 
 
+#: Reach values of a session that ended before its remote command could start: nothing was attempted.
+NEVER_STARTED = ("auth_denied", "dns", "refused", "unreachable", "jump_down")
+
+
 def _not_reached(outcome: Outcome) -> bool:
-    """True when no account script ran (no access path, denied, unreachable): nothing was attempted."""
-    return outcome.frame is None
+    """True when no account script ran (no access path, denied, unreachable): nothing was attempted.
+    A session killed by the local timeout, or one that died with a generic ssh error after the payload
+    was sent (``Timeout, server ... not responding``, ``Broken pipe``), may have run the account script to
+    its end: its outcome is unknown, not "not reached" (review fleet-tools-2)."""
+    if outcome.frame is not None:
+        return False
+    session = outcome.session
+    if session is None:
+        return True
+    if session.timed_out:
+        return False
+    return session.reach in NEVER_STARTED or (session.reach == "timeout" and session.rc == 255)
+
+
+def _outcome_unknown(outcome: Outcome) -> bool:
+    """A session without a frame that may have run its account script (see _not_reached)."""
+    return outcome.frame is None and not _not_reached(outcome)
 
 
 def _failure_status(outcome: Outcome) -> str:
     return "blocked" if _not_reached(outcome) else "failed"
+
+
+def _failure_code(outcome: Outcome, mutating: bool) -> Optional[str]:
+    """E_OUTCOME_UNKNOWN for a mutating step whose session may have run (rollback treats such an install as
+    possibly done), else the outcome's own code."""
+    return "E_OUTCOME_UNKNOWN" if mutating and _outcome_unknown(outcome) else outcome.code
 
 
 def _failure_text(outcome: Outcome) -> str:
@@ -1614,7 +1645,11 @@ def _op_install(ctx: Ctx, discovery: Dict[str, HostDiscovery]) -> None:
 
 def _install_result(ctx: Ctx, ds: DState, target: Target, outcome: Outcome, dry: bool) -> None:
     if not outcome.ok:
-        ds.outcome, ds.code, ds.detail = _failure_status(outcome), outcome.code, _failure_text(outcome)
+        ds.outcome, ds.code, ds.detail = _failure_status(outcome), _failure_code(outcome, not dry), \
+            _failure_text(outcome)
+        if ds.code == "E_OUTCOME_UNKNOWN":
+            ds.detail = "the session ended before the account script reported; the install may have run " \
+                        "(mu2edaq-dotfiles-deploy verify shows the state): %s" % ds.detail
         _step(ctx, ds, target, "install", ds.outcome, ds.code, ds.detail, outcome,
               before=ds.pre.state() if ds.pre else None)
         return
@@ -1954,7 +1989,7 @@ def _op_uninstall(ctx: Ctx) -> None:
                 and not ds.post.installed:
             ds.outcome, ds.detail = "uninstalled", "uninstalled%s" % (" (restored %s)" % chosen if chosen else "")
         elif not outcome.ok:
-            ds.outcome, ds.code, ds.detail = _failure_status(outcome), outcome.code, _failure_text(outcome)
+            ds.outcome, ds.code, ds.detail = _failure_status(outcome), _failure_code(outcome, True), _failure_text(outcome)
         else:
             ds.outcome, ds.code = "failed", "E_INSTALL_FAILED"
             ds.detail = "uninstall exit %s" % (outcome.frame.rc if outcome.frame else "?")
@@ -2099,7 +2134,7 @@ def _op_rollback(ctx: Ctx) -> None:
         except ValueError:
             pass
         if not outcome.ok:
-            result.set(_failure_status(outcome), outcome.code, _failure_text(outcome))
+            result.set(_failure_status(outcome), _failure_code(outcome, True), _failure_text(outcome))
         elif entry["action"] == "install":
             want = entry["before"].get("version")
             if body.get("result") == "installed" and post is not None and post.version == want:
