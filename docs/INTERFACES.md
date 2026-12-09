@@ -17,7 +17,8 @@ Contract version: **1.2** (the 0.9.x/1.x series; 1.1 and 1.2 fold in the Phase-1
   - `*.bash` files are bash. Supported versions: 4.2 to 5.2. The reference is EL9 bash 5.1 and EL10 bash 5.2.
     bash 3.2 (macOS) must not produce errors; features that need bash 4 or later degrade silently.
   - `*.csh` files and the `home/` stubs `cshrc`, `login` and `logout` are tcsh. Reference tcsh is 6.22 (EL9) and
-    6.24 (EL10); tests also run 6.21 (macOS).
+    6.24 (EL10); tests also run 6.21 (macOS). A csh that is not tcsh is not supported (`$%`, `:x`, `-t` are tcsh
+    features; on EL `/bin/csh` is tcsh), nor is a tcsh build that reads `~/.login` before `~/.cshrc` (A2 §4).
   - `runtime/libexec/mu2edaq-tail` is bash (it needs `read -t`).
 - **Python.** Only the operator tools under `src/`, and `tools/`, may use Python. Python 3.9 compatible; standard
   library plus PyYAML >= 5.4 and nothing else. **Nothing that runs on a target host needs Python**; the one
@@ -98,35 +99,50 @@ release that `current` points to.
 
 ## 3. Stub API 1 (frozen for 1.x)
 
-The stubs in `H` contain only the logic below; everything else lives in the release. Each stub:
+The stubs in `H` contain only the logic below; everything else lives in the release. The stubs carry no `@RT@`/
+`@HOME@` tokens; they are POSIX sh (sh/bash stubs) or tcsh, builtins only (no command substitution, pipeline or
+subshell). **Interactive** means `$-` contains `i` (sh/bash) and, in csh, `$?prompt` **and** a terminal on stdin
+(`-t 0`): tcsh also sets `prompt` when it reads commands from a pipe (`echo cmd | ssh host` into a tcsh login
+shell), and such a shell must take the silent path (A2 §2.1). Each stub:
 
-1. Sources the system rc where the system expects that: `.bashrc` sources `/etc/bashrc` first, as today.
-   `.cshrc` relies on tcsh's own `/etc/csh.cshrc`.
-2. Has a re-entry guard: the variable `_mu2edaq_rc` (sh/bash) or `_mu2edaq_rc` (csh `set`).
-3. Checks the kill switches, in this order. The first match selects **safe mode**:
-   - environment `MU2EDAQ_DOTFILES_DISABLE` is non-empty and not `0`;
-   - (bash only) `BASH_EXECUTION_STRING` contains `MU2EDAQ_DOTFILES_DISABLE=1`, the out-of-band switch:
-     `ssh -t acct@host 'MU2EDAQ_DOTFILES_DISABLE=1 exec bash -l'`;
-   - the file `H/.mu2edaq/disable` exists;
-   - the file `H/.mu2edaq/disable.<short hostname>` exists (sh/bash: `${HOSTNAME%%.*}`; csh: `$HOST:ar`; skipped
-     if the name is empty);
-   - the entry file is unreadable (`no-runtime`).
+1. Sources the system rc where the system expects that: `.bashrc` sources `/etc/bashrc` first, as today, with
+   `|| :` and with `set -u` lifted around it when the caller has it on (the EL and macOS files read unset
+   variables, so `set -eu; . ~/.bashrc` would die there). `.cshrc` relies on tcsh's own `/etc/csh.cshrc`.
+2. Has a re-entry guard: the shell variable `_mu2edaq_rc` (sh/bash, and csh `set`). Children do not inherit it.
+3. Checks the kill switches, in this order. The first match selects **safe mode** and names its reason:
+   - `env`: environment `MU2EDAQ_DOTFILES_DISABLE` is non-empty and not `0`;
+   - `cmdline` (bash only): `BASH_EXECUTION_STRING` contains `MU2EDAQ_DOTFILES_DISABLE=1`, the out-of-band switch:
+     `ssh -t acct@host 'exec /usr/bin/env MU2EDAQ_DOTFILES_DISABLE=1 bash -l'`. Every login shell parses this
+     form; the POSIX prefix form `'MU2EDAQ_DOTFILES_DISABLE=1 exec bash -l'` is `Command not found` in a tcsh
+     login shell (C-3);
+   - `file`: the file `H/.mu2edaq/disable` exists;
+   - `host-file`: the file `H/.mu2edaq/disable.<short hostname>` exists (sh/bash: `${HOSTNAME%%.*}`, and where
+     `HOSTNAME` is unset (dash) the first line of `/proc/sys/kernel/hostname` read with `read` (`.profile`,
+     `init/shrc.sh`); csh: `"$HOST:ar"`; skipped if the name is empty);
+   - `no-runtime`: the entry file is not a readable regular file (csh: not readable), e.g. a dangling `current`.
+     The driver also reports `no-runtime` when `lib/core.sh` (or, from `init/sh.sh`, `init/bash.sh`) is missing;
+   - `no-bashrc`: only `.bash_profile`, when `~/.bashrc` is not a readable regular file.
 4. **Safe mode:** builtins only.
-   - PATH: `~/.local/bin` is prepended, and `~/bin` and `~/.mu2edaq/current/bin` are appended. Each is added only if not already present.
-   - Interactive shells print one line on stderr:
+   - PATH: `~/.local/bin` is prepended, and `~/bin` and `~/.mu2edaq/current/bin` are appended. Each is added only
+     if not already present; no empty element is added. Nothing else is set (no MANPATH, ENV, PAGER, aliases or
+     prompt).
+   - Interactive shells print one line on stderr (csh: `>> /dev/stderr`):
      `mu2edaq-dotfiles: SAFE MODE (<reason>): system defaults only; run mu2edaq-dotfiles doctor`.
    - Non-interactive shells print nothing.
-5. **Normal mode:** source the entry file. Interactive shells source it plainly; non-interactive shells
-   source it with `</dev/null >/dev/null 2>&1`.
+5. **Normal mode:** source the entry file. sh/bash source it as `command . FILE || :`, so a syntax error in it
+   cannot end dash or `bash --posix` and its status cannot trigger a caller's `set -e`. Interactive shells
+   source it plainly; non-interactive shells source it with `</dev/null >/dev/null 2>&1` (csh:
+   `source FILE < /dev/null >& /dev/null`).
 
 | Stub | Entry file it sources (from `H/.mu2edaq/current/init/`) | Notes |
 |---|---|---|
 | `.bashrc` | `bash.sh` | |
-| `.bash_profile` | — | sources `~/.bashrc`; if that is missing, runs the same safe-mode block |
-| `.profile` | `sh.sh` | if running under bash, not in posix mode, and `.bash_profile` is absent: sources `~/.bashrc` instead |
-| `.cshrc` | `csh.csh` | sets `_mu2edaq_csh_ok` on success; uses `>& /dev/null` when `$?prompt` is unset |
-| `.login` | `login.csh` | only if `$?_mu2edaq_csh_ok` |
-| `.bash_logout` / `.logout` | `bash_logout.sh` / `logout.csh` | those only source `H/.mu2edaq/local/logout.*`; **never kdestroy** |
+| `.bash_profile` | — | sources `~/.bashrc` (`command . … \|\| :`); if that is not a readable regular file, runs the safe-mode block with reason `no-bashrc` |
+| `.profile` | `sh.sh` | if running under bash, not in posix mode, `.bash_profile` is absent and `.bashrc` is readable: sources `~/.bashrc` instead. Otherwise the switches, then `_mu2edaq_login=1` (the sh driver's login flag) and `sh.sh` |
+| `.cshrc` | `csh.csh` | `< /dev/null >& /dev/null` when not interactive; sets `_mu2edaq_csh_ok` after the entry returns. An error anywhere in the csh startup unwinds the rest of `.cshrc` (§4), so `_mu2edaq_csh_ok` stays unset and `_mu2edaq_rc` stays set in that shell |
+| `.login` | `login.csh` | only if `$?_mu2edaq_csh_ok`; `< /dev/null >& /dev/null` when not interactive |
+| `.bash_logout` | `bash_logout.sh` | honours the kill switches (any switch: nothing runs); `bash_logout.sh` only sources `H/.mu2edaq/local/logout.sh`; **never kdestroy** |
+| `.logout` | `logout.csh` | only if `$?_mu2edaq_csh_ok` and no kill switch is set at logout time; `logout.csh` only sources `H/.mu2edaq/local/logout.csh`; **never kdestroy** |
 
 Every stub starts with this header line, which the integrity check and adoption rely on:
 `# Managed by mu2edaq-bootstrap (stub API 1). Do not edit: put changes in ~/.mu2edaq/local/`
@@ -136,12 +152,42 @@ them); their next comment line names where local changes really go: `~/.gitconfi
 ## 4. Startup phases and fragments
 
 - **ENV phase:** fragments `00`–`19`. Runs in **every** shell, interactive or not. Builtins only.
-- **INTERACTIVE phase:** fragments `20`–`89`. Runs in interactive shells only.
-- **TAIL:** `mu2edaq-tail`, once per interactive process, after everything else.
+- **INTERACTIVE phase:** fragments `20`–`89`. Runs in interactive shells only ("interactive" as in §3).
+- **TAIL:** `mu2edaq-tail`, once per interactive process, after everything else (§7).
 
-The drivers loop over `sh.d/[01][0-9]-*.sh` (ENV), then `$H/.mu2edaq/local/env.sh`. In interactive shells they then loop over
-`sh.d/[2-8][0-9]-*.sh`, then `$H/.mu2edaq/local/interactive.sh`. Under bash, a file `NN-name.bash` replaces
-`NN-name.sh`. csh uses `csh.d/NN-name.csh` with the same names.
+**One driver for bash and sh** (A1-C2a). `init/bash.sh` (rendered from `bash.sh.in`) is POSIX sh and serves both;
+what only bash can do sits in `eval` strings. It runs in the **bash flavour** under bash outside posix mode, which
+includes bash started as `sh` (EL and macOS `/bin/sh` read `~/.profile` and `$ENV` before they enter posix mode),
+and in the **sh flavour** under dash and under bash in posix mode (`bash --posix`, `POSIXLY_CORRECT`).
+`init/sh.sh` (from `sh.sh.in`) sets `_mu2edaq_sh_done=1`, exports `ENV=$HOME/.mu2edaq/current/init/shrc.sh` and
+sources `init/bash.sh`. `init/shrc.sh` is the `$ENV` file: interactive only, the same guard and kill switches as
+`.profile`, `_mu2edaq_login=0`, then `current/init/sh.sh`; it does nothing in a process that already ran `sh.sh`
+(an interactive login sh reads `$ENV` after `.profile`). Only `bash.sh.in` and `sh.sh.in` are templates (`@RT@`,
+inside single quotes); `shrc.sh` and `bash_logout.sh` are copied as they are. The driver has its own re-entry
+guard (`_mu2edaq_drv`), so a local file that sources a login file or the driver again changes nothing.
+
+Driver sequence (sh/bash): `_mu2edaq_rt='@RT@'`; `lib/core.sh`; `df_cfg_load env`; guards on; `sh.d/[01][0-9]-*.sh`,
+then `$H/.mu2edaq/local/env.sh`; a non-interactive shell stops here. Interactive: `df_cfg_load all`, `INSTALLED.sh`,
+`sh.d/[2-8][0-9]-*.sh`, `$H/.mu2edaq/local/interactive.sh`, exit guard off, the TAIL, guards off. Every file is
+picked with `df_frag_pick` and sourced at top level as `command . "$_df_frag" || :`, so a `declare` stays global.
+In the bash flavour a file `NN-name.bash` replaces `NN-name.sh`. SKIP names and `.bash` twins also apply to
+`functions.d`, `local/functions.d`, `host.d`, `account.d` and the `local/` files (A1-C2f); in the globbed
+directories (`sh.d`, `functions.d`, `local/functions.d`) a `.bash` twin needs its `.sh` sibling, for the named
+files (`local/env`, `local/interactive`, `host.d`, `account.d`) a `.bash` file alone is used under bash.
+The login flag passed on as `--login` is bash's `shopt -q login_shell`, or in the sh flavour `_mu2edaq_login=1`
+from `.profile` (not `$0`, which misses `sh -l`; see §17 OD-14). Fragments may use `_mu2edaq_rt`, `_mu2edaq_lg`
+(login flag, 0/1) and `_mu2edaq_host` (short host, `[A-Za-z0-9_-]` or empty).
+
+**csh** uses `csh.d/NN-name.csh` with the same names (A2 §2.2). `init/csh.csh`: in interactive shells first
+`mu2edaq-dotenv --csh ~/.mu2edaq/dotfiles.env` (through `lib/evalcode.csh`, §7), then `generated/env.csh`,
+`lib/knobs.csh`, the ENV loop `csh.d/[01][0123456789]-*.csh` and `local/env.csh`; interactive only:
+`generated/config.csh`, `lib/knobs-interactive.csh`, `INSTALLED.csh`, `csh.d/[2345678][0123456789]-*.csh`,
+`local/interactive.csh`, and the TAIL (`--login=0`) when not `$?loginsh`. The globs spell their digit sets out
+(tcsh 6.21 matches `[2-8]` against `1`) and run with `nonomatch` set and `noglob` unset, both restored before any
+fragment runs. `lib/frag.csh` is the csh twin of `df_frag_pick` (readable regular file, SKIP, TRACE) and leaves
+`_mu2edaq_frag` naming the file being sourced until the driver finishes. `init/login.csh` (from `~/.login`)
+re-applies the managed ENV fragments (not `local/env.csh`, which already ran) and, in an interactive login
+shell, runs the TAIL with `--login=1`.
 
 Fixed fragment names. The parity test requires each to exist in both `sh.d` and `csh.d`:
 
@@ -149,28 +195,54 @@ Fixed fragment names. The parity test requires each to exist in both `sh.d` and 
 |---|---|---|
 | `10-path` | ENV | Prepend `PATH_PREPEND` (default `$HOME/.local/bin`). Append `PATH_APPEND` (default `$HOME/bin`) and `$HOME/.mu2edaq/current/bin`. Deduplicate, keeping the first occurrence. Idempotent |
 | `12-manpath` | ENV | If MANPATH is unset or empty, set it to `MANPATH_PREPEND` + `:` (the trailing colon keeps the man-db defaults). Otherwise prepend the missing directories and keep the rest verbatim. Default prepend is `$HOME/.local/share/man:$HOME/man`. Exported |
-| `14-env` | ENV | `PAGER=less` if unset. `ENV=$HOME/.mu2edaq/current/init/shrc.sh` (sh/bash). `CETPKG_J` from `/sys/devices/system/cpu/online` using builtins (csh: interactive only, using `getconf`). `EDITOR` is untouched |
-| `20-session` | INT | Once per process: `eval "$(…/libexec/mu2edaq-session --sh [--login])"` (§10) |
-| `30-identity` | INT | Defines `mu2e-identity`, `mu2e-krb`, `mu2e-vault-login` and `mu2e-whoami` (functions in sh/bash, aliases in csh) |
-| `40-tools` | INT | `VAULT_ADDR`/`BAO_ADDR` if unset. `SSH_SELECTOR_CONFIG` set to the first existing of `~/.config/mu2edaq/cluster-tools/mu2e_daq.yaml`, `~/.local/share/mu2edaq-cluster-tools/config/mu2e_daq.yaml`, `~/config/mu2e_daq.yaml`. Aliases `sshx` and `nodes` → `ssh-selector` |
-| `50-aliases` | INT | The legacy aliases: `ll l rgrep ccgrep hgrep srcgrep less(-S) setup_online setup-online daq-status start-daq stop-daq restart_ots` (`setup_online` prints "bash only" under csh) |
-| `55-functions` | INT | `reset` and `envreset` (sh/bash), then `functions.d/*.sh|*.csh`, then `$H/.mu2edaq/local/functions.d/*` (define-only, D17) |
-| `60-prompt` | INT | bash: `PS1='[\[\e[34m\]\u@\h\[\e[0m\]: \[\e[32m\]\W\[\e[0m\]]: '`. sh: a plain equivalent. csh: `%n@%m %c` with `%{ %}` colour escapes. `PROMPT_COMMAND` is never touched |
-| `70-secrets` | INT | If `MU2EDAQ_SECRETS_LOADED` is unset and (`secrets.env` exists or `VAULT_SECRETS=on`): `eval "$(…/libexec/mu2edaq-secrets --sh)"` |
-| `80-host` | INT | Uses `generated/hostgroups.*` to source `host.d/group-<g>.*` for each of the host's groups, then `host.d/<shorthost>.*` (e.g. `mu2e-dcs-01`: `crv-poe`, `crv-cmd`, `crv-roc1`, `crv-roc2`) |
-| `85-account` | INT | `account.d/<account>.*` |
+| `14-env` | ENV | `PAGER=less` if unset or empty. `ENV=$HOME/.mu2edaq/current/init/shrc.sh` (sh/bash), always. `CETPKG_J` only if unset or empty: sh/bash count the CPUs in `/sys/devices/system/cpu/online` with builtins (plain decimals only; untouched when the file is missing or odd, e.g. macOS); csh only in interactive shells, from `getconf _NPROCESSORS_ONLN` by absolute path, `1` when getconf is missing or prints anything but a positive integer. `EDITOR` is untouched |
+| `20-session` | INT | Once per process (`_mu2edaq_session_done`, not exported): `mu2edaq-session --sh\|--csh [--login]` (§10); skipped silently when the helper is not executable; output consumed by the §7 convention (sh: eval only on exit 0; csh: `lib/evalcode.csh`) |
+| `30-identity` | INT | Defines `mu2e-identity`, `mu2e-krb`, `mu2e-vault-login` and `mu2e-whoami`: real functions in bash (`30-identity.bash`; `declare -F mu2e-identity` works), aliases over the helper function `_mu2edaq_id` in POSIX sh (dash rejects `-` in a function name), aliases in csh. Status rules in §7 |
+| `40-tools` | INT | `VAULT_ADDR` and `BAO_ADDR` each set from the `VAULT_ADDR` knob only if unset or empty (`BAO_ADDR` from the knob, not from `VAULT_ADDR`). `SSH_SELECTOR_CONFIG` set to the first **regular file** of `~/.config/mu2edaq/cluster-tools/mu2e_daq.yaml`, `~/.local/share/mu2edaq-cluster-tools/config/mu2e_daq.yaml`, `~/config/mu2e_daq.yaml`, also over an inherited value; unchanged when none exists. Aliases `sshx` and `nodes` → `ssh-selector` |
+| `50-aliases` | INT | The legacy aliases: `ll l rgrep ccgrep hgrep srcgrep less(-S) setup_online setup-online daq-status start-daq stop-daq restart_ots`. `setup_online`/`setup-online` source `~/bin/setup-online.sh` under bash only; under POSIX sh and csh they print one line containing "bash only" on stderr (sh: status 1) |
+| `55-functions` | INT | `reset` and `envreset` (sh/bash), then `functions.d/*.sh\|*.csh`, then `$H/.mu2edaq/local/functions.d/*` (define-only, D17) |
+| `60-prompt` | INT | bash: `PS1='[\[\e[34m\]\u@\h\[\e[0m\]: \[\e[32m\]\W\[\e[0m\]]: '`. sh: `[${USER}@<short host>: ${PWD##*/}]: ` (expanded at each prompt). csh: `%n@%m %c` with `%{ %}` colour escapes. Not exported. `PROMPT_COMMAND` is never touched |
+| `70-secrets` | INT | If `MU2EDAQ_SECRETS_LOADED` is unset or empty and (the `SECRETS_FILE` exists or `VAULT_SECRETS=on`): `mu2edaq-secrets --sh\|--csh` (no `--file`; the helper resolves `SECRETS_FILE` itself), consumed as for `20-session` |
+| `80-host` | INT | Uses `generated/hostgroups.*` (the short host passed explicitly: dash sets no `HOSTNAME`) to source `host.d/group-<g>.*` for each of the host's groups, then `host.d/<shorthost>.*` (e.g. `mu2e-dcs-01`: `crv-poe`, `crv-cmd`, `crv-roc1`, `crv-roc2`) |
+| `85-account` | INT | `account.d/<account>.*`, the account being `$USER`, else `$LOGNAME`, else `MU2EDAQ_DF_ACCOUNT` (names `[A-Za-z0-9._-]`, not starting with `.`) |
 
 **Fragment lint rules** (tests enforce these). Forbidden in `sh.d`, `csh.d`, `functions.d`, `host.d` and
 `account.d`: `set -e`, `set -u`, `exit`, `exec` (except inside a function body that only runs when the user calls
 it), `logout`, `read`, `cd`, and `declare` without `-g`. Network or Kerberos commands (`curl`, `wget`, `git`, `bao`,
 `vault`, `ssh`, `kinit`, `kdestroy`, `klist`, `gpg`) may appear only inside function bodies or helper calls,
 never at top level. Under `00`–`19` nothing may fork at all: no `$(...)`, no backticks, no external commands.
+**The one exception** is `14-env.csh`'s `getconf` in its interactive-only branch (A2 R7); it never runs in a
+non-interactive shell. Additional rules for every csh file, generated ones included (A2 §2.5): no bracket ranges
+in globs (spell the set out), no `:ar:q` (tcsh 6.21 strips only one domain; write `"$HOST:ar"`), no `!` before a
+word (history substitution applies to files an interactive tcsh sources), block `if`s around every guarded
+reference (a one-line `if` expands its whole line first), `>> /dev/stderr` rather than `>` (fails under
+`noclobber`), `$%VAR` to test emptiness and `:q` for environment values (`"$VAR"` aborts tcsh on a newline).
+`runtime/generated/hostgroups.csh` still uses `$HOST:ar:q` (A2 R3, open: §16).
 
-**Driver guards (bash):**
-- While a fragment is being sourced, `exit` and `logout` are shadowed by functions that warn.
-- A `set -e` the fragment turned on is turned back off.
-- The working directory is restored.
-- One fragment failing never stops the next.
+**Driver guards, sh/bash** (both flavours; A1-C2b), while a fragment or local file is sourced:
+- `exit` and `logout` do not end the shell. Bash flavour: shadow functions that check the call stack and heal
+  themselves when called from outside the driver. sh flavour (special builtins beat functions in POSIX shells):
+  aliases to `_mu2edaq_noexit`, which stays defined after the login so that a function parsed with the alias still
+  exits when it is called later. Interactive shells get `mu2edaq-dotfiles: <label>: "exit" ignored: login files
+  must not end the shell`. A user's own `exit`/`logout` alias wins. Known limit (A1 open issue 8): inside such a
+  file, `x=$(exit 3)` and `(exit 4)` also give status 0.
+- `set -e`, `-u` and `-f` are off during the run; a file that turns one on, or turns on `-x`/`-v` that were off,
+  has it turned off again (`mu2edaq-dotfiles: <label>: turned on "set -e -u"; turned off again`). The caller's own
+  options come back at the end.
+- The working directory and `OLDPWD` are restored.
+- One file failing never stops the next; a syntax error ends only that file (`command .`).
+- Interactive shells trap SIGINT (`trap ': mu2edaq-dotfiles login' INT`) from the first fragment to after the
+  TAIL, so Ctrl-C stops one command and the login still completes; the previous trap is restored (bash), dash
+  gets the default back.
+- `<label>` is the file name (`15-x.sh`, `30-identity.bash`) or `local/<name>`.
+
+**csh has no containment** (A2 §2.4, R1). An error in any sourced file (undefined variable, unmatched quote,
+`source` of a missing file, a bad `eval`, …) unwinds every enclosing `source` up to the startup reader: the rest of
+`~/.cshrc` and all of `~/.login` are skipped. Non-interactive shells stay silent and their command still runs;
+interactive shells show the error, skip the rest of the startup and the TAIL, and keep `_mu2edaq_frag` naming the
+file that failed. `exit` in a sourced file only ends that file, so there is no exit shadowing in csh (`logout` is
+linted out). The managed csh files are therefore written, and tested with every knob unset, empty and set, not to
+fail; helper output is only evaluated through `lib/evalcode.csh` (§7).
 
 ## 5. Configuration knobs
 
@@ -180,7 +252,21 @@ At login each knob is a **shell variable** `MU2EDAQ_DOTFILES_<KNOB>`, never expo
 3. `generated/config.*` (rendered from `config/defaults.yaml`; each assignment applies only if the variable is unset; an empty value counts as unset);
 4. the built-in default.
 
-Helpers re-resolve the same way through `lib/common.sh` (`df_load_config`).
+Helpers re-resolve the same way through `lib/common.sh` (`df_load_config`). **Exception:** a non-interactive csh
+cannot read `dotfiles.env` (csh has no fork-free way to read a file), so it resolves environment > generated >
+built-in only; interactive csh applies `dotfiles.env` through `mu2edaq-dotenv --csh` before the generated files
+(A2 §2.2). In csh, `PATH_PREPEND`, `PATH_APPEND` and `MANPATH_PREPEND` are split on `:` and white space, so list
+entries containing blanks are not supported there (A2 §2.6).
+
+Names with the `MU2EDAQ_DOTFILES_` prefix that are **not** rendered knobs (the renderer refuses them in
+`config/defaults.yaml`, and the table below is exactly the renderer's knob list):
+- `DISABLE` (table): environment only.
+- `NO_PROMPT`: any value other than empty or `0` and the TAIL never prompts (DESIGN B.9). Read from the
+  environment or, like any `MU2EDAQ_DOTFILES_<NAME>` line, from `dotfiles.env` (A5 R5).
+- `NO_NETWORK`: any value other than empty or `0` and `mu2edaq-dotfiles` behaves as with `--no-network` (the
+  sandbox smoke logins of DESIGN C.1 set it; A4 §3.13).
+- The fleet tools' settings (§14.4, §14.5). A fleet-tool setting must never reuse a knob name: operators run the
+  tools from managed accounts (B).
 
 | Knob | Default | Values / meaning |
 |---|---|---|
@@ -195,10 +281,10 @@ Helpers re-resolve the same way through `lib/common.sh` (`df_load_config`).
 | `KRB_GROUP_KINIT` | `login` | `login`: kinit the group keytab in login shells, and in any shell where a delegated person ticket was just destroyed. `always`: every interactive shell that creates a new private cache. `never` |
 | `KRB_PURGE_SHARED` | `always` | `always`: the shared uid cache is always purged (the legacy behaviour). `person`: purged only when it holds a person principal. `never` |
 | `KRB_KEYTAB_DIR` | `$HOME/.krb5` | |
-| `KRB_FALLBACK_KEYTAB` | `mu2edaq.keytab` | the value `none` disables the fallback (an empty value counts as unset, so it would bring the default back) |
+| `KRB_FALLBACK_KEYTAB` | `mu2edaq.keytab` | the value `none` disables the fallback (an empty value counts as unset, so it would bring the default back); a relative name is relative to `KRB_KEYTAB_DIR` |
 | `KRB_PRINCIPAL` | `""` | overrides the group principal taken from the keytab |
 | `KRB_REALM` | `FNAL.GOV` | |
-| `KRB_TIMEOUT` | `5` | seconds for each Kerberos call |
+| `KRB_TIMEOUT` | `5` | seconds for each Kerberos call. `0` or a non-integer falls back to `5` in the helpers: `0` would mean "no limit" to `df_timeout`, which a login must never get. The renderer accepts `0`, so the helpers' fallback is the guard (A3 R2) |
 | `IDENTITY_AUTO` | `on` | capture the person from the delegated login ticket |
 | `IDENTITY_BIND` | `tty` | `tty` (D23) \| `off` |
 | `VAULT_ADDR` | `https://mu2e-mgr-01.fnal.gov:8200` | |
@@ -206,7 +292,7 @@ Helpers re-resolve the same way through `lib/common.sh` (`df_load_config`).
 | `VAULT_AUTH_PATH` | `auth/kerberos/login` | |
 | `VAULT_LOGIN` | `off` | `on`: SPNEGO login at session start (D13) |
 | `VAULT_SECRETS` | `off` | `on`: secrets read from Vault (§9.7) |
-| `VAULT_TIMEOUT` | `3` | |
+| `VAULT_TIMEOUT` | `3` | seconds; `0` or a non-integer falls back to `3` in the helpers, as for `KRB_TIMEOUT` |
 | `UPDATE_MODE` | `prompt` | `prompt \| notify \| off` |
 | `UPDATE_REMOTE` | `https://github.com/Mu2e/mu2edaq-bootstrap.git` | |
 | `UPDATE_INTERVAL_H` | `24` | hours between successful checks |
@@ -218,7 +304,8 @@ Helpers re-resolve the same way through `lib/common.sh` (`df_load_config`).
 
 ## 6. Shared shell libraries (function signatures)
 
-Each library is POSIX sh. All functions are prefixed `df_` and return 0 on success.
+Each `*.sh` library is POSIX sh; the `*.csh` libraries are tcsh (A2, last bullet). All shell functions are
+prefixed `df_` and return 0 on success.
 
 - **`lib/core.sh` (A0):** only in-shell helpers, builtins only. `df_frag_pick FILE` returns the file to source in
   `_df_frag` (the `.bash` twin under non-posix bash): drivers must source `"$_df_frag"`, never the loop variable.
@@ -226,17 +313,20 @@ Each library is POSIX sh. All functions are prefixed `df_` and return 0 on succe
   - `df_path_prepend VAR DIR...`, `df_path_append VAR DIR...`, `df_path_dedup VAR`
   - `df_cfg_load {env|all}`: applies the knob resolution from §5 using builtins; `dotfiles.env` is parsed with `read`.
   - `df_frag_pick FILE`: returns 0 if the fragment should be sourced (readable, not in `SKIP`, `.bash` override chosen).
+    The drivers use it for every file they source (§4), not only `sh.d`.
   - `df_trace LABEL`.
 - **`lib/common.sh` (A0; used by A3, A4 and A5):** only in helper processes.
   - `df_load_config`: resolves every knob (§5) into shell variables.
-  - `df_rt`: prints the release directory of the running helper.
+  - `df_rt`: prints the release directory of the running helper: `$DF_RT`, else the physical parent of `$0`'s
+    directory, so helpers must run by their real path (also through `current`) or with `DF_RT` set.
   - `df_now`: epoch.
   - `df_utc`: compact UTC.
   - `df_short_host`, `df_fqdn`.
-  - `df_lock_acquire NAME TIMEOUT_S`: exit status 0 means acquired, 3 busy, 2 usage, 4 state directory unusable. `df_lock_release NAME`. `df_lock_state NAME`: prints `free`, `held <owner> <age_s>` or `stale <owner> <age_s>`. Semantics in §9.5.
+  - `df_lock_acquire NAME TIMEOUT_S`: exit status 0 means acquired, 3 busy, 2 usage, 4 state directory unusable. `df_lock_release NAME`. `df_lock_state NAME`: prints `free`, `held <owner> <age_s>` or `stale <owner> <age_s>`, where `<owner>` is `<who>@<host>:<pid>` (`<who>` the person, else the account; `unknown` for a lock directory without an owner file) and `<age_s>` is `-` when unknown. The lock home is `DF_HOME` (default `$HOME`) or `DF_STATE_DIR`; the owner file records `DF_LOCK_PERSON` (default `$MU2EDAQ_PERSON`), `DF_LOCK_VERSION` and `DF_LOCK_CMD`. Semantics in §9.5.
   - `df_atomic_write DEST MODE`: content comes on stdin; written to a temp file in the same directory, then renamed.
   - `df_sha256 FILE`: uses `sha256sum`, falling back to `shasum -a 256`.
-  - `df_vercmp A B`: prints `-1`, `0` or `1` for strict `vX.Y.Z` (never `$(( ))` arithmetic on leading zeros).
+  - `df_vercmp A B`: prints `-1`, `0` or `1` for strict `vX.Y.Z` (never `$(( ))` arithmetic on leading zeros);
+    status 2 if either argument is not a strict `vX.Y.Z`.
   - `df_is_strict_vtag TAG`.
   - `df_json_str STRING`: prints a complete JSON string literal, **quotes included**.
   - `df_log LEVEL MSG`: writes to stderr only if `DF_VERBOSE` is set or LEVEL is `error`.
@@ -253,30 +343,94 @@ Each library is POSIX sh. All functions are prefixed `df_` and return 0 on succe
   - Values are single-quoted, and `'` becomes `'\''` in sh. For csh, any value containing `' ! \ \` $` or a newline is
     **dropped**, with a note.
 - **`lib/krb.sh` (A3):**
-  - `df_cc_class CCNAME UID`: prints `shared`, `delegated`, `ours` or `other`.
-  - `df_cc_principal CCNAME`: bounded `klist`, prints the default principal or nothing.
-  - `df_is_person PRINCIPAL`.
-  - `df_keytab_for ACCOUNT`: prints the keytab path and principal, or fails.
-  - `df_new_private_cc UID`: prints `FILE:/tmp/krb5cc_<uid>_mu2e_<16 hex>`.
-- **`lib/trust.sh` (A5):**
-  - `df_gnupg_init`.
-  - `df_verify_tag CLONE TAG PINNED_FPR_FILE KEYFILE...`: prints `ok <fpr>` or `reject <reason>`. Exit 0 or 6.
+  - `df_cc_class CCNAME UID`: prints `shared`, `delegated`, `ours` or `other` (§10). With an invalid UID everything
+    but `""` and `KCM:` is `other`.
+  - `df_cc_principal CCNAME`: bounded `klist`, prints the default principal or nothing (MIT `Default principal:`
+    and Heimdal `Principal:`). For an empty CCNAME it runs klist with `KRB5CCNAME` **unset** (MIT reads an empty
+    `KRB5CCNAME` as a FILE cache named "").
+  - `df_is_person PRINCIPAL`: fails closed (no person) when `generated/accounts.tsv` is unreadable, so a delegated
+    cache is then kept rather than destroyed.
+  - `df_keytab_for ACCOUNT`: prints **two lines**, the keytab path and the principal, or fails with the reason in
+    `_df_kt_why`. The keytab name comes from the `accounts.tsv` keytab column (`-` = the account name).
+  - `df_new_private_cc UID`: prints `FILE:/tmp/krb5cc_<uid>_mu2e_<16 hex>` from 8 bytes of `/dev/urandom` (fallback
+    pid and time), never an existing name; MIT kinit then creates the file 0600 with `O_EXCL`.
+  - `df_person_lookup USER`: sets `df_person_name`, `df_person_email` and `df_person_bad` (the `people.tsv` fields
+    ignored because csh cannot quote them: `name`, `email`, `name and email` or empty; §10).
+  - A3-internal, documented in the file: `df_with_cc`, `df_valid_name`, `df_valid_token`, `df_ssh_key_for`,
+    `df_identity_emit`, `df_vault_spnego`, `df_krb_timeout`, `df_person_vars`, `df_vault_vars`.
+- **`lib/trust.sh` (A5; sourced after `lib/common.sh`, never by a login shell; R1):**
+  - `df_gnupg_init`: prepares `$DF_HOME/.mu2edaq/gnupg` (§11) and exports `GNUPGHOME`; status 1 if it cannot.
+  - `df_verify_tag CLONE TAG PINNED_FPR_FILE [KEYFILE...]`: prints `ok <fpr>` or `reject <reason>` (§11); returns 0
+    or 6 and leaves `_df_vt_why` (the reason), `_df_vt_detail` (one line) and `_df_vt_fpr`.
+  - `df_git SECS ARG...`: git isolated as in §11 and bounded by `df_timeout SECS`; git's status, 124 on timeout.
+  - `df_pinned_fprs FILE`: the fingerprints of a pinned list (40 or 64 hex per line, blanks inside allowed, `#`
+    comments), upper case, one per line; status 1 if FILE is unreadable or holds none.
+  - `df_trust_reason_is_env REASON`: status 0 for a reason that describes the environment rather than the tag
+    (`timeout no-clone no-git no-gpg no-pinned no-tag no-commit gnupg-init`, plus the internal `no-lib usage`).
+  - `df_installed_value RELEASE_DIR KEY`: prints `MU2EDAQ_DF_<KEY>` from `INSTALLED.sh`, which is read, never sourced.
+  - `df_latest_read FILE`: parses `state/latest` (§9.3) into `_df_latest_{status,tag,obj,commit,epoch,host}`.
+  - `df_check_due FILE INTERVAL_H RETRY_H [NOW]`: status 0 when a check is due (epochs from the file's content,
+    never from mtimes).
+  - `df_snoozed FILE TAG [NOW]`: status 0 when `update-snooze` covers TAG (§9.3).
+  - Variables: `DF_HOME`; `DF_TRUST_TIMEOUT` (seconds per local git or gpg call, default 20); `DF_NET_TIMEOUT`
+    (seconds for `ls-remote` and each fetch, default 30).
+- **`lib/install.sh`, `lib/status.sh`, `lib/packages.sh` (A4):** the installer's own libraries, sourced only by
+  `bin/mu2edaq-dotfiles`. Two functions are named here because other streams align with them:
+  `df_integrity_scan HOME RELEASE_DIR` (sets `df_int_state` `ok|not-installed|manifest-missing|manifest-corrupt`
+  and `df_int_findings`; §9.1, §17 OD-3) and `df_ssh_expect` (the shared `ssh -G` expectation checker; §13).
+- **csh libraries (A2, tcsh, builtins only):** `lib/frag.csh` (source one fragment: the csh twin of
+  `df_frag_pick`, §4), `lib/knobs.csh` and `lib/knobs-interactive.csh` (the built-in knob defaults; equal to
+  `core.sh`'s and to `config/defaults.yaml`, tested), `lib/evalcode.csh` (evaluate a helper's output, §7),
+  `lib/ejc.csh` (the body of the csh `ejc`).
 
 ## 7. Helper command-line interfaces (`runtime/libexec`)
 
 Every helper prints **only `eval`-able code** on stdout when called with `--sh` or `--csh`. Every human-readable
 message goes to stderr. Every external call is bounded by `df_timeout`. The exit status is 0 unless stated otherwise.
+Further rules for the A3 helpers (A3 §1.1), which their consumers rely on:
+- All of the code is printed **at the very end** (the work runs in `$( … )` with fd 3 as the buffer), so a helper
+  that dies half-way changes nothing.
+- csh code is one statement per line, each ending in `;` with no trailing blank (`lib/emit.sh`), nothing else.
+- Messages are prefixed `<helper>: `, one line each; notes name variables, never values or tokens.
+- External commands run with stdin `/dev/null` and fd 3 closed (a child holding the caller's `$(…)` pipe would
+  block the login). The only exceptions are the two password `kinit`s of `mu2edaq-identity`, which read
+  `/dev/tty` and are not under `df_timeout` (§6).
+- `-h`/`--help`; `--version` prints `<helper> (mu2edaq-bootstrap) <version>` (`INSTALLED.sh`, else `../VERSION`
+  "(working tree)", else `unknown`). A usage error is exit 2 with nothing on stdout.
+
+**Consumer convention** (A1-C3, A2 §2.3). The status of `eval "$(helper …)"` is eval's, not the helper's.
+- sh/bash: the code of `mu2edaq-session` and `mu2edaq-secrets` is evaluated **only on exit 0** (they exit 0, or 2
+  with an empty stdout). sh/bash never call `mu2edaq-dotenv` at login (`lib/core.sh` parses `dotfiles.env`). `mu2e-identity`, `mu2e-krb` and `mu2e-vault-login` evaluate the code of
+  `mu2edaq-identity` **whatever its status** (a failing subcommand may already have changed something and prints
+  the matching code) and return the helper's status when it is non-zero, else eval's:
+  `_c=$(helper --sh …); _r=$?; eval "$_c"`. `mu2e-whoami` runs the helper without eval.
+- csh: the startup calls (`mu2edaq-dotenv`, `mu2edaq-session`, `mu2edaq-secrets`) are evaluated through
+  `lib/evalcode.csh`, which evaluates the output only if every non-empty line ends in `;`; otherwise nothing is
+  evaluated and one line `mu2edaq-dotfiles: <helper> printed something that is not csh code; ignored` goes to
+  stderr (an eval error could not be contained, §4). The four identity aliases run
+  `` eval "`~/.mu2edaq/current/libexec/mu2edaq-identity --csh <sub> \!*`" `` at the prompt; csh aliases return no
+  helper status.
+- `mu2edaq-session` gets the terminal on stdin (it binds to the output of `tty`); `--login` comes from bash's
+  `shopt -q login_shell`, the sh driver's `_mu2edaq_login` (§4) or csh's `$?loginsh`.
+
+**TAIL calling convention** (A1 §1.4, A2 §2.3, A5 §2): `"$_mu2edaq_rt/libexec/mu2edaq-tail" --shell=… --login=0|1`
+in the foreground with the shell's own fds 0, 1 and 2 (the terminal); never inside `$(…)`, never with
+`</dev/null`, never under `df_timeout` (it prompts, and GNU timeout would put it in a background process group);
+only if it is an executable regular file; at most once per process (`_mu2edaq_tail_done`); last; its status
+ignored; under the driver's SIGINT trap. `--shell=bash` in the bash flavour (also `sh -l`/`sh -i` on EL, where sh
+is bash), `--shell=sh` in the sh flavour, `--shell=csh` from `init/login.csh` (`--login=1`) and from
+`init/csh.csh` in interactive non-login tcsh (`--login=0`). Never in a non-interactive shell.
 
 | Helper | Usage | Notes |
 |---|---|---|
-| `mu2edaq-session` | `--sh\|--csh [--login]` | The Kerberos, identity and Vault critical section (§10). Ignores HUP, INT, QUIT and TSTP. Never prompts |
-| `mu2edaq-identity` | `--sh\|--csh identity <user>\|--clear\|""` · `krb <id>\|--group\|--back\|--list` · `vault-login` · `whoami` | `identity <user> --krb` prompts for a password on `/dev/tty` and writes a new private cache |
-| `mu2edaq-secrets` | `--sh\|--csh [--file F]` | Precedence: environment > Vault (only when `VAULT_SECRETS=on` and a token is present) > `secrets.env`. Exports `MU2EDAQ_SECRETS_LOADED=1` |
-| `mu2edaq-dotenv` | `--sh\|--csh FILE [--prefix P]` | dotenv to code; used by csh for `dotfiles.env` |
-| `mu2edaq-tail` | `--shell=bash\|sh\|csh --login=0\|1` | stdin, stdout and stderr are the terminal. Runs: banner → lock state → integrity → update notice → spawn the check → prompt (last) |
-| `mu2edaq-integrity` | `[--json] [--home DIR] [--release DIR]` | Exit 0 clean, 1 drift. Text lines: `modified <path>`, `missing <path>`, `unexpected <path>` |
-| `mu2edaq-update-check` | `[--force] [--home DIR]` | Detached; takes `check.lock` without waiting; writes `state/latest` (§9.3) |
-| `mu2edaq-verify-tag` | `CLONE TAG --pinned FILE [--keys FILE]...` | Exit 0 and prints `ok <fpr>`, or exit 6 and prints `reject <reason>` |
+| `mu2edaq-session` | `--sh\|--csh [--login]` | The Kerberos, identity and Vault critical section (§10). Ignores HUP, INT, QUIT and TSTP. Reads `tty` first, then only `/dev/null`. Never prompts. Exit 0 (2 usage) |
+| `mu2edaq-identity` | `--sh\|--csh identity [<user> [--krb]\|--clear\|""]` · `krb <id>\|--group\|--back\|--list` · `vault-login` · `whoami` | `identity <user> --krb` prompts for a password on `/dev/tty` and writes a new private cache; `vault-login` kinits the person into a temporary cache on `/dev/tty`. `identity`/`identity ""` = whoami. `whoami` with `--sh`/`--csh` prints its report on stderr (no code); **without a mode** on stdout (A3 R2). `krb <id>` needs `VAULT_TOKEN` or `BAO_TOKEN` and `get-kerberos-ticket --version` >= 1.3.0 (mu2edaq-kerberos v1.3.0 is held, §16: until it is released, `mu2e-krb` refuses with one line and changes nothing) |
+| `mu2edaq-secrets` | `--sh\|--csh [--file F]` | Precedence: environment > Vault (only when `VAULT_SECRETS=on` and a token is present) > `secrets.env` (§9.7). Exports `MU2EDAQ_SECRETS_LOADED=1`. The fragments pass no `--file` |
+| `mu2edaq-dotenv` | `--sh\|--csh FILE [--prefix P]` | dotenv to code; used by csh for `dotfiles.env`. Without a prefix (or `MU2EDAQ_DOTFILES_`) the §9.6 grammar, and rule "a non-empty knob wins" is decided at eval time (csh cannot pass its shell variables to the helper); other prefixes: the §9.7 grammar. A missing file: no output, status 0. Sourceable as a library: `_DF_DOTENV_LIB=1; . <rt>/libexec/mu2edaq-dotenv` defines `_dv_each_knob FILE CB` and `_dv_each_generic FILE PREFIX CB` |
+| `mu2edaq-tail` | `--shell=bash\|sh\|csh --login=0\|1` | stdin, stdout and stderr are the terminal. Runs: banner → lock state → integrity → update notice → spawn the check → prompt (last) (DESIGN B.9). Reads no stdin (the prompt reads `/dev/tty`); never takes a lock. Always exit 0 (2 usage) |
+| `mu2edaq-integrity` | `[--json] [--home DIR] [--release DIR]` | Exit 0 clean, 1 drift, 2 usage, **4 nothing to check against** (no release: `current` missing or dangling; MANIFEST missing or corrupt; release outside the home; no sha256 tool). Text lines `missing <path>`, `modified <path>`, `unexpected <path>`, sorted by path then status. `--json`: one object, schema `mu2edaq-dotfiles/integrity/1`, `{schema, home, release, release_id, status, clean, counts{missing, modified, unexpected}, files[{status, path}]}`, `status` ∈ `clean drift no-release manifest-missing manifest-corrupt outside-home no-hash-tool no-home`, same exit status. Never writes. Its own local commands are not wrapped one by one; callers bound the whole run (the TAIL: `df_timeout 10`) |
+| `mu2edaq-update-check` | `[--force] [--home DIR]` | Detached; takes `check.lock` without waiting; writes `state/latest` (§9.3; DESIGN B.10). Exit 0 done or nothing to do (also `UPDATE_MODE=off` without `--force`), 2 usage, 3 `check.lock` busy (nothing written), 4 state directory unusable |
+| `mu2edaq-verify-tag` | `CLONE TAG --pinned FILE [--keys FILE]... [--home DIR]` | Exit 0 and prints `ok <fpr>`, or exit 6 and prints `reject <reason>` (vocabulary in §11); exit 2 usage. `--home` (default `$DF_HOME`, else `$HOME`) selects the GnuPG home |
 | `gh-credential` | git credential-helper protocol | Uses the system gh first (the first executable `gh` in an absolute PATH directory outside `$HOME`; an empty PATH means `/usr/bin:/bin`), then `~/.local/bin/gh`; no `min_version` check. A silent no-op (exit 0, no output) when gh is absent |
 
 ## 8. `mu2edaq-dotfiles` (`runtime/bin/mu2edaq-dotfiles`, POSIX sh)
@@ -412,13 +566,18 @@ The authoritative machine-readable form is `share/schema/status-v1.json` (stream
   - `ours`: `FILE:/tmp/krb5cc_<uid>_mu2e_*`;
   - `other`: anything else.
 - **Person:** a principal `name@KRB_REALM` where `name` contains no `/` and is not a group account (`generated/accounts.tsv`).
+  If `accounts.tsv` is unreadable nothing counts as a person (fail closed: a delegated cache is then kept).
 
-**Decision table** (interactive shells only; `KRB=off` skips it entirely):
+**Decision table** (interactive shells only). Before it, and also with `KRB=off`, the **binding** below is applied
+(A3 R1); `KRB=off` then skips the table. Without `klist` on PATH only the binding runs; with an unknown uid
+nothing changes (one note). The name of a new private cache is made **before** anything is destroyed; if none
+can be had, nothing is destroyed or emitted.
 
 | Situation | Action |
 |---|---|
-| `T` = `MU2EDAQ_KRB_TTY` and the class is not `shared` | Keep the cache (nested shell or re-source); bind identity (below) only |
+| `T` = `MU2EDAQ_KRB_TTY` (and `T` is not `notty`) and the class is not `shared` | Keep the cache (nested shell or re-source); bind identity (below) only |
 | `delegated` and holds a person P | **capture** P (if `IDENTITY_AUTO=on`) → Vault SPNEGO login (if `VAULT_LOGIN=on`) → `kdestroy` that cache → new private cache → group kinit (`login` or `always`) |
+| `delegated` without a person (a group principal, no principal, or an empty sshd cache) | **Left to sshd** (not destroyed; sshd removes it at logout) → new private cache → group kinit as in the `shared` rows (A3 R1) |
 | `shared` and holds a person | Purge if `KRB_PURGE_SHARED` is `always` or `person` → new private cache → group kinit if `always`, or if `login` and this is a login shell |
 | `shared` with no person (or empty) | Purge if `KRB_PURGE_SHARED=always` → new private cache → group kinit as in the previous row |
 | `ours` or `other`, inherited from another tty | **Never destroyed.** If it holds a person and `IDENTITY_BIND=tty`: new private cache plus group kinit as above. Otherwise keep it |
@@ -429,18 +588,45 @@ The authoritative machine-readable form is `share/schema/status-v1.json` (stream
 - A failure produces one warning line and leaves the private cache empty.
 
 **Emitted variables:**
-- Kerberos: `KRB5CCNAME`, `MU2EDAQ_KRB_CC`, `MU2EDAQ_KRB_TTY`.
-- When a person is captured: `MU2EDAQ_PERSON`, `MU2EDAQ_PERSON_SRC=krb5-login`, `MU2EDAQ_PERSON_TTY`, `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` and `GIT_SSH_COMMAND`.
+- Kerberos: `KRB5CCNAME`, `MU2EDAQ_KRB_CC`, `MU2EDAQ_KRB_TTY` for a new cache; with them, `MU2EDAQ_KRB_PREV` and
+  `MU2EDAQ_IDENTITY_CC` are unset (they name caches of the old context).
+- When a person is captured: `MU2EDAQ_PERSON`, `MU2EDAQ_PERSON_SRC=krb5-login`, `MU2EDAQ_PERSON_TTY`, `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME`, `GIT_COMMITTER_EMAIL` and `GIT_SSH_COMMAND` (only when a key exists).
 - When the Vault login succeeds: `VAULT_TOKEN`, `BAO_TOKEN`, `MU2EDAQ_VAULT_TTY`.
+- From `mu2edaq-identity` (A3 R1): `identity <user>` sets the person with `MU2EDAQ_PERSON_SRC=mu2e-identity`;
+  `identity <user> --krb` with `MU2EDAQ_PERSON_SRC=mu2e-identity-krb`, plus `KRB5CCNAME=<new>`,
+  `MU2EDAQ_IDENTITY_CC=<new>` (the `--krb` cache, tty-bound with the person variables) and
+  `MU2EDAQ_KRB_PREV=<previous cache>`; `krb <id>` sets `KRB5CCNAME=<new>` and `MU2EDAQ_KRB_PREV=<old>`; `krb --back`
+  swaps them. `MU2EDAQ_PERSON_SRC` is one of `krb5-login`, `mu2e-identity`, `mu2e-identity-krb`.
 
 **Identity values:**
 - Name and email come from `generated/people.tsv`. Otherwise the name is `<user>` and the email `<user>@fnal.gov`.
-- `GIT_SSH_COMMAND="ssh -i $HOME/.ssh/<key> -o IdentitiesOnly=yes"`, where `<key>` is the first existing of `id_<user>_ed25519`, `id_<user>_rsa`, `id_<user>`. If none exists the variable is not set.
+- `GIT_AUTHOR_NAME`, `GIT_AUTHOR_EMAIL`, `GIT_COMMITTER_NAME` and `GIT_COMMITTER_EMAIL` are **always exported
+  together** and always unset together (A3 R11): the managed `.gitconfig` sets `user.useConfigOnly=true` and its `c`
+  alias checks them, so a partial identity would fail every commit (A6 §1.3). A `people.tsv` name or email that
+  contains a character csh cannot quote (`` ' ! \ ` $ ``) is therefore ignored **in every shell** (one note; the
+  default is used), so bash and tcsh get the same identity; the renderer already refuses such values in
+  `people.yaml`, so only a hand-edited table is affected.
+- `GIT_SSH_COMMAND="ssh -i $HOME/.ssh/<key> -o IdentitiesOnly=yes"`, where `<key>` is the first existing of `id_<user>_ed25519`, `id_<user>_rsa`, `id_<user>`. If none exists the variable is not set; a `GIT_SSH_COMMAND` of an earlier identity (marker `MU2EDAQ_PERSON_TTY` set) is then unset, and a user's own unmarked one is kept.
 
-**Binding** (`IDENTITY_BIND=tty`), applied on every interactive start:
-- If `MU2EDAQ_PERSON_TTY` is set and differs from `T`, unset the person variables and the `GIT_*` variables listed above.
+**Binding** (`IDENTITY_BIND=tty`), applied on every interactive start, also with `KRB=off`:
+- If `MU2EDAQ_PERSON_TTY` is set and differs from `T`, unset the person variables (`MU2EDAQ_PERSON`, `_SRC`, `_TTY`),
+  the `GIT_*` variables listed above and `MU2EDAQ_IDENTITY_CC`.
 - If `MU2EDAQ_VAULT_TTY` differs from `T`, unset `VAULT_TOKEN`, `BAO_TOKEN` and `MU2EDAQ_VAULT_TTY`.
 - Variables the user set without the `MU2EDAQ_*_TTY` markers are never touched.
+- For the TAIL banner (A3 §1.2): the session ran on this tty iff `MU2EDAQ_KRB_TTY` equals `tty` (or the cache was
+  legitimately kept); the person's source is `MU2EDAQ_PERSON_SRC`.
+
+**Identity commands** (`mu2edaq-identity`, A3 §1.3; DESIGN B.7):
+- `identity <user>`: `<user>` matches `[A-Za-z0-9_][A-Za-z0-9._-]*` (at most 64) and is not a group account. A
+  `--krb` cache made earlier on this tty is destroyed first and `KRB5CCNAME` goes back to the cache before it.
+- `identity --clear`: destroys the `--krb` cache only if it is `ours` and bound to this tty (otherwise the marker
+  is just dropped), restores `MU2EDAQ_KRB_PREV` (else `MU2EDAQ_KRB_CC`, else unset) and unsets the person variables.
+- `krb --group`: kinit the group keytab (same lookup as the session) into `MU2EDAQ_KRB_CC` if it is `ours` and this
+  tty's, else into a new private cache. `krb --list` reports the current, group, previous and identity caches
+  (class, principal, expiry) on stderr. Private caches accumulate (one per interactive tty plus `mu2e-krb` service
+  caches): `doctor --clean-caches` removes stale ones (A3 R5).
+- `vault-login`: needs `MU2EDAQ_PERSON` bound to this tty (or `IDENTITY_BIND=off`) and a terminal; HUP, INT, QUIT
+  and TSTP are ignored from after the password until the temporary cache is destroyed.
 
 **Always:**
 - Never write `~/.vault-token`.
