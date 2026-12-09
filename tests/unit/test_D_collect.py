@@ -41,7 +41,9 @@ def settings(**kw):
     base = dict(access="auto", access_order={"mgr": ("login", "root"), "mc2": ("login",), "mc1-worker":
                                              ("login", "root"), "teststand": ()},
                 jump_user=None, parallel=6, per_jump=4, per_host=2, per_domain=1, probe_accounts=("mu2edaq",
-                                                                                                  "mu2eshift"))
+                                                                                                  "mu2eshift"),
+                # no pacing here: test_P_pacing.py covers it (the built-in 3 per 60 s would make these slow)
+                connect_rate_per_host=0, throttle_backoff_s=0.2)
     base.update(kw)
     return types.SimpleNamespace(**base)
 

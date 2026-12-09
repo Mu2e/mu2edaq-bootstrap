@@ -6,8 +6,9 @@ the *check* that enables it, a one-line title and the remediation hint. :func:`e
 
 1. **Coverage first.** An absent account gives ``I_ACCOUNT_ABSENT`` (info even where ``expected_on`` lists the host
    class; the detail says so). A target that was not collected gives ``E_UNREACHABLE`` (dns, refused, timeout,
-   unreachable, jump down, no access path, cancelled), ``E_AUTH_DENIED`` (every access mode was denied), or
-   ``E_TOOL_BROKEN`` (the host was reached but the payload or the staged status failed).
+   unreachable, jump down, throttled, no access path, cancelled), ``E_AUTH_DENIED`` (every access mode was
+   denied), or ``E_TOOL_BROKEN`` (the host was reached but the payload or the staged status failed). A target
+   with an attempt the host's new-connection rate limit refused gets ``I_THROTTLED`` as well (contract 1.6).
 2. **Issues the staged status reported** (``issues`` of status/1) are kept, with the table's severity; unknown
    codes are dropped and reported as run warnings.
 3. **Issues derived from the status fields**, so the report does not depend on the status emitting every code.
@@ -184,6 +185,10 @@ RULES: "OrderedDict[str, Rule]" = OrderedDict((r.code, r) for r in (
        "Add it if this operator needs login access to the account."),
     _R("I_ACTIVE_SESSIONS", "info", "core", "the account has active login sessions",
        "Coordinate with the users before installing; running shells keep the old environment."),
+    _R("I_THROTTLED", "info", "core", "the host's new-connection rate limit refused a session (retried)",
+       "Use --access root for hosts with many accounts (one session per host), or slow the pacing down "
+       "(--connect-rate-per-host, --connect-rate-window-s); the limit counts every user's connections through the "
+       "same gateway."),
 ))
 del _R
 
@@ -282,6 +287,10 @@ def evaluate(t: Target, ctx: EvalContext) -> List[Issue]:
         return _sorted(out)
     if t.root_used and any(a.reach == "auth_denied" for a in t.attempts):
         out.add("I_ROOT_PATH_USED", "login as %s was denied; collected through root/runuser" % t.account)
+    throttled = sum(1 for a in t.attempts if a.reach == "throttled")
+    if throttled:
+        out.add("I_THROTTLED", "%s's new-connection rate limit refused %d session(s)%s" % (
+            t.host.short, throttled, "; collected after the backoff" if t.reach == "ok" else ""))
     if t.status is None:
         if t.reach == "auth_denied":
             modes = ", ".join(sorted({a.mode for a in t.attempts})) or "login"
@@ -614,7 +623,9 @@ def _reach_detail(t: Target) -> str:
     if t.error:
         return "%s: %s" % (reach, t.error)
     return {"timeout": "connection timed out", "dns": "name does not resolve", "refused": "connection refused",
-            "unreachable": "no route to host", "error": "ssh failed"}.get(reach, reach)
+            "unreachable": "no route to host", "error": "ssh failed",
+            "throttled": "the host's new-connection rate limit refused every attempt (throttled; retries used up)"
+            }.get(reach, reach)
 
 
 def _drift(s: Mapping[str, Any]) -> List[Tuple[str, str]]:

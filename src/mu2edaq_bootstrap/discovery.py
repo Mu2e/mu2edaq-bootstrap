@@ -19,7 +19,10 @@ are tried in this order, one round each, and each later attempt only after the p
    own account.
 
 Checking existence first means fewer failed logins: an account that ``getent`` does not know is never logged
-into. Every session is journaled by the runner; :func:`discover` adds one ``discovery`` record per host.
+into. Every session is journaled by the runner; :func:`discover` adds one ``discovery`` record per host. The
+runner's pacer spans every round, so the probe and the per-account logins of one host stay within
+``connect_rate_per_host`` new connections per ``connect_rate_window_s``; a session the host's rate limit refused
+after all its retries has the reach ``throttled`` (never a reason for the next access mode).
 
 Python 3.9, standard library only.
 """
@@ -36,6 +39,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 from . import access
+from .executor import THROTTLED
 from .inventory import Host
 from .payload import RC_ABSENT, RC_NO_RUNUSER, RC_NOT_ROOT
 from .printer import Session, SessionSpec
@@ -313,6 +317,13 @@ def _probe_spec(host: Host, mode: str, login: str, accounts: Tuple[str, ...], pr
                        meta={"step": "probe", "attempt": step})
 
 
+def _reach_text(session: Session) -> str:
+    """The reach of a failed session; a throttled one says how often the rate limit refused it."""
+    if session.reach == THROTTLED:
+        return "throttled (the host's new-connection rate limit refused %d attempt(s))" % max(1, session.throttled)
+    return session.reach
+
+
 def _evaluate(state: HostDiscovery, attempts: List[Tuple[str, Tuple[str, ...], Session]],
               selected: Sequence[str]) -> bool:
     """Record one round's attempts for a host. Returns True when the next attempt should be tried."""
@@ -339,7 +350,7 @@ def _evaluate(state: HostDiscovery, attempts: List[Tuple[str, Tuple[str, ...], S
                 state.denied.append(name)
                 state.unreached[name] = "auth_denied"
             else:
-                state.unreached[name] = session.reach
+                state.unreached[name] = _reach_text(session)
         if any(r == "ok" for r in reaches):
             state.reach = "ok"
         elif all(r == "auth_denied" for r in reaches):
@@ -348,6 +359,8 @@ def _evaluate(state: HostDiscovery, attempts: List[Tuple[str, Tuple[str, ...], S
         else:
             state.reach = next(r for r in reaches if r != "auth_denied")
             state.detail = "the host did not answer (%s)" % state.reach
+            if state.reach == THROTTLED:
+                state.detail = "the host's new-connection rate limit refused the sessions (throttled)"
         return False
 
     _mode, logins, session = attempts[0]
@@ -357,9 +370,9 @@ def _evaluate(state: HostDiscovery, attempts: List[Tuple[str, Tuple[str, ...], S
         return True
     if session.reach != "ok":
         state.reach = session.reach
-        state.detail = "the host did not answer (%s)" % session.reach
+        state.detail = "the host did not answer (%s)" % _reach_text(session)
         for name in selected:
-            state.unreached.setdefault(name, session.reach)
+            state.unreached.setdefault(name, _reach_text(session))
         return False
     if mode == "root":
         codes = {name: (frame.rc if frame.complete else None) for name, frame in session.frames.items()}

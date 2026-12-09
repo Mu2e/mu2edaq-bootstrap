@@ -21,6 +21,13 @@ Exit status: 0 every target at the target version (or the operation done everywh
 skipped or with warnings, 2 failures, 3 precondition failed, 4 aborted (declined, interrupted, canary no-go),
 5 waiting for the operator (``--print-commands``: run the printed ``! bash`` line; ``canary``: decide), 64 usage.
 
+Connection pacing (contract 1.6): a host may rate-limit new connections per source (mu2e-mgr-01 refused every new
+connection through the shared gateway for 50-60 s after about four within seconds). Every run paces new ssh
+connections per target host (``--connect-rate-per-host`` per ``--connect-rate-window-s``, default 3 per 60 s) across
+all its rounds, and a refusal by a host that accepted a connection before is ``throttled``: the session is retried
+after ``--throttle-backoff-s`` (65 s), at most ``--throttle-retries`` (2) times, and is then blocked
+``E_UNREACHABLE``; throttling never triggers the root fallback.
+
 Configuration precedence: command line > ``MU2EDAQ_DOTFILES_*`` environment > ``.env`` (``--env-file``,
 ``<repo>/.env``, ``~/.config/mu2edaq/bootstrap/.env``) > YAML (``--config``,
 ``~/.config/mu2edaq/bootstrap/fleet.yaml``, ``<repo>/config/fleet.yaml``) > built-in defaults. ``--show-config``
@@ -55,7 +62,7 @@ from .accounts import Account, AccountsError, load_accounts
 from .classify import JumpLedger
 from .discovery import HostDiscovery, check_ticket, discover
 from .domains import Domain, HomeView, build_domains, class_rank
-from .executor import Interrupted, Limits
+from .executor import THROTTLED, Interrupted, Limits, Pacing
 from .inventory import Host, Inventory, InventoryError, find_inventory, load_host_classes, load_inventory
 from .journal import Journal, RunDir, RunError, iso_now
 from .payload import RC_ABSENT, RC_NO_RUNUSER, RC_NOT_ROOT, RC_REASONS, AccountResult
@@ -138,6 +145,27 @@ def _positive_int(text: str) -> int:
     return value
 
 
+def _non_negative_int(text: str) -> int:
+    value = int(text)
+    if value < 0:
+        raise argparse.ArgumentTypeError("must be an integer >= 0")
+    return value
+
+
+def _positive_float(text: str) -> float:
+    value = float(text)
+    if not value > 0 or value != value or value == float("inf"):
+        raise argparse.ArgumentTypeError("must be a positive number of seconds")
+    return value
+
+
+def _non_negative_float(text: str) -> float:
+    value = float(text)
+    if not value >= 0 or value == float("inf"):
+        raise argparse.ArgumentTypeError("must be a number of seconds >= 0")
+    return value
+
+
 def build_parser() -> _Parser:
     """The argparse parser (settings-managed options default to ``None``, see settings.py)."""
     top = _Parser(prog="mu2edaq-dotfiles-deploy",
@@ -179,6 +207,15 @@ def build_parser() -> _Parser:
                        help="sessions through one jump host (default 4, at most 8)")
     group.add_argument("--per-host", dest="per_host", type=_positive_int, default=None,
                        help="sessions to one host (default 2)")
+    group.add_argument("--connect-rate-per-host", dest="connect_rate_per_host", type=_non_negative_int, default=None,
+                       metavar="N", help="new ssh connections to one host per --connect-rate-window-s "
+                                         "(default 3; 0 = no pacing)")
+    group.add_argument("--connect-rate-window-s", dest="connect_rate_window_s", type=_positive_float, default=None,
+                       metavar="S", help="pacing window in seconds (default 60)")
+    group.add_argument("--throttle-backoff-s", dest="throttle_backoff_s", type=_non_negative_float, default=None,
+                       metavar="S", help="wait before a throttled session is tried again (default 65)")
+    group.add_argument("--throttle-retries", dest="throttle_retries", type=_non_negative_int, default=None,
+                       metavar="N", help="retries of a throttled session before it is unreachable (default 2)")
 
     release = _Parser(add_help=False)
     group = release.add_argument_group("release")
@@ -619,6 +656,7 @@ def cmd_new_run(ns: argparse.Namespace, argv: List[str], out: Output) -> int:
         return EXIT["ok"]
     try:
         limits = Limits.from_settings(settings)
+        Pacing.from_settings(settings)
     except ValueError as exc:
         raise UsageError(str(exc)) from None
     checkout = Path(os.path.abspath(os.path.expanduser(settings.checkout or str(REPO_ROOT))))
@@ -638,6 +676,7 @@ def cmd_new_run(ns: argparse.Namespace, argv: List[str], out: Output) -> int:
         _apply_run_settings(settings, (read_json_safe(source_run.file("meta.json")) or {}).get("settings"))
         try:
             limits = Limits.from_settings(settings)
+            Pacing.from_settings(settings)
         except ValueError as exc:
             raise UsageError(str(exc)) from None
         checkout = Path(os.path.abspath(os.path.expanduser(settings.checkout or str(REPO_ROOT))))
@@ -1087,10 +1126,13 @@ def _run(run: RunDir, meta: Dict[str, Any], out: Output, ingest: bool, append: b
     first_round = 1
     if append:
         first_round = len(list(run.round_dirs())) + 1
+    pacing = Pacing.from_settings(settings)
     if print_mode:
-        runner = PrintRunner(run, payloads, journal, settings, limits, JumpLedger(), version=__version__)
+        runner = PrintRunner(run, payloads, journal, settings, limits, JumpLedger(), version=__version__,
+                             pacing=pacing)
     else:
-        runner = DirectRunner(run, payloads, journal, settings, limits, JumpLedger(), first_round=first_round)
+        runner = DirectRunner(run, payloads, journal, settings, limits, JumpLedger(), first_round=first_round,
+                              pacing=pacing, notify=out.warn)
     ctx = Ctx(command=meta["command"], run=run, meta=meta, settings=settings, out=out, journal=journal,
               runner=runner, hosts=hosts, targets=targets, ingest=ingest)
     for target in targets:
@@ -1457,12 +1499,17 @@ def _sessions(ctx: Ctx, step: str, items: Sequence[Item]) -> Dict[str, Outcome]:
                 outcomes[ident] = Outcome(session, frame, modes[index], attempts, reason or "error", "E_UNREACHABLE")
             else:
                 code = "E_AUTH_DENIED" if session.reach == "auth_denied" else "E_UNREACHABLE"
-                outcomes[ident] = Outcome(session, None, modes[index], attempts, session.reach, code)
+                failure = session.reach
+                if session.reach == THROTTLED:
+                    failure = "throttled: the host's new-connection rate limit refused %d attempt(s)" % (
+                        session.throttled)
+                outcomes[ident] = Outcome(session, None, modes[index], attempts, failure, code)
     return outcomes
 
 
 #: Reach values of a session that ended before its remote command could start: nothing was attempted.
-NEVER_STARTED = ("auth_denied", "dns", "refused", "unreachable", "jump_down")
+#: ``throttled``: a host's new-connection rate limit refused every attempt (executor.THROTTLED).
+NEVER_STARTED = ("auth_denied", "dns", "refused", "unreachable", "jump_down", THROTTLED)
 
 
 def _not_reached(outcome: Outcome) -> bool:
@@ -2206,9 +2253,18 @@ def _finish(ctx: Ctx) -> int:
         "domains": [d.to_json() for d in sorted(ctx.domains, key=lambda d: d.id)],
         "run_dir": str(ctx.run.path),
     }
+    throttled = getattr(ctx.runner, "throttled_sessions", 0)
+    gave_up = getattr(ctx.runner, "throttled_final", 0)
+    if throttled:
+        result["summary"]["throttled_sessions"] = throttled
     ctx.run.write("result.json", result)
-    ctx.journal.write("end", exit_code=code, counts=counts)
+    ctx.journal.write("end", exit_code=code, counts=counts, throttled=throttled)
     _print_summary(ctx, code, counts)
+    if throttled and not ctx.replaying():
+        ctx.out.warn("%d session(s) met a host's new-connection rate limit (throttled; see the journal); %d gave up "
+                     "after their retries (E_UNREACHABLE). Fewer sessions per host: --access root where the class "
+                     "has a root path; slower pacing: --connect-rate-per-host / --connect-rate-window-s."
+                     % (throttled, gave_up))
     ctx.out.emit(result)
     return code
 

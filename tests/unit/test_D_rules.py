@@ -58,7 +58,7 @@ def healthy():
 
 
 def test_rules_table_is_complete_and_sane():
-    assert len(rules.RULES) == 48
+    assert len(rules.RULES) == 49
     for code, rule in rules.RULES.items():
         assert rule.code == code
         assert rule.severity == {"E": "error", "W": "warn", "I": "info"}[code[0]]
@@ -247,8 +247,22 @@ def test_coverage_issues():
     broken = target(None, reach="ok", error="mu2edaq-dotfiles status printed invalid JSON (exit 2)")
     issue = rules.evaluate(broken, ctx())[0]
     assert (issue.code, issue.detail) == ("E_TOOL_BROKEN", "mu2edaq-dotfiles status printed invalid JSON (exit 2)")
-    for reach in ("timeout", "dns", "refused", "unreachable", "error", "skipped"):
+    for reach in ("timeout", "dns", "refused", "unreachable", "error", "throttled", "skipped"):
         assert codes(target(None, reach=reach)) == ["E_UNREACHABLE"], reach
+
+
+def test_throttled_attempts_give_i_throttled():
+    """Contract 1.6: an attempt the host's new-connection rate limit refused is info I_THROTTLED; a target whose
+    attempts were all throttled is E_UNREACHABLE as well, never E_AUTH_DENIED or a root-path note."""
+    recovered = target(healthy(), attempts=[Attempt("login", "mu2etrk", "throttled", 255),
+                                            Attempt("login", "mu2etrk", "ok", 0)])
+    assert codes(recovered) == ["I_THROTTLED"]
+    issue = rules.evaluate(recovered, ctx())[0]
+    assert issue.severity == "info" and "refused 1 session(s)" in issue.detail and "after the backoff" in issue.detail
+    gave_up = target(None, reach="throttled", attempts=[Attempt("login", "mu2etrk", "throttled", 255)] * 3)
+    assert codes(gave_up) == ["E_UNREACHABLE", "I_THROTTLED"]
+    unreachable = rules.evaluate(gave_up, ctx())[0]
+    assert "rate limit" in unreachable.detail
 
 
 def test_root_path_used_after_a_denied_login():
@@ -406,7 +420,7 @@ def test_golden_rules_on_the_run1_fixtures():
 def test_every_derivable_code_is_covered_by_a_case():
     covered = {c[2] for c in CASES} | {"W_UPDATE_AVAILABLE", "I_NO_HOME", "I_ACCOUNT_ABSENT", "E_UNREACHABLE",
                                        "E_AUTH_DENIED", "I_ROOT_PATH_USED", "W_KEYTAB_KINIT_FAILED",
-                                       "I_ACTIVE_SESSIONS", "I_SHARED_HOME"}
+                                       "I_ACTIVE_SESSIONS", "I_SHARED_HOME", "I_THROTTLED"}
     assert covered == set(rules.RULES), sorted(set(rules.RULES) - covered)
 
 

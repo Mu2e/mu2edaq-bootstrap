@@ -80,7 +80,8 @@
     "commit": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
     "account": {"type": "string", "pattern": "^[a-z_][a-z0-9_-]{0,31}$"},
     "hostname": {"type": "string", "pattern": "^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$"},
-    "reach": {"enum": ["ok", "auth_denied", "jump_down", "timeout", "dns", "refused", "unreachable", "error", "skipped"]},
+    "reach": {"enum": ["ok", "auth_denied", "jump_down", "timeout", "dns", "refused", "unreachable", "error",
+                        "throttled", "skipped"]},
     "symbol": {"enum": [".", "u", "d", "x", "~", "N", "-"], "description": ". ok  u update  d drift  x error  ~ jump down  N denied  - absent"},
     "severity": {"enum": ["error", "warn", "info"]},
     "target_severity": {"enum": ["ok", "info", "warn", "error"]},
@@ -114,7 +115,7 @@
         "W_VAULT_UNREACHABLE", "W_UPDATE_CHECK_FAILING", "W_BACKUPS_LARGE", "W_HOME_ID_CONFLICT",
         "W_CCACHE_SHARED", "W_STALE_CACHES", "W_DISABLED", "W_TCSHRC_SHADOW",
         "I_ACCOUNT_ABSENT", "I_NO_HOME", "I_ROOT_PATH_USED", "I_SHARED_HOME", "I_K5LOGIN_OPERATOR_ABSENT",
-        "I_ACTIVE_SESSIONS"
+        "I_ACTIVE_SESSIONS", "I_THROTTLED"
       ]
     },
     "attempt": {

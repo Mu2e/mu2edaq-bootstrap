@@ -65,8 +65,10 @@ SYMBOLS = tuple(sym for sym, _label in SYMBOL_LEGEND)
 #: Aggregation order of a matrix cell (the worst symbol of its targets wins; ``-`` only if every target is absent).
 SYMBOL_RANK = {"-": 0, ".": 1, "u": 2, "d": 3, "~": 4, "N": 5, "x": 6}
 
-#: Reach values: classify.REACH plus ``skipped`` (no access path, or never attempted).
-REACH_VALUES = ("ok", "auth_denied", "jump_down", "timeout", "dns", "refused", "unreachable", "error", "skipped")
+#: Reach values: classify.REACH, ``throttled`` (executor.THROTTLED: a host's new-connection rate limit refused
+#: the attempt) and ``skipped`` (no access path, or never attempted).
+REACH_VALUES = ("ok", "auth_denied", "jump_down", "timeout", "dns", "refused", "unreachable", "error", "throttled",
+                "skipped")
 
 
 def utc_iso(epoch: Optional[float] = None) -> str:

@@ -107,6 +107,9 @@ def operator_env(tmp_path, fleet_env=None, extra=None):
         "LC_ALL": "C",
         "PYTHONPATH": str(REPO / "src"),
         "PYTHONDONTWRITEBYTECODE": "1",
+        # No connection pacing in the fake fleet unless a test asks for it (tests/fleet/test_P_pacing.py).
+        "MU2EDAQ_DOTFILES_CONNECT_RATE_PER_HOST": "0",
+        "MU2EDAQ_DOTFILES_THROTTLE_BACKOFF_S": "0.5",
     }
     if os.environ.get("SYSTEMROOT"):
         env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]

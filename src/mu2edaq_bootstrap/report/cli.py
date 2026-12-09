@@ -17,6 +17,13 @@ Modes:
 - **--from-dir DIR**: offline aggregation of the raw records of an earlier ``--out DIR`` (``DIR/raw/*.json``), or
   of bare ``status --json`` documents (``*.json``) collected some other way. Nothing is contacted.
 
+Connections (contract 1.6): new ssh connections are paced per host (``--connect-rate-per-host`` per
+``--connect-rate-window-s``, default 3 per 60 s; mu2e-mgr-01 refuses every new connection from the shared gateway for
+50-60 s after a burst), and a refusal by a host that accepted a connection before is retried after
+``--throttle-backoff-s`` (65 s), at most ``--throttle-retries`` (2) times (``I_THROTTLED``; then ``E_UNREACHABLE``).
+In root mode one session collects every account of a host through ``runuser``: ``--access root`` for hosts with
+many accounts (mgr, mc1-worker) needs one connection instead of one per account.
+
 Settings precedence (DESIGN C.1): command line > ``MU2EDAQ_DOTFILES_*`` environment > ``.env`` > YAML
 (``--config``, ``~/.config/mu2edaq/bootstrap/fleet.yaml``, ``config/fleet.yaml``) > built-in. The report's two
 settings are part of the shared fleet table (``settings.FLEET_DEFAULTS``, INTERFACES 17.1 OD-10):
@@ -53,7 +60,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from .. import __version__
 from ..access import access_order
 from ..accounts import AccountsError, load_accounts
-from ..executor import Limits
+from ..executor import Limits, Pacing
 from ..inventory import Host, Inventory, InventoryError, find_inventory, load_host_classes, load_inventory
 from ..selectors import SelectionError, add_arguments, select
 from ..settings import FLEET_DEFAULTS, SettingsError, describe, load_settings, standard_paths
@@ -117,7 +124,9 @@ def build_parser() -> argparse.ArgumentParser:
     add_arguments(parser)
     access = parser.add_argument_group("access")
     access.add_argument("--access", choices=("auto", "login", "root"), default=None,
-                        help="access mode (default: per host class from fleet.yaml access_order)")
+                        help="access mode (default: per host class from fleet.yaml access_order). root: one "
+                             "session per host collects every account through runuser (one connection instead of "
+                             "one per account)")
     access.add_argument("--jump-user", dest="jump_user", default=None, metavar="ACCOUNT", help="account for jump hosts")
     access.add_argument("--connect-timeout", dest="connect_timeout", type=int, default=None, metavar="S")
     access.add_argument("--command-timeout", dest="command_timeout", type=float, default=None, metavar="S",
@@ -126,6 +135,14 @@ def build_parser() -> argparse.ArgumentParser:
     access.add_argument("--per-jump", dest="per_jump", type=int, default=None, metavar="N",
                         help="sessions per jump host (default 4, at most 8)")
     access.add_argument("--per-host", dest="per_host", type=int, default=None, metavar="N")
+    access.add_argument("--connect-rate-per-host", dest="connect_rate_per_host", type=int, default=None, metavar="N",
+                        help="new ssh connections to one host per --connect-rate-window-s (default 3; 0 = no pacing)")
+    access.add_argument("--connect-rate-window-s", dest="connect_rate_window_s", type=float, default=None,
+                        metavar="S", help="pacing window in seconds (default 60)")
+    access.add_argument("--throttle-backoff-s", dest="throttle_backoff_s", type=float, default=None, metavar="S",
+                        help="wait before a throttled session is tried again (default 65)")
+    access.add_argument("--throttle-retries", dest="throttle_retries", type=int, default=None, metavar="N",
+                        help="retries of a throttled session before the target is unreachable (default 2)")
     report = parser.add_argument_group("report")
     report.add_argument("--checks", dest="report_checks", action="append", default=None, metavar="LIST",
                         help="all (default), or a comma list of %s" % ", ".join(rules.CHECKS))
@@ -292,6 +309,7 @@ def _collect(ns: argparse.Namespace, settings: Any, run: RunInfo, accounts: Dict
 
     try:  # configuration mistakes are usage errors, found before any session starts
         Limits.from_settings(settings)
+        Pacing.from_settings(settings)
         for host in inv_hosts.values():
             access_order(host, _LocalSettings(settings, run.access) if ns.local else settings)
     except (TypeError, ValueError) as exc:

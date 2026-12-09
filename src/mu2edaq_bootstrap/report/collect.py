@@ -19,8 +19,14 @@ modes come from ``access.access_order``; the next mode is tried only after ``aut
 - *login* mode, one pending account: that account's own session.
 
 Every session goes through the bounded executor (``Limits.from_settings``: total, per jump host, per host) with
-the per-run ssh_config of ``sshcmd.write_ssh_config``. ``classify.JumpLedger`` re-attributes ``jump_down``
-through a jump hop that is proven to work to the target (``refused``).
+the per-run ssh_config of ``sshcmd.write_ssh_config``, and one ``executor.Pacer`` for the whole collection
+(``Pacing.from_settings``): at most ``connect_rate_per_host`` new connections per host per
+``connect_rate_window_s``, the probe included; a refusal by a host that accepted a connection before is
+``throttled`` and retried after ``throttle_backoff_s`` (at most ``throttle_retries`` times). Each throttled attempt
+is recorded as an attempt with reach ``throttled`` (rule ``I_THROTTLED``); a target whose attempts were all
+throttled ends with reach ``throttled`` (``E_UNREACHABLE``). Throttling never moves a target to the next access
+mode. ``classify.JumpLedger`` re-attributes ``jump_down`` through a jump hop that is proven to work to the target
+(``refused``).
 
 ``--local`` runs the same payload on this machine through ``/bin/sh -s`` (login mode as the current user, root
 mode as root).
@@ -45,7 +51,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from ..access import access_order, jump_login, may_fall_back
 from ..classify import JumpLedger
-from ..executor import Interrupted, Limits, Task, TaskResult, run_tasks
+from ..executor import Interrupted, Limits, Pacer, Pacing, Task, TaskResult, run_tasks
 from ..inventory import Host, Inventory
 from ..payload import (
     RC_ABSENT,
@@ -320,13 +326,15 @@ class Collector(object):
     :param run_id: recorded in every target's ``collector``.
     :param session_fn: replaces the ssh command of every session (``--local``, and tests; see :data:`SessionFn`).
     :param via: ``ssh`` or ``local``, recorded in every target's ``collector``.
-    :param progress: called with a one-line message per finished session.
+    :param progress: called with a one-line message per finished session (and per pacing hold or throttle).
+    :param pacer: the run's :class:`~mu2edaq_bootstrap.executor.Pacer`; default one from ``settings``, none for
+        ``via="local"`` (no connection is made).
     """
 
     def __init__(self, targets: Sequence[Target], inv_hosts: Mapping[str, Host], settings: Any,
                  opts: CollectOptions, tree: bytes, redactor: Redactor, ssh_config: Optional[Path] = None,
                  run_id: Optional[str] = None, session_fn: Optional[SessionFn] = None, via: str = "ssh",
-                 progress: Optional[Callable[[str], None]] = None) -> None:
+                 progress: Optional[Callable[[str], None]] = None, pacer: Optional[Pacer] = None) -> None:
         self.settings = settings
         self.opts = opts
         self.tree = tree
@@ -336,6 +344,10 @@ class Collector(object):
         self.session_fn = session_fn
         self.via = via
         self.progress = progress
+        self.pacer = pacer if pacer is not None or via == "local" else Pacer(Pacing.from_settings(settings))
+        #: Sessions with a throttled attempt, and those whose every attempt was throttled.
+        self.throttled_sessions = 0
+        self.throttled_final = 0
         self.script = account_script()
         self.ledger = JumpLedger()
         self.warnings: List[str] = []
@@ -380,6 +392,13 @@ class Collector(object):
             for state in touched.values():
                 if state.pending:  # every account still pending was denied in this mode
                     self._advance_mode(state)
+        if self.throttled_sessions and self.pacer is not None:
+            self.warnings.append(
+                "%d session(s) met a host's new-connection rate limit (throttled) and were retried after %s s; %d "
+                "gave up after %d retries. Fewer connections: --access root for hosts with many accounts (mgr, "
+                "mc1-worker); slower pacing: --connect-rate-per-host / --connect-rate-window-s"
+                % (self.throttled_sessions, _num(self.pacer.pacing.backoff), self.throttled_final,
+                   self.pacer.pacing.retries))
         for (fqdn, _account), t in self.by_key.items():
             if t.reach == "jump_down":
                 host = self.hosts[fqdn].host
@@ -429,9 +448,19 @@ class Collector(object):
                 self.progress("%s %s@%s: %s" % (session.kind, session.login, session.host_state.host.fqdn,
                                                 result.reach))
 
+        def hold(task: Task, seconds: float) -> None:
+            if self.progress is not None and self.pacer is not None:
+                self.progress("pacing: %s waits %.0f s (%s)" % (task.key, seconds + 0.5,
+                                                                 self.pacer.pacing.describe()))
+
+        def throttled(result: TaskResult, retry: int, backoff: float) -> None:
+            if self.progress is not None and self.pacer is not None:
+                self.progress("throttled: %s refused after an accepted connection (rate limit); retry %d of %d in "
+                              "%.0f s" % (result.key, retry, self.pacer.pacing.retries, backoff))
+
         try:
             results = run_tasks(tasks, limits, float(self.opts.timeout + self.opts.connect_timeout + 15),
-                                on_done=done)
+                                on_done=done, pacer=self.pacer, on_hold=hold, on_throttle=throttled)
         except Interrupted as exc:
             self.interrupted = True
             self.warnings.append("interrupted: unfinished sessions were cancelled")
@@ -489,14 +518,20 @@ class Collector(object):
             self.ledger.observe_direct(host.fqdn, session.login, reach)
         attempt = Attempt(mode=session.mode, login=session.login, reach=reach, rc=result.rc,
                           secs=round(result.elapsed, 3))
+        throttles = [Attempt(session.mode, session.login, "throttled", a.rc, round(a.elapsed, 3))
+                     for a in result.throttles]
+        if result.throttle_count:
+            self.throttled_sessions += 1
+            self.throttled_final += 1 if result.throttled else 0
         frames = parse_output(result.stdout, session.nonce) if reach == "ok" else {}
         if session.kind == "probe":
-            self._absorb_probe(session, result, attempt, frames, final)
+            self._absorb_probe(session, result, attempt, frames, final, throttles)
             return
         for account in session.accounts:
             if account not in state.pending:
                 continue
             target = self.by_key[(host.fqdn, account)]
+            target.attempts.extend(Attempt(a.mode, a.login, a.reach, a.rc, a.secs) for a in throttles)
             target.attempts.append(Attempt(attempt.mode, attempt.login, reach, attempt.rc, attempt.secs))
             if reach == "ok":
                 self._from_frame(state, account, frames.get(account), session.mode, result)
@@ -506,11 +541,12 @@ class Collector(object):
                 self._finish(state, account, reach=reach, error=_ssh_error(result) if reach == "error" else None)
 
     def _absorb_probe(self, session: _Session, result: TaskResult, attempt: Attempt,
-                      frames: Dict[str, AccountResult], final: bool) -> None:
+                      frames: Dict[str, AccountResult], final: bool, throttles: Sequence[Attempt] = ()) -> None:
         state = session.host_state
         probe = session.login
         is_target = probe in state.pending
         if is_target:
+            self.by_key[(state.host.fqdn, probe)].attempts.extend(throttles)
             self.by_key[(state.host.fqdn, probe)].attempts.append(attempt)
         reach = attempt.reach
         if reach == "ok":
@@ -546,6 +582,7 @@ class Collector(object):
         for account in list(state.pending):
             if account != probe:
                 t = self.by_key[(state.host.fqdn, account)]
+                t.attempts.extend(Attempt(a.mode, probe, a.reach, a.rc, a.secs) for a in throttles)
                 t.attempts.append(Attempt(attempt.mode, probe, reach, attempt.rc, attempt.secs))
             self._finish(state, account, reach=reach, error=error)
 
@@ -624,6 +661,10 @@ class Collector(object):
     def _tail(self, text: str, lines: int = 3) -> str:
         kept = [line.strip() for line in (text or "").splitlines() if line.strip()][-lines:]
         return self.redactor.text(" | ".join(kept))[:500]
+
+
+def _num(value: float) -> str:
+    return str(int(value)) if float(value).is_integer() else str(value)
 
 
 def _load_status(text: Optional[str], rc: Optional[int]) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:

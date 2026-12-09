@@ -181,6 +181,10 @@ class CFleet:
             "MU2EDAQ_DOTFILES_RUNS_DIR": str(self.runs),
             "MU2EDAQ_DOTFILES_CONTROL_DIR": self.control,
             "MU2EDAQ_DOTFILES_LOCK_RETRY_DELAY": "0",
+            # No connection pacing in the fake fleet unless a test asks for it (tests/fleet/test_P_pacing.py):
+            # the built-in 3 new connections per host per 60 s would turn every multi-session test into minutes.
+            "MU2EDAQ_DOTFILES_CONNECT_RATE_PER_HOST": "0",
+            "MU2EDAQ_DOTFILES_THROTTLE_BACKOFF_S": "0.5",
             "SHIM_C_STUBLOG": str(self.stub_log),
         })
         self.env = env

@@ -5,7 +5,10 @@ The deploy logic works in *rounds*: a round is a list of :class:`SessionSpec` (o
 decide the next round. A *runner* turns a round into :class:`Session` results:
 
 - :class:`DirectRunner` runs the round now through ``executor.run_tasks`` (caps: total, per jump host, per host,
-  per home domain);
+  per home domain), with one ``executor.Pacer`` for the whole run: new connections to a host are paced
+  (``connect_rate_per_host`` per ``connect_rate_window_s``) across rounds, so a discovery probe and the sessions
+  after it share one window, and a refusal by a host that accepted a connection before is ``throttled`` and retried
+  after ``throttle_backoff_s`` (at most ``throttle_retries`` times);
 - :class:`PrintRunner` (``--print-commands``) writes the round's payloads and ``<run>/commands.sh`` and raises
   :class:`Pending`; the tool prints one line, ``! bash <run>/commands.sh``. The operator runs it (from a shell
   that holds the Kerberos ticket), then ``mu2edaq-dotfiles-deploy ingest <run>``. ``ingest`` runs the same deploy
@@ -14,14 +17,20 @@ decide the next round. A *runner* turns a round into :class:`Session` results:
   next ``commands.sh``. A run that needs several rounds therefore prints one ``! bash`` line per round.
 
 Both runners store each round under ``rounds/NNN-name/``: ``tasks.json`` (specs, nonces and argv) and
-``out/<i>.{stdout,stderr,rc,secs,timedout}``. Both post-process results the same way: ``classify`` of the
-ssh status and stderr, then the jump ledger (``classify.JumpLedger``: a ``jump_down`` through a hop that other
-sessions proved to work is the target's fault, ``refused``), then ``payload.parse_output`` of the frames.
-Journal ``session`` records are written in spec order after the whole round, never in completion order.
+``out/<i>.{stdout,stderr,rc,secs,timedout,throttled}``. Both post-process results the same way: ``classify`` of
+the ssh status and stderr (``throttled`` when the executor, or ``commands.sh``, gave up on a rate-limited
+session), then the jump ledger (``classify.JumpLedger``: a ``jump_down`` through a hop that other sessions proved
+to work is the target's fault, ``refused``), then ``payload.parse_output`` of the frames. Journal ``session``
+records are written in spec order after the whole round, never in completion order; each carries ``throttled``,
+the number of its attempts that a host's rate limit refused.
 
 **commands.sh** (bash): sessions through one jump host run under one ``xargs -P <per_jump>``, direct sessions under
-one ``xargs -P`` with the rest of the total cap; ``mkdir`` slot directories bound the sessions per host. Each
-session has a watchdog (TERM to its process group at the timeout, KILL 2 s later) and writes its exit status
+one ``xargs -P`` with the rest of the total cap; ``mkdir`` slot directories bound the sessions per host. With
+pacing on, a session starts only when its host had fewer than ``connect_rate_per_host`` starts in the last
+``connect_rate_window_s`` (whole seconds, ``<run>/rate/<host>``, shared by every round of the run), and an ssh exit
+255 that looks like a refusal on a host that accepted a session before (in an earlier round, or in this one) is
+retried after ``throttle_backoff_s``, at most ``throttle_retries`` times (``out/<i>.throttled``: ``N FINAL``).
+Each session has a watchdog (TERM to its process group at the timeout, KILL 2 s later) and writes its exit status
 last, so ``ingest`` sees a session either complete or not at all. The script refuses to run a round twice.
 
 Python 3.9, standard library only.
@@ -29,16 +38,17 @@ Python 3.9, standard library only.
 
 from __future__ import annotations
 
+import math
 import os
 import shlex
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+from typing import Any, Callable, Dict, List, Optional, Sequence, Set, Tuple
 
 from . import access
 from .classify import JumpLedger, classify
-from .executor import Limits, Task, TaskResult, run_tasks
+from .executor import ACCEPTED, THROTTLED, Limits, Pacer, Pacing, Task, TaskResult, run_tasks
 from .inventory import Host
 from .journal import Journal, RunDir, read_json, write_json
 from .payload import AccountResult, build_payload, new_nonce, parse_output
@@ -127,10 +137,13 @@ class SessionSpec:
 class Session:
     """The result of one session.
 
-    :ivar reach: ``classify.REACH`` after jump attribution (``ok`` means the remote command ran).
+    :ivar reach: ``classify.REACH`` after jump attribution (``ok`` means the remote command ran), or
+        ``executor.THROTTLED`` when a host's new-connection rate limit refused every attempt.
     :ivar rc: ssh's exit status (the payload's: 0, 3 setup failed, 4 not decoded), ``None`` if it never ran.
     :ivar frames: the per-account frames (``payload.AccountResult``).
     :ivar stderr: the session's own stderr (ssh messages, rc-file noise).
+    :ivar throttled: attempts of this session that the rate limit refused (each earlier one was retried).
+    :ivar throttles: the retried attempts (``executor.ThrottledAttempt.to_json``; direct mode only).
     """
 
     spec: SessionSpec
@@ -141,6 +154,8 @@ class Session:
     stderr: str
     frames: Dict[str, AccountResult]
     error: Optional[str] = None
+    throttled: int = 0
+    throttles: List[Dict[str, Any]] = field(default_factory=list)
 
     def frame(self, account: str) -> Optional[AccountResult]:
         return self.frames.get(account)
@@ -148,12 +163,15 @@ class Session:
     def journal_fields(self, round_index: int, round_name: str) -> Dict[str, Any]:
         spec = self.spec
         tail = [line for line in self.stderr.splitlines() if line.strip()][-2:] if self.reach != "ok" else []
-        return {"round": round_index, "name": round_name, "key": spec.key, "kind": spec.kind,
-                "host": spec.host.fqdn, "login": spec.login, "mode": spec.mode, "accounts": list(spec.accounts),
-                "jump": spec.host.jump, "domain": spec.domain, "local": spec.local, "reach": self.reach,
-                "rc": self.rc, "timed_out": self.timed_out, "secs": round(self.secs, 3),
-                "frames": {name: frame.rc for name, frame in sorted(self.frames.items())},
-                "stderr_tail": tail, "meta": spec.meta}
+        record = {"round": round_index, "name": round_name, "key": spec.key, "kind": spec.kind,
+                  "host": spec.host.fqdn, "login": spec.login, "mode": spec.mode, "accounts": list(spec.accounts),
+                  "jump": spec.host.jump, "domain": spec.domain, "local": spec.local, "reach": self.reach,
+                  "rc": self.rc, "timed_out": self.timed_out, "secs": round(self.secs, 3),
+                  "frames": {name: frame.rc for name, frame in sorted(self.frames.items())},
+                  "stderr_tail": tail, "meta": spec.meta, "throttled": self.throttled}
+        if self.throttles:
+            record["throttles"] = list(self.throttles)
+        return record
 
 
 class Payloads:
@@ -217,10 +235,16 @@ class Payloads:
 
 
 class _Runner:
-    """Common bookkeeping: round numbering, result post-processing and journaling."""
+    """Common bookkeeping: round numbering, result post-processing and journaling.
+
+    :param pacing: new-connection pacing and throttle retries (default ``Pacing.from_settings(settings)``).
+    :param notify: called with one line when pacing holds a host back or a session is throttled (direct mode).
+    """
 
     def __init__(self, run: RunDir, payloads: Payloads, journal: Journal, settings: Any,
-                 limits: Limits, ledger: Optional[JumpLedger] = None, first_round: int = 1) -> None:
+                 limits: Limits, ledger: Optional[JumpLedger] = None, first_round: int = 1,
+                 pacing: Optional[Pacing] = None, notify: Optional[Callable[[str], None]] = None,
+                 clock: Optional[Callable[[], float]] = None) -> None:
         self.run = run
         self.payloads = payloads
         self.journal = journal
@@ -228,6 +252,14 @@ class _Runner:
         self.limits = limits
         self.ledger = ledger or JumpLedger()
         self.index = first_round - 1
+        self.pacing = pacing if pacing is not None else Pacing.from_settings(settings)
+        self.pacer = Pacer(self.pacing, clock=clock) if clock is not None else Pacer(self.pacing)
+        self.notify = notify
+        #: Hosts that accepted a session in this run (``commands.sh`` retries refusals only on these).
+        self.accepted: Set[str] = set()
+        #: Sessions of this run with at least one throttled attempt, and those that gave up throttled.
+        self.throttled_sessions = 0
+        self.throttled_final = 0
 
     def _round_dir(self, name: str) -> Tuple[int, Path]:
         self.index += 1
@@ -239,23 +271,35 @@ class _Runner:
         return data
 
     def _finish(self, round_index: int, name: str, specs: Sequence[SessionSpec], nonces: Sequence[str],
-                raw: Sequence[Tuple[Optional[int], str, str, bool, float, Optional[str], bool]]) -> List[Session]:
-        """raw: (rc, stdout, stderr, timed_out, secs, error, cancelled) per spec, in spec order."""
+                raw: Sequence[Tuple[Any, ...]]) -> List[Session]:
+        """raw: (rc, stdout, stderr, timed_out, secs, error, cancelled[, throttle]) per spec, in spec order;
+        ``throttle`` is ``(retried attempts, final attempt throttled, [attempt records])``."""
         reaches = []
-        for spec, (rc, _out, err, timed_out, _secs, _error, cancelled) in zip(specs, raw):
+        for spec, item in zip(specs, raw):
+            rc, _out, err, timed_out, _secs, _error, cancelled = item[:7]
             reach = "error" if cancelled or rc is None else classify(rc, err, timed_out)
+            if not cancelled and _throttle_of(item)[1]:
+                reach = THROTTLED
             reaches.append(reach)
             jump_user = access.jump_login(spec.host, self.settings)
             if spec.host.jump and not spec.local:
                 self.ledger.observe(spec.host.jump, jump_user, reach)
             elif not spec.local and spec.host.fqdn in self.payloads.jumps:
                 self.ledger.observe_direct(spec.host.fqdn, spec.login, reach)
+            if reach in ACCEPTED and not spec.local:
+                self.accepted.add(spec.host.fqdn)
         sessions = []
-        for spec, nonce, reach, (rc, out, err, timed_out, secs, error, _c) in zip(specs, nonces, reaches, raw):
+        for spec, nonce, reach, item in zip(specs, nonces, reaches, raw):
+            rc, out, err, timed_out, secs, error, _c = item[:7]
+            retried, final, attempts = _throttle_of(item)
             if spec.host.jump and not spec.local:
                 reach = self.ledger.attribute(spec.host.jump, access.jump_login(spec.host, self.settings), reach)
             frames = parse_output(out, nonce) if reach == "ok" else {}
-            session = Session(spec, reach, rc, timed_out, secs, err, frames, error)
+            session = Session(spec, reach, rc, timed_out, secs, err, frames, error,
+                              throttled=retried + (1 if final and reach == THROTTLED else 0), throttles=attempts)
+            if session.throttled:
+                self.throttled_sessions += 1
+                self.throttled_final += 1 if reach == THROTTLED else 0
             sessions.append(session)
             self.journal.write("session", **session.journal_fields(round_index, name))
         return sessions
@@ -268,7 +312,8 @@ class _Runner:
 
 
 class DirectRunner(_Runner):
-    """Runs every round at once through ``executor.run_tasks`` (``executor.Interrupted`` propagates)."""
+    """Runs every round at once through ``executor.run_tasks`` with the run's pacer (``executor.Interrupted``
+    propagates)."""
 
     def pause(self, seconds: float) -> None:
         if seconds > 0:
@@ -291,14 +336,26 @@ class DirectRunner(_Runner):
             nonces.append(nonce)
         write_json(rdir / "tasks.json", {"round": round_index, "name": name, "tasks": stored})
         default = max(spec.timeout for spec in specs)
-        results: List[TaskResult] = run_tasks(tasks, self.limits, default)
+        results: List[TaskResult] = run_tasks(tasks, self.limits, default, pacer=self.pacer,
+                                              on_hold=self._on_hold, on_throttle=self._on_throttle)
         raw = []
         for index, result in enumerate(results):
+            throttle = (len(result.throttles), result.throttled, [a.to_json() for a in result.throttles])
             _write_out(rdir / "out", index, result.rc, result.stdout, result.stderr, result.timed_out,
-                       result.elapsed)
+                       result.elapsed, throttle)
             raw.append((result.rc, result.stdout, result.stderr, result.timed_out, result.elapsed, result.error,
-                        result.cancelled))
+                        result.cancelled, throttle))
         return self._finish(round_index, name, specs, nonces, raw)
+
+    def _on_hold(self, task: Task, seconds: float) -> None:
+        if self.notify is not None:
+            self.notify("pacing: %s holds %s for %.0f s (%s)" % (task.host, task.key, math.ceil(seconds),
+                                                                 self.pacing.describe()))
+
+    def _on_throttle(self, result: TaskResult, retry: int, backoff: float) -> None:
+        if self.notify is not None:
+            self.notify("throttled: %s was refused by %s after an accepted connection (rate limit); retry %d of %d "
+                        "in %.0f s" % (result.key, result.task.host, retry, self.pacing.retries, backoff))
 
 
 class PrintRunner(_Runner):
@@ -356,7 +413,8 @@ class PrintRunner(_Runner):
         raise Pending(rdir, commands, len(stored), len(stored))
 
     def _write_commands(self, rdir: Path, round_index: int, name: str, stored: List[Dict[str, Any]]) -> Path:
-        text = render_commands(self.run.path, rdir.name, stored, self.limits, self.version)
+        text = render_commands(self.run.path, rdir.name, stored, self.limits, self.version, pacing=self.pacing,
+                               accepted=sorted(self.accepted))
         own = rdir / "commands.sh"
         for path in (own, self.run.file("commands.sh")):
             fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o700)
@@ -366,14 +424,25 @@ class PrintRunner(_Runner):
         return self.run.file("commands.sh")
 
 
+def _throttle_of(item: Sequence[Any]) -> Tuple[int, bool, List[Dict[str, Any]]]:
+    """The ``(retried, final, attempts)`` part of a raw result tuple (absent in old recordings)."""
+    if len(item) > 7 and item[7]:
+        retried, final, attempts = item[7]
+        return int(retried), bool(final), list(attempts or [])
+    return 0, False, []
+
+
 def _write_out(out: Path, index: int, rc: Optional[int], stdout: str, stderr: str, timed_out: bool,
-               secs: float) -> None:
+               secs: float, throttle: Optional[Tuple[int, bool, List[Dict[str, Any]]]] = None) -> None:
     base = out / ("%04d" % index)
     for suffix, text in ((".stdout", stdout), (".stderr", stderr), (".secs", "%.3f\n" % secs)):
         with open(str(base) + suffix, "w", encoding="utf-8") as handle:
             handle.write(text)
     if timed_out:
         open(str(base) + ".timedout", "w").close()
+    if throttle is not None and (throttle[0] or throttle[1]):
+        with open(str(base) + ".throttled", "w", encoding="utf-8") as handle:
+            handle.write("%d %d\n" % (throttle[0] + (1 if throttle[1] else 0), 1 if throttle[1] else 0))
     with open(str(base) + ".rc", "w", encoding="utf-8") as handle:
         handle.write("%s\n" % ("" if rc is None else rc))
 
@@ -398,7 +467,12 @@ def _read_out(out: Path, index: int):
         secs = 0.0
     rc: Optional[int] = int(rc_text) if rc_text.lstrip("-").isdigit() else None
     timed_out = os.path.exists(base + ".timedout")
-    return rc, text(".stdout"), text(".stderr"), timed_out, secs, None, rc is None
+    throttle = None
+    words = text(".throttled").split()
+    if len(words) == 2 and words[0].isdigit() and words[1] in ("0", "1"):
+        count, final = int(words[0]), words[1] == "1"
+        throttle = (count - (1 if final else 0), final, [])
+    return rc, text(".stdout"), text(".stderr"), timed_out, secs, None, rc is None, throttle
 
 
 _COMMANDS_HEAD = r"""#!/usr/bin/env bash
@@ -407,11 +481,17 @@ _COMMANDS_HEAD = r"""#!/usr/bin/env bash
 # then continue the run:                     mu2edaq-dotfiles-deploy ingest @RUNDIR@
 # Limits: @PER_JUMP@ sessions at a time through one jump host (xargs -P), @PER_HOST@ per host and
 # @TOTAL@ in all (slot directories). Each session has a watchdog; its exit status is written last.
+# Pacing: at most @RATE@ new connections per host in @WINDOW@ s (0 = off; rate/<host>, every round of the run);
+# a refusal by a host that accepted a session before is retried after @BACKOFF@ s, at most @RETRIES@ times.
 set -u
 run_dir=@RUNDIR_Q@
 round=@ROUND_Q@
 per_host=@PER_HOST@
 total=@TOTAL@
+rate=@RATE@
+window=@WINDOW@
+backoff=@BACKOFF@
+retries=@RETRIES@
 cd "$run_dir" || exit 3
 d=rounds/$round
 
@@ -420,6 +500,38 @@ task() {
 @CASES@
     *) return 1 ;;
     esac
+}
+
+rate_gate() {
+    # Start a session to $host only when it had fewer than $rate starts in the last $window seconds.
+    [ "$rate" -gt 0 ] && [ -n "$host" ] || return 0
+    rf=rate/$host
+    while :; do
+        if mkdir "$rf.lock" 2>/dev/null; then
+            now=$(date +%s)
+            n=0
+            if [ -f "$rf" ]; then
+                while read -r t; do
+                    case $t in '' | *[!0-9]*) continue ;; esac
+                    [ $((t + window)) -lt "$now" ] || n=$((n + 1))
+                done <"$rf"
+            fi
+            if [ "$n" -lt "$rate" ]; then
+                printf '%s\n' "$now" >>"$rf"
+                rmdir "$rf.lock"
+                return 0
+            fi
+            rmdir "$rf.lock"
+        fi
+        sleep 1
+    done
+}
+
+throttled_like() {
+    # ssh exit 255 that a new-connection rate limit produces: a refusal or a dead jump-to-target forward
+    # (not a denial, a name, a timeout or a route).
+    grep -Eiq 'permission denied|too many authentication|could not resolve|timed out|no route to host|network is unreachable|host is down' "$1" && return 1
+    grep -Eiq 'connection refused|unknown port 65535|stdio forwarding (request )?failed|connection (closed|reset) by' "$1"
 }
 
 one() {
@@ -453,25 +565,47 @@ one() {
             sleep 0.2
         done
     fi
-    start=$SECONDS
-    rm -f "$d/out/$i.timedout"
-    set -m
-    "${argv[@]}" <"$d/payload/$i" >"$d/out/$i.stdout" 2>"$d/out/$i.stderr" &
-    pid=$!
-    set +m
-    deadline=$((SECONDS + timeout))
-    while kill -0 "$pid" 2>/dev/null; do
-        if [ "$SECONDS" -ge "$deadline" ]; then
-            : >"$d/out/$i.timedout"
-            kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
-            sleep 2
-            kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null
-            break
+    tries=0
+    final=0
+    rm -f "$d/out/$i.throttled"
+    while :; do
+        rate_gate
+        start=$SECONDS
+        rm -f "$d/out/$i.timedout"
+        set -m
+        "${argv[@]}" <"$d/payload/$i" >"$d/out/$i.stdout" 2>"$d/out/$i.stderr" &
+        pid=$!
+        set +m
+        deadline=$((SECONDS + timeout))
+        while kill -0 "$pid" 2>/dev/null; do
+            if [ "$SECONDS" -ge "$deadline" ]; then
+                : >"$d/out/$i.timedout"
+                kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
+                sleep 2
+                kill -KILL -- "-$pid" 2>/dev/null || kill -KILL "$pid" 2>/dev/null
+                break
+            fi
+            sleep 0.2
+        done
+        wait "$pid"
+        rc=$?
+        if [ -n "$host" ] && [ "$rc" -ne 255 ]; then
+            : >"rate/$host.ok"
         fi
-        sleep 0.2
+        if [ -n "$host" ] && [ "$rc" -eq 255 ] && [ -e "rate/$host.ok" ] && [ ! -e "$d/out/$i.timedout" ] &&
+            throttled_like "$d/out/$i.stderr"; then
+            tries=$((tries + 1))
+            if [ "$tries" -le "$retries" ]; then
+                printf 'commands.sh: %s %s throttled by %s (rate limit); retry %s of %s in %s s\n' \
+                    "$i" "$label" "$host" "$tries" "$retries" "$backoff" >&2
+                sleep "$backoff"
+                continue
+            fi
+            final=1
+        fi
+        break
     done
-    wait "$pid"
-    rc=$?
+    [ "$tries" -eq 0 ] || printf '%s %s\n' "$tries" "$final" >"$d/out/$i.throttled"
     printf '%s\n' "$((SECONDS - start))" >"$d/out/$i.secs"
     printf '%s\n' "$rc" >"$d/out/$i.rc.tmp" && mv -f "$d/out/$i.rc.tmp" "$d/out/$i.rc"
     [ -z "$slot" ] || rmdir "$slot"
@@ -489,8 +623,11 @@ if [ -e "$d/out/.complete" ]; then
 fi
 """
 
-_COMMANDS_TAIL = r"""rm -rf "$d/slots"
-mkdir -p "$d/out" "$d/slots" || exit 3
+_COMMANDS_TAIL = r"""rm -rf "$d/slots" rate/*.lock
+mkdir -p "$d/out" "$d/slots" rate || exit 3
+for h in @ACCEPTED@; do
+    : >"rate/$h.ok"
+done
 @GROUPS@
 wait
 : >"$d/out/.complete"
@@ -505,8 +642,12 @@ fi
 
 
 def render_commands(run_dir: Path, round_name: str, stored: List[Dict[str, Any]], limits: Limits,
-                    version: str) -> str:
-    """The bash text of ``commands.sh`` for one recorded round (see the module documentation)."""
+                    version: str, pacing: Optional[Pacing] = None, accepted: Sequence[str] = ()) -> str:
+    """The bash text of ``commands.sh`` for one recorded round (see the module documentation).
+
+    :param pacing: new-connection pacing and throttle retries; ``None`` turns both off.
+    :param accepted: hosts that accepted a session in an earlier round (their refusals may be throttles).
+    """
     cases = []
     groups: Dict[Optional[str], List[str]] = {}
     remote = False
@@ -534,6 +675,16 @@ def render_commands(run_dir: Path, round_name: str, stored: List[Dict[str, Any]]
             .replace("@SELF@", str(Path(run_dir) / "commands.sh")).replace("@RUNDIR@", str(run_dir))
             .replace("@RUNDIR_Q@", shlex.quote(str(run_dir))).replace("@ROUND_Q@", shlex.quote(round_name))
             .replace("@PER_JUMP@", str(limits.per_jump)).replace("@PER_HOST@", str(limits.per_host))
-            .replace("@TOTAL@", str(limits.total)).replace("@CASES@", "\n".join(cases)))
+            .replace("@TOTAL@", str(limits.total)).replace("@CASES@", "\n".join(cases))
+            .replace("@RATE@", str(pacing.rate if pacing else 0))
+            .replace("@WINDOW@", str(int(math.ceil(pacing.window)) if pacing else 0))
+            .replace("@BACKOFF@", _seconds(pacing.backoff) if pacing else "0")
+            .replace("@RETRIES@", str(pacing.retries if pacing else 0)))
     body = _TICKET_CHECK if remote else ""
-    return head + body + _COMMANDS_TAIL.replace("@GROUPS@", "\n".join(lines))
+    hosts = " ".join(shlex.quote(h) for h in accepted if h and "/" not in h) if pacing else ""
+    return head + body + _COMMANDS_TAIL.replace("@ACCEPTED@", hosts).replace("@GROUPS@", "\n".join(lines))
+
+
+def _seconds(value: float) -> str:
+    """A ``sleep`` argument: an integer when whole, else a decimal."""
+    return str(int(value)) if float(value).is_integer() else ("%.3f" % value).rstrip("0").rstrip(".")
