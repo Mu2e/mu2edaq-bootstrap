@@ -1,15 +1,14 @@
 """Aggregation: evaluate targets, group home domains, build the matrix and summary, compare, exit code.
 
-**Home domains** (DESIGN C.1). Every collected target has a filesystem key ``(home server, inode, home path)``:
-the home server is the NFS server for an NFS home (``fs_source`` ``server:/export``, the name resolved through the
-inventory) and the host itself for a local home, so mu2e-mgr-01 (local XFS) and its NFS clients (same file id)
-share one key. Targets with the same account and key form one domain; a target without an inode joins the domain
-of its valid ``home-id`` marker, else stays alone. ``kind`` is ``marker`` when every member carries the same
-valid marker, else ``nfs`` when a member mounts the home over NFS, else ``local`` (``unknown`` without a key).
-The primary is the NFS server when it is a member, else the member with the best-ranked host class, then the
-alphabetically first. ``consistent`` means one installed version, one release id and one marker across members.
-Domain issues: ``I_SHARED_HOME`` on every member of a multi-host domain, ``W_HOME_ID_CONFLICT`` when one valid
-marker appears in two different domains (a copied home).
+**Home domains** (DESIGN C.1; INTERFACES 17.1 OD-9): one implementation for both tools,
+:func:`mu2edaq_bootstrap.domains.build_domains`, fed with what each collected target's status shows (home,
+inode, findmnt source and type, home-id). Keys: a valid home-id marker, unified with
+``fs:<owner>:<inode>:<home basename>`` (the NFS server for an NFS home, else the host); two different valid
+markers are never merged. The primary is the NFS server when it is a member, else the member ranked first in the
+INTERFACES 13 class order, then alphabetically. Report ids stay ``marker:<uuid>``, ``nfs|local:<owner>:<inode>``
+and ``unknown:<target>`` (a target without inode or marker). ``consistent`` means one installed version, one
+release id and one marker across members. Domain issues: ``I_SHARED_HOME`` on every member of a multi-host domain,
+``W_HOME_ID_CONFLICT`` when one valid marker appears in two different domains (a copied home).
 
 **Matrix symbols** per target: ``-`` absent (or ``I_NO_HOME``); not collected: ``~`` jump down, ``N`` denied,
 ``x`` otherwise; collected: ``x`` any error, ``d`` drift, ``u`` update or install pending, ``.`` ok. A cell of the
@@ -26,6 +25,8 @@ import re
 from collections import Counter, OrderedDict
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Set, Tuple
 
+from ..domains import CLASS_RANK as _DOMAIN_CLASS_ORDER
+from ..domains import HomeView, build_domains, marker_key
 from ..versions import parse_vtag
 from . import rules
 from .model import (
@@ -53,11 +54,11 @@ __all__ = [
 ]
 
 #: Primary-host preference by host class (lower is better), DESIGN C.1.
-CLASS_RANK = {"mgr": 0, "mc2": 1, "mc1-gateway": 2, "gateway": 3, "mc1-worker": 4, "mc1-console": 5, "teststand": 6}
+#: Host classes from best to worst primary: the INTERFACES 13 order of the one domain implementation (OD-9).
+CLASS_RANK = {name: index for index, name in enumerate(_DOMAIN_CLASS_ORDER)}
 #: Matrix row of hosts without an inventory group.
 NO_GROUP = "(no group)"
 _VERSION_TOKEN = re.compile(r"[0-9]+(?:\.[0-9]+)+[0-9A-Za-z.+~_-]*")
-_NFS_SOURCE = re.compile(r"^([^/\s:]+):/")
 
 
 def tool_version(first_line: Optional[str]) -> Optional[str]:
@@ -126,97 +127,76 @@ def symbol_of(t: Target) -> str:
 # --------------------------------------------------------------------------------------------------------------
 # domains
 # --------------------------------------------------------------------------------------------------------------
-class _UnionFind(object):
-    def __init__(self) -> None:
-        self.parent: Dict[Any, Any] = {}
-
-    def find(self, item: Any) -> Any:
-        self.parent.setdefault(item, item)
-        root = item
-        while self.parent[root] != root:
-            root = self.parent[root]
-        while self.parent[item] != root:
-            self.parent[item], item = root, self.parent[item]
-        return root
-
-    def union(self, a: Any, b: Any) -> None:
-        ra, rb = self.find(a), self.find(b)
-        if ra != rb:
-            self.parent[rb] = ra
-
-
-def _home_keys(t: Target, resolve_host) -> Tuple[Optional[Tuple[str, int, str]], Optional[str], bool, Optional[str]]:
-    """``(fs_key, valid_marker_uuid, is_nfs, server)`` of a collected target."""
+def _home_view(t: Target, resolve: Any) -> HomeView:
+    """The domains module's view of a collected target, from its status document."""
     s = t.status or {}
     hs = s.get("home_stat") if isinstance(s.get("home_stat"), dict) else {}
     home = s.get("home") if isinstance(s.get("home"), str) else None
     inode = hs.get("inode") if isinstance(hs.get("inode"), int) and not isinstance(hs.get("inode"), bool) else None
-    source = hs.get("fs_source") if isinstance(hs.get("fs_source"), str) else ""
-    fstype = hs.get("fs_type") if isinstance(hs.get("fs_type"), str) else ""
-    match = _NFS_SOURCE.match(source)
-    is_nfs = fstype.startswith("nfs") or bool(match)
-    server = t.host.fqdn
-    if is_nfs and match:
-        name = match.group(1).lower().rstrip(".")
-        server = (resolve_host(name) if resolve_host else None) or name
-    fs_key = (server, inode, home or "") if inode is not None and hs.get("exists") is not False else None
+    if hs.get("exists") is False:
+        inode = None
     hid = s.get("home_id") if isinstance(s.get("home_id"), dict) else {}
-    marker = None
-    if hid.get("present") and hid.get("valid") is True and isinstance(hid.get("uuid"), str):
-        marker = hid["uuid"].lower()
-    return fs_key, marker, is_nfs, server
+    home_id = None
+    if hid.get("present") and isinstance(hid.get("uuid"), str):
+        home_id = {"uuid": hid["uuid"].lower(), "path": hid.get("path") or "",
+                   "inode": "" if hid.get("inode") is None else str(hid.get("inode")),
+                   "host": hid.get("host") or ""}
+    source = hs.get("fs_source") if isinstance(hs.get("fs_source"), str) else None
+    fstype = hs.get("fs_type") if isinstance(hs.get("fs_type"), str) else None
+    return HomeView(host=t.host.fqdn, host_class=t.host.host_class or "", account=t.account, home=home,
+                    inode=inode, fs_source=source, fs_type=fstype, home_id=home_id)
 
 
 def compute_domains(targets: Sequence[Target], resolve_host=None,
                     checks: Iterable[str] = rules.DEFAULT_CHECKS) -> List[Dict[str, Any]]:
     """Group collected targets into home domains; set ``Target.domain``; add the domain issues."""
-    uf = _UnionFind()
-    info: Dict[str, Tuple[Optional[Tuple[str, int, str]], Optional[str], bool, str]] = {}
+    def resolve(name: str) -> str:
+        return ((resolve_host(name) if resolve_host else None) or name).lower().rstrip(".")
+
     members: List[Target] = [t for t in targets if t.status is not None and not t.absent]
-    for t in members:
-        fs_key, marker, is_nfs, server = _home_keys(t, resolve_host)
-        info[t.key] = (fs_key, marker, is_nfs, server)
-        node = ("t", t.key)
-        if fs_key is not None:
-            uf.union(("fs", t.account, fs_key), node)
-        elif marker is not None:
-            uf.union(("marker", t.account, marker), node)
-        else:
-            uf.find(node)
-    groups: "OrderedDict[Any, List[Target]]" = OrderedDict()
+    by_key = {(t.account, t.host.fqdn): t for t in members}
+    views = {t.key: _home_view(t, resolve) for t in members}
+    groups: List[Tuple[Any, List[Target]]] = []
+    placed: Set[str] = set()
+    for dom in build_domains(list(views.values()), resolve):
+        group = [by_key[(dom.account, h)] for h in dom.members if (dom.account, h) in by_key]
+        if group:
+            groups.append((dom, group))
+            placed.update(t.key for t in group)
     for t in sorted(members, key=lambda x: (x.account, x.host.fqdn)):
-        groups.setdefault(uf.find(("t", t.key)), []).append(t)
+        if t.key not in placed:
+            groups.append((None, [t]))
 
     records: List[Dict[str, Any]] = []
     marker_domains: Dict[Tuple[str, str], Set[str]] = {}
     enabled = set(checks)
-    for group in groups.values():
-        keys = [info[t.key] for t in group]
-        markers = {k[1] for k in keys}
-        any_nfs = any(k[2] for k in keys)
-        fs_keys = [k[0] for k in keys if k[0] is not None]
-        server = fs_keys[0][0] if fs_keys else None
-        inode = fs_keys[0][1] if fs_keys else None
-        paths = Counter(k[0][2] for k in keys if k[0] is not None and k[0][2])
+    for dom, group in groups:
+        valid = {t.key: marker_key(views[t.key])[0] for t in group}
+        markers = sorted({m.split(":", 1)[1] for m in valid.values() if m})
+        fs_keys = [k for k in (dom.keys if dom else ()) if k.startswith("fs:")]
+        owner, inode = None, None
+        if fs_keys:
+            _fs, owner, inode_text, _name = fs_keys[0].split(":", 3)
+            inode = int(inode_text)
+        paths = Counter(views[t.key].home for t in group if views[t.key].home and views[t.key].inode is not None)
         home_path = paths.most_common(1)[0][0] if paths else _status_home(group[0])
-        marker = next(iter(markers)) if len(markers) == 1 and None not in markers else None
-        if marker is not None:
-            kind, dom_id = "marker", "marker:%s" % marker
-        elif fs_keys:
-            kind = "nfs" if any_nfs else "local"
-            dom_id = "%s:%s:%s" % (kind, server, inode)
+        if dom is None:
+            kind, dom_id, server = "unknown", "unknown:%s" % group[0].key, None
+        elif dom.kind == "marker":
+            kind, dom_id = "marker", "marker:%s" % markers[0]
+            server = dom.server or owner
         else:
-            kind, dom_id = "unknown", "unknown:%s" % group[0].key
+            kind, server = dom.kind, (dom.server or owner)
+            dom_id = "%s:%s:%s" % (kind, server, inode)
         hosts = sorted({t.host.fqdn for t in group})
-        primary = server if server in hosts else sorted(
-            hosts, key=lambda h: (CLASS_RANK.get(_class_of(group, h), 99), h))[0]
+        primary = (dom.primary if dom is not None else None) or hosts[0]
         versions = sorted({_version_label(t) for t in group})
         releases = {(t.status or {}).get("release_id") for t in group}
         uuids = {_marker_uuid(t) for t in group}
         record = OrderedDict([
-            ("id", dom_id), ("kind", kind), ("server", server if fs_keys else None), ("home_path", home_path),
+            ("id", dom_id), ("kind", kind), ("server", server), ("home_path", home_path),
             ("inode", inode), ("account", group[0].account), ("primary", primary), ("members", hosts),
-            ("home_id", marker), ("versions", versions),
+            ("home_id", markers[0] if len(markers) == 1 else None), ("versions", versions),
             ("consistent", len(versions) <= 1 and len(releases) <= 1 and len(uuids) <= 1),
         ])
         records.append(record)
@@ -226,19 +206,19 @@ def compute_domains(targets: Sequence[Target], resolve_host=None,
                 others = [h for h in hosts if h != t.host.fqdn]
                 t.issues.append(rules.make_issue("I_SHARED_HOME", "home shared with %d other host(s): %s (domain %s)"
                                                  % (len(others), ", ".join(_short(h) for h in others[:4]), dom_id)))
-            uuid = info[t.key][1]
+            uuid = valid[t.key]
             if uuid is not None:
-                marker_domains.setdefault((t.account, uuid), set()).add(dom_id)
+                marker_domains.setdefault((t.account, uuid.split(":", 1)[1]), set()).add(dom_id)
     if "home" in enabled:
         for t in members:
-            uuid = info[t.key][1]
+            uuid = marker_key(views[t.key])[0]
             if uuid is None:
                 continue
-            doms = marker_domains.get((t.account, uuid), set())
+            doms = marker_domains.get((t.account, uuid.split(":", 1)[1]), set())
             if len(doms) > 1 and not any(i.code == "W_HOME_ID_CONFLICT" for i in t.issues):
                 others = sorted(d for d in doms if d != t.domain)
                 t.issues.append(rules.make_issue("W_HOME_ID_CONFLICT", "home-id %s is also used by domain %s"
-                                                 % (uuid[:8], ", ".join(others))))
+                                                 % (uuid.split(":", 1)[1][:8], ", ".join(others))))
     records.sort(key=lambda r: (r["account"], r["id"]))
     return records
 
@@ -246,13 +226,6 @@ def compute_domains(targets: Sequence[Target], resolve_host=None,
 def _status_home(t: Target) -> Optional[str]:
     home = (t.status or {}).get("home")
     return home if isinstance(home, str) else None
-
-
-def _class_of(group: Sequence[Target], fqdn: str) -> Optional[str]:
-    for t in group:
-        if t.host.fqdn == fqdn:
-            return t.host.host_class
-    return None
 
 
 def _marker_uuid(t: Target) -> Optional[str]:
