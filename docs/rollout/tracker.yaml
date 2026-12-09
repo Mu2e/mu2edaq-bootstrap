@@ -92,7 +92,7 @@ phases:
       - "S-09 mgr-01 (root mode, 2026-12-09): 19 accounts collected, 2 absent (mu2epro, mu2ebatch), 0 errors. W_LEGACY_FILES 16 (hand edits to review before install), W_K5LOGIN_MALFORMED 12, W_SSH_PERMS 7 (2 accounts with private keys readable by others), W_SECRET_IN_DOTFILE 2 (mu2eshift, mu2eraw), W_SHARED_VAULT_TOKEN 1 (mu2eshift)."
       - "S-09b representative hosts (2026-12-09): mc1-worker-05 root (21 targets), trk-01, mc1-cr-01, mu2egateway01 login; 0 throttled. mu2edaq04 refused: its ECDSA host key changed (user to verify out of band)."
       - "Facts: MC-1 worker /home is nfs4 from mu2e-mc1-worker-17:/nfshome (one domain, not 18 local homes); mu2egateway01 and mu2e-trk-01 mount mgr-01's /home; mc1-cr-01 local XFS, AlmaLinux 10.3. mu2ecrv and mu2ecr01-06 have no home on MC-1."
-      - "Report defects found: a missing home reported as E_TOOL_BROKEN; openbao probe gives no reason (unreachable from every host but mgr-01). Fixed on fix/report-s09b with an ssh-class-per-domain guard (mu2egateway* -> mc2) and unenterable-home handling."
+      - "Report defects found: a missing home reported as E_TOOL_BROKEN; openbao probe gives no reason (unreachable from every host but mgr-01). Fixed in contract 1.6 (report): I_NO_HOME/E_HOME_MISSING, vault.reason, the ssh class follows the home domain (mu2egateway* -> mc2, captain 2026-12-09), deploy refuses and the report flags a domain over two ssh classes (W_DOMAIN_MIXED_SSH_CLASS, 50 codes), an unenterable home is E_HOME_NOT_OWNED/E_HOME_NOT_WRITABLE."
   - id: P5
     name: Canaries and pause for the user (G3)
     status: pending
@@ -386,7 +386,7 @@ compat:
        kinds: [expert, shifter, batch, hwtest]}
     - {id: mc1-console, label: mc1-console (cr-01..04), os: "AlmaLinux 10.3 (cr-01)", home: "local XFS (cr-01)",
        kinds: [shifter, console]}
-    - {id: gateway, label: gateway (mu2egateway01-03), os: "AlmaLinux 9.9 (01)", home: "NFS client of mgr-01 (01)",
+    - {id: gateway, label: "gateway (mu2egateway01-03: ssh class mc2; mu2edaq-gateway: ssh class gateway)", os: "AlmaLinux 9.9 (01)", home: "NFS client of mgr-01 (01)",
        kinds: [expert, shifter]}
     - {id: mc1-gateway, label: mc1-gateway (g2gateway01-02), os: unknown, home: unknown,
        kinds: [expert, shifter]}

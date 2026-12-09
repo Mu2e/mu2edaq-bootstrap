@@ -20,8 +20,8 @@ Updated 2026-12-09. Host class and account kind (rows) by invocation mode (colum
 | mc1-worker (01-18) / hw/test | AlmaLinux 9.9 (worker-05) | pending | pending | pending | pending | pending | pending | pending | pending | pending |
 | mc1-console (cr-01..04) / shifter | AlmaLinux 10.3 (cr-01) | pending | pending | pending | pending | pending | pending | pending | pending | pending |
 | mc1-console (cr-01..04) / console (VNC) | AlmaLinux 10.3 (cr-01) | pending | pending | pending | pending | pending | pending | pending | pending | pending |
-| gateway (mu2egateway01-03) / expert | AlmaLinux 9.9 (01) | pending | pending | pending | pending | pending | pending | pending | pending | pending |
-| gateway (mu2egateway01-03) / shifter | AlmaLinux 9.9 (01) | pending | pending | pending | pending | pending | pending | pending | pending | pending |
+| gateway (mu2egateway01-03: ssh class mc2; mu2edaq-gateway: ssh class gateway) / expert | AlmaLinux 9.9 (01) | pending | pending | pending | pending | pending | pending | pending | pending | pending |
+| gateway (mu2egateway01-03: ssh class mc2; mu2edaq-gateway: ssh class gateway) / shifter | AlmaLinux 9.9 (01) | pending | pending | pending | pending | pending | pending | pending | pending | pending |
 | mc1-gateway (g2gateway01-02) / expert | unknown | pending | pending | pending | pending | pending | pending | pending | pending | pending |
 | mc1-gateway (g2gateway01-02) / shifter | unknown | pending | pending | pending | pending | pending | pending | pending | pending | pending |
 | teststand (IERC) / expert | unknown | pending | pending | pending | pending | pending | pending | pending | pending | pending |
@@ -39,7 +39,7 @@ Notes:
 | mc2 | mc2 (MC-2 hosts) | EL9 | NFS client of mgr-01 | expert, shifter, subsystem, console (VNC) |
 | mc1-worker | mc1-worker (01-18) | AlmaLinux 9.9 (worker-05) | NFS client of mu2e-mc1-worker-17:/nfshome | expert, shifter, batch, hw/test |
 | mc1-console | mc1-console (cr-01..04) | AlmaLinux 10.3 (cr-01) | local XFS (cr-01) | shifter, console (VNC) |
-| gateway | gateway (mu2egateway01-03) | AlmaLinux 9.9 (01) | NFS client of mgr-01 (01) | expert, shifter |
+| gateway | gateway (mu2egateway01-03: ssh class mc2; mu2edaq-gateway: ssh class gateway) | AlmaLinux 9.9 (01) | NFS client of mgr-01 (01) | expert, shifter |
 | mc1-gateway | mc1-gateway (g2gateway01-02) | unknown | unknown | expert, shifter |
 | teststand | teststand (IERC) | unknown | unknown | expert, hw/test |
 
