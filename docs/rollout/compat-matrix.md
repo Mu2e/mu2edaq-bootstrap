@@ -14,14 +14,14 @@ Updated 2026-12-09. Host class and account kind (rows) by invocation mode (colum
 | mc2 (MC-2 hosts) / shifter | EL9 | pending | pending | pending | pending | pending | pending | pending | pending | pending |
 | mc2 (MC-2 hosts) / subsystem | EL9 | pending | pending | pending | pending | pending | pending | pending | pending | pending |
 | mc2 (MC-2 hosts) / console (VNC) | EL9 | pending | pending | pending | pending | pending | pending | pending | pending | pending |
-| mc1-worker (01-18) / expert | AlmaLinux 9.8 / 10 | pending | pending | pending | pending | pending | pending | pending | pending | pending |
-| mc1-worker (01-18) / shifter | AlmaLinux 9.8 / 10 | pending | pending | pending | pending | pending | pending | pending | pending | pending |
-| mc1-worker (01-18) / batch | AlmaLinux 9.8 / 10 | pending | pending | pending | pending | pending | pending | pending | pending | pending |
-| mc1-worker (01-18) / hw/test | AlmaLinux 9.8 / 10 | pending | pending | pending | pending | pending | pending | pending | pending | pending |
-| mc1-console (cr-01..04) / shifter | AlmaLinux 10.2 | pending | pending | pending | pending | pending | pending | pending | pending | pending |
-| mc1-console (cr-01..04) / console (VNC) | AlmaLinux 10.2 | pending | pending | pending | pending | pending | pending | pending | pending | pending |
-| gateway (mu2egateway01-03) / expert | unknown | pending | pending | pending | pending | pending | pending | pending | pending | pending |
-| gateway (mu2egateway01-03) / shifter | unknown | pending | pending | pending | pending | pending | pending | pending | pending | pending |
+| mc1-worker (01-18) / expert | AlmaLinux 9.9 (worker-05) | pending | pending | pending | pending | pending | pending | pending | pending | pending |
+| mc1-worker (01-18) / shifter | AlmaLinux 9.9 (worker-05) | pending | pending | pending | pending | pending | pending | pending | pending | pending |
+| mc1-worker (01-18) / batch | AlmaLinux 9.9 (worker-05) | pending | pending | pending | pending | pending | pending | pending | pending | pending |
+| mc1-worker (01-18) / hw/test | AlmaLinux 9.9 (worker-05) | pending | pending | pending | pending | pending | pending | pending | pending | pending |
+| mc1-console (cr-01..04) / shifter | AlmaLinux 10.3 (cr-01) | pending | pending | pending | pending | pending | pending | pending | pending | pending |
+| mc1-console (cr-01..04) / console (VNC) | AlmaLinux 10.3 (cr-01) | pending | pending | pending | pending | pending | pending | pending | pending | pending |
+| gateway (mu2egateway01-03) / expert | AlmaLinux 9.9 (01) | pending | pending | pending | pending | pending | pending | pending | pending | pending |
+| gateway (mu2egateway01-03) / shifter | AlmaLinux 9.9 (01) | pending | pending | pending | pending | pending | pending | pending | pending | pending |
 | mc1-gateway (g2gateway01-02) / expert | unknown | pending | pending | pending | pending | pending | pending | pending | pending | pending |
 | mc1-gateway (g2gateway01-02) / shifter | unknown | pending | pending | pending | pending | pending | pending | pending | pending | pending |
 | teststand (IERC) / expert | unknown | pending | pending | pending | pending | pending | pending | pending | pending | pending |
@@ -37,9 +37,9 @@ Notes:
 |---|---|---|---|---|
 | mgr | mgr (mu2e-mgr-01) | AlmaLinux 9.9 | local XFS, NFS server for MC-2 | expert, shifter, subsystem, console (VNC) |
 | mc2 | mc2 (MC-2 hosts) | EL9 | NFS client of mgr-01 | expert, shifter, subsystem, console (VNC) |
-| mc1-worker | mc1-worker (01-18) | AlmaLinux 9.8 / 10 | local LVM | expert, shifter, batch, hw/test |
-| mc1-console | mc1-console (cr-01..04) | AlmaLinux 10.2 | local | shifter, console (VNC) |
-| gateway | gateway (mu2egateway01-03) | unknown | unknown | expert, shifter |
+| mc1-worker | mc1-worker (01-18) | AlmaLinux 9.9 (worker-05) | NFS client of mu2e-mc1-worker-17:/nfshome | expert, shifter, batch, hw/test |
+| mc1-console | mc1-console (cr-01..04) | AlmaLinux 10.3 (cr-01) | local XFS (cr-01) | shifter, console (VNC) |
+| gateway | gateway (mu2egateway01-03) | AlmaLinux 9.9 (01) | NFS client of mgr-01 (01) | expert, shifter |
 | mc1-gateway | mc1-gateway (g2gateway01-02) | unknown | unknown | expert, shifter |
 | teststand | teststand (IERC) | unknown | unknown | expert, hw/test |
 
@@ -59,8 +59,8 @@ Notes:
 | Hosts | OS | bash | tcsh | git | gh | bao | python3 | ssh-selector | uv | Notes | Source |
 |---|---|---|---|---|---|---|---|---|---|---|---|
 | mu2e-mgr-01 | AlmaLinux 9.9 | 5.1 | absent | 2.52.1 | 2.104.0 | present | 3.9.25 | present (~/.local/bin) | present (~/.local/bin) | openbao server 2.6.6 (cluster mu2e-vault, raft, HA active); csh and zsh also absent; github.com reachable. | live survey 2026-12-08 |
-| MC-2 NFS clients | EL9 (not surveyed) | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | Share mgr-01's /home over NFS, so ~/.local/bin tools follow mgr-01. | not surveyed |
-| MC-1 workers 01-18 | AlmaLinux 9.8 / 10 | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | Local LVM homes, some root-owned; ingress only through g2gateway01. | live survey 2026-12-08 (OS only) |
-| MC-1 consoles cr-01..04 | AlmaLinux 10.2 | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | EL10 reference bash is 5.2 (INTERFACES section 0); not yet confirmed on the hosts. | DESIGN C.4 host class list |
-| gateways (mu2egateway01-03, g2gateway01-02) | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | Filled in by the G1 baseline report (S-09). | not surveyed |
+| MC-2 NFS clients | AlmaLinux 9.9 (mu2e-trk-01) | 5.1 | absent | 2.52.1 | absent | absent | 3.9.25 | absent from PATH | unknown | Share mgr-01's /home over NFS, so ~/.local/bin tools follow mgr-01. openbao on mgr-01:8200 unreachable from trk-01. | baseline report S-09b 2026-12-09 (trk-01) |
+| MC-1 workers 01-18 | AlmaLinux 9.9 (worker-05) | 5.1 | absent | 2.52.1 | absent | absent | 3.9.25 | absent | unknown | /home is nfs4 from mu2e-mc1-worker-17:/nfshome (was local LVM in Oct 2026); ingress only through g2gateway01; github.com reachable; openbao unreachable. | baseline report S-09b 2026-12-09 (worker-05, root mode) |
+| MC-1 consoles cr-01..04 | AlmaLinux 10.3 (cr-01) | present | absent | 2.52.1 | absent | absent | 3.12.16 | 1.0.1 | unknown | Local XFS /home; gpg 2.4.5, curl 8.12.1, coreutils 9.5; openbao unreachable. | baseline report S-09b 2026-12-09 (cr-01) |
+| gateways (mu2egateway01-03, g2gateway01-02) | AlmaLinux 9.9 (mu2egateway01) | 5.1 | absent | 2.52.1 | absent | absent | 3.9.25 | absent | unknown | mu2egateway01 mounts mgr-01's /home (same domain as MC-2); g2gateway01-02 not yet surveyed. | baseline report S-09b 2026-12-09 (mu2egateway01) |
 | IERC test stands | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | Filled in by the G1 baseline report (S-09). | not surveyed |

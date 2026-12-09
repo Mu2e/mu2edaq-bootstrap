@@ -82,10 +82,17 @@ phases:
     details:
       - "Release preparation on release/0.9.0-prep (from main 063f64a): docs and DESIGN synced with the review fixes (RFIX 4), BS-001..BS-005 (releases ship the man pages, contract 1.5), VERSION 0.9.0."
       - "Still to do for G0: CI green on GitHub (no push from the preparation branch), then the signed tag v0.9.0 by the release manager (docs/OPERATIONS.md 4.1)."
+      - "2026-12-09: preparation merged to main (419df89). First live report throttled by mgr-01 (16 targets refused): connection pacing, throttled retries and root-first access (contract 1.6, main 0269417)."
+      - "2026-12-09: CI on 419df89 and 10ce3fb failed in the container suites with a lock livelock (test_lock_concurrent_*: contenders retrying in step all withdrew from a fresh ownerless lock directory). Fixed in contract 1.6 (lock), main b4b2dad: 2600 stress rounds in alma9/alma10 and 1000 on macOS with 0 failures; full suites alma9 3737, alma10 3737, macOS 3701 passed, 0 failed."
   - id: P4
     name: Live checks (G1 baseline, G2 sandbox)
-    status: pending
+    status: in-progress
     summary: Read-only fleet baseline report (S-09, S-10), then sandbox installs (--home tmp) on every host class (S-01..S-08).
+    details:
+      - "S-09 mgr-01 (root mode, 2026-12-09): 19 accounts collected, 2 absent (mu2epro, mu2ebatch), 0 errors. W_LEGACY_FILES 16 (hand edits to review before install), W_K5LOGIN_MALFORMED 12, W_SSH_PERMS 7 (2 accounts with private keys readable by others), W_SECRET_IN_DOTFILE 2 (mu2eshift, mu2eraw), W_SHARED_VAULT_TOKEN 1 (mu2eshift)."
+      - "S-09b representative hosts (2026-12-09): mc1-worker-05 root (21 targets), trk-01, mc1-cr-01, mu2egateway01 login; 0 throttled. mu2edaq04 refused: its ECDSA host key changed (user to verify out of band)."
+      - "Facts: MC-1 worker /home is nfs4 from mu2e-mc1-worker-17:/nfshome (one domain, not 18 local homes); mu2egateway01 and mu2e-trk-01 mount mgr-01's /home; mc1-cr-01 local XFS, AlmaLinux 10.3. mu2ecrv and mu2ecr01-06 have no home on MC-1."
+      - "Report defects found: a missing home reported as E_TOOL_BROKEN; openbao probe gives no reason (unreachable from every host but mgr-01). Fixed on fix/report-s09b with an ssh-class-per-domain guard (mu2egateway* -> mc2) and unenterable-home handling."
   - id: P5
     name: Canaries and pause for the user (G3)
     status: pending
@@ -103,7 +110,7 @@ gates:
       CI green (H-01..H-23); shellcheck and mandoc clean; runtime contract tests pass. Then the signed tag v0.9.0.
   - id: G1
     phase: P4
-    status: pending
+    status: in-progress
     criteria: >-
       Baseline report (S-09) reviewed: domain map, root-needed targets, blockers (root-owned homes via Ansible
       fix_home_ownership), automation that commits as a group account, legacy hand edits listed for adoption.
@@ -339,7 +346,7 @@ tests:
       - {id: S-06, covers: mu2edaq04 (test stand), status: pending}
       - {id: S-07, covers: g2gateway01, status: pending}
       - {id: S-08, covers: bundle transport, status: pending}
-      - {id: S-09, covers: baseline report across the whole fleet, status: pending}
+      - {id: S-09, covers: baseline report across the whole fleet, status: partial}
       - {id: S-10, covers: deploy --dry-run across the whole fleet, status: pending}
   - group: C
     name: Canaries
@@ -375,11 +382,11 @@ compat:
        kinds: [expert, shifter, subsystem, console]}
     - {id: mc2, label: mc2 (MC-2 hosts), os: "EL9", home: NFS client of mgr-01,
        kinds: [expert, shifter, subsystem, console]}
-    - {id: mc1-worker, label: mc1-worker (01-18), os: "AlmaLinux 9.8 / 10", home: local LVM,
+    - {id: mc1-worker, label: mc1-worker (01-18), os: "AlmaLinux 9.9 (worker-05)", home: "NFS client of mu2e-mc1-worker-17:/nfshome",
        kinds: [expert, shifter, batch, hwtest]}
-    - {id: mc1-console, label: mc1-console (cr-01..04), os: "AlmaLinux 10.2", home: local,
+    - {id: mc1-console, label: mc1-console (cr-01..04), os: "AlmaLinux 10.3 (cr-01)", home: "local XFS (cr-01)",
        kinds: [shifter, console]}
-    - {id: gateway, label: gateway (mu2egateway01-03), os: unknown, home: unknown,
+    - {id: gateway, label: gateway (mu2egateway01-03), os: "AlmaLinux 9.9 (01)", home: "NFS client of mgr-01 (01)",
        kinds: [expert, shifter]}
     - {id: mc1-gateway, label: mc1-gateway (g2gateway01-02), os: unknown, home: unknown,
        kinds: [expert, shifter]}
@@ -417,29 +424,29 @@ os_tools:
                ssh-selector: "present (~/.local/bin)", uv: "present (~/.local/bin)"}
       notes: "openbao server 2.6.6 (cluster mu2e-vault, raft, HA active); csh and zsh also absent; github.com reachable."
     - host: MC-2 NFS clients
-      os: "EL9 (not surveyed)"
-      source: not surveyed
-      values: {bash: unknown, tcsh: unknown, git: unknown, gh: unknown, bao: unknown, python3: unknown,
-               ssh-selector: unknown, uv: unknown}
-      notes: "Share mgr-01's /home over NFS, so ~/.local/bin tools follow mgr-01."
+      os: "AlmaLinux 9.9 (mu2e-trk-01)"
+      source: baseline report S-09b 2026-12-09 (trk-01)
+      values: {bash: "5.1", tcsh: absent, git: "2.52.1", gh: absent, bao: absent, python3: "3.9.25",
+               ssh-selector: "absent from PATH", uv: unknown}
+      notes: "Share mgr-01's /home over NFS, so ~/.local/bin tools follow mgr-01. openbao on mgr-01:8200 unreachable from trk-01."
     - host: MC-1 workers 01-18
-      os: "AlmaLinux 9.8 / 10"
-      source: live survey 2026-12-08 (OS only)
-      values: {bash: unknown, tcsh: unknown, git: unknown, gh: unknown, bao: unknown, python3: unknown,
-               ssh-selector: unknown, uv: unknown}
-      notes: "Local LVM homes, some root-owned; ingress only through g2gateway01."
+      os: "AlmaLinux 9.9 (worker-05)"
+      source: baseline report S-09b 2026-12-09 (worker-05, root mode)
+      values: {bash: "5.1", tcsh: absent, git: "2.52.1", gh: absent, bao: absent, python3: "3.9.25",
+               ssh-selector: absent, uv: unknown}
+      notes: "/home is nfs4 from mu2e-mc1-worker-17:/nfshome (was local LVM in Oct 2026); ingress only through g2gateway01; github.com reachable; openbao unreachable."
     - host: MC-1 consoles cr-01..04
-      os: "AlmaLinux 10.2"
-      source: DESIGN C.4 host class list
-      values: {bash: unknown, tcsh: unknown, git: unknown, gh: unknown, bao: unknown, python3: unknown,
-               ssh-selector: unknown, uv: unknown}
-      notes: "EL10 reference bash is 5.2 (INTERFACES section 0); not yet confirmed on the hosts."
+      os: "AlmaLinux 10.3 (cr-01)"
+      source: baseline report S-09b 2026-12-09 (cr-01)
+      values: {bash: present, tcsh: absent, git: "2.52.1", gh: absent, bao: absent, python3: "3.12.16",
+               ssh-selector: "1.0.1", uv: unknown}
+      notes: "Local XFS /home; gpg 2.4.5, curl 8.12.1, coreutils 9.5; openbao unreachable."
     - host: gateways (mu2egateway01-03, g2gateway01-02)
-      os: unknown
-      source: not surveyed
-      values: {bash: unknown, tcsh: unknown, git: unknown, gh: unknown, bao: unknown, python3: unknown,
-               ssh-selector: unknown, uv: unknown}
-      notes: "Filled in by the G1 baseline report (S-09)."
+      os: "AlmaLinux 9.9 (mu2egateway01)"
+      source: baseline report S-09b 2026-12-09 (mu2egateway01)
+      values: {bash: "5.1", tcsh: absent, git: "2.52.1", gh: absent, bao: absent, python3: "3.9.25",
+               ssh-selector: absent, uv: unknown}
+      notes: "mu2egateway01 mounts mgr-01's /home (same domain as MC-2); g2gateway01-02 not yet surveyed."
     - host: IERC test stands
       os: unknown
       source: not surveyed
@@ -480,6 +487,7 @@ ledger:
     commits:
       - {sha: "d50cfad", date: "2026-12-08", phase: P0, subject: Bump 18 submodule pointers to their upstream heads}
       - {sha: "5311a9b", date: "2026-12-08", phase: P1, subject: Register mu2edaq-bootstrap as a submodule}
+      - {sha: "9af9ca1", date: "2026-12-09", phase: P2, subject: "Bump mu2edaq-bootstrap: review fixes, docs, man pages (after b3b936b, 8a5db56, b646089, f4b24dd, 62ea12b)"}
   - repo: mu2edaq-bootstrap
     commits:
       - {sha: "5721399", date: "2026-12-08", phase: P1, subject: "Scaffold: requirements, design, interface contract, initial config"}
@@ -493,6 +501,10 @@ ledger:
       - {sha: "a1c4f9e", date: "2026-12-09", phase: P2, subject: "Phase 3a: X end-to-end integration merged (27 defects, OD-1/2/7/10/11/13)"}
       - {sha: "4878107", date: "2026-12-09", phase: P2, subject: "Phase 3b: R-FIX review fixes merged (31 findings, OD-3/4/9/14, contract 1.4)"}
       - {sha: "063f64a", date: "2026-12-09", phase: P2, subject: "Phase 3: F docs, man pages, CMake and bootstrap.sh merged"}
+      - {sha: "419df89", date: "2026-12-09", phase: P3, subject: "v0.9.0 preparation merged: man pages in releases (contract 1.5), BS-001..BS-005, VERSION 0.9.0"}
+      - {sha: "0269417", date: "2026-12-09", phase: P4, subject: "Connection pacing, throttled retries, root first on mgr and mc1-worker (contract 1.6)"}
+      - {sha: "10ce3fb", date: "2026-12-09", phase: P4, subject: "INTERFACES 17.1: OD-8 decided by the user (automation sets GIT_* itself)"}
+      - {sha: "b4b2dad", date: "2026-12-09", phase: P3, subject: "Lock races fixed (contract 1.6 (lock)): no pile-on into a fresh lock directory; stress harness"}
   - repo: mu2edaq-shifter-tools
     commits:
       - {sha: "e83d612", date: "2026-12-08", phase: P2, subject: "1.2.0: install-commands.sh, keyed ~/.mu2edaq/env writes (tag t01.02.00)"}
@@ -516,7 +528,7 @@ risks:
     owner: A1/A2 (runtime), A4 (smoke test), captain (canaries)
     status: open
   - id: R2
-    risk: One install on mgr-01 reaches every MC-2 host (shared NFS home).
+    risk: "One install on mgr-01 reaches every MC-2 host and mu2egateway01 (shared NFS home); since 2026-12 one install on MC-1 reaches every worker mounting mu2e-mc1-worker-17:/nfshome."
     mitigation: Per-account canary; shift accounts last, outside data taking.
     owner: captain (wave plan), user (scheduling)
     status: open
@@ -546,9 +558,14 @@ risks:
     owner: C
     status: open
   - id: R8
-    risk: Root-owned homes on some MC-1 workers block a login-mode install.
+    risk: "Root-owned homes on some MC-1 workers block a login-mode install (Oct 2026 survey; MC-1 homes are NFS now, recheck at S-09)."
     mitigation: Root fallback path (H-11, S-03r); Ansible fix_home_ownership listed as a G1 blocker.
     owner: C, captain (G1)
+    status: open
+  - id: R10
+    risk: "openbao on mu2e-mgr-01:8200 answers only on mgr-01 itself: unreachable from trk-01, mu2egateway01, mc1-worker-05 and mc1-cr-01 (S-09b)."
+    mitigation: "VAULT_LOGIN/VAULT_SECRETS stay off; the report now records the reason (dns/refused/timeout/tls); then open 8200/tcp to the DAQ subnets or fix CA trust before U1 matters."
+    owner: captain (diagnosis), user (firewall)
     status: open
   - id: R9
     risk: "Legacy hand edits (plaintext LITELLM_API_KEY in ~mu2eshift/.profile, crv-cmd alias on mu2e-dcs-01) are lost or leaked on replacement."
@@ -564,6 +581,10 @@ needs_user:
   - {id: U3, status: pending, item: Canary go/no-go after running the DESIGN C.6 checklist., when: P5 pause (G3)}
   - {id: U4, status: pending, item: "Schedule wave 4 (mu2edaq, mu2eshift, mu2ecr01-06) outside data taking.", when: before F-W4}
   - {id: U6, status: pending, item: "After U1 and U2: approve merging mu2edaq-kerberos v1.3.0 to main and tagging it (power-recovery's ticket minting then uses mgr-01).", when: after U2}
+  - {id: U7, status: pending, item: "Verify mu2edaq04's new ECDSA host key (SHA256:rhNLTjC19stI/5IQXl1eXU4oHSg5buiO22SdAp+kmCE) out of band, then ssh-keygen -R mu2edaq04.fnal.gov and rerun its baseline.", when: before S-08 (teststand sandbox)}
+  - {id: U8, status: pending, item: "chmod 600 the private keys readable by others in 2 accounts on mgr-01 (W_SSH_PERMS in S-09); keys are diagnosed only, never written.", when: before G3}
+  - {id: U9, status: pending, item: "Rotate the secrets found in mu2eshift and mu2eraw login files after the install moves them to secrets.env.", when: after their wave}
+  - {id: U10, status: pending, item: "Open 8200/tcp on mu2e-mgr-01 to the DAQ hosts (or fix CA trust) once the report names the reason openbao is unreachable.", when: before U1 is useful}
   - {id: U5, status: pending, item: "Confirm or change D22 (Kerberos purge/kinit defaults) and D23 (tty-bound identity and Vault token).", when: P5 pause (G3)}
 
 deviations:
