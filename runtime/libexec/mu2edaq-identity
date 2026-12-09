@@ -129,7 +129,7 @@ _i_err() {
 
 _i_uid() {
   [ -n "${_i_uidv:-}" ] && return 0
-  _i_uidv=$(df_timeout "$df_krb_to" id -u </dev/null 2>/dev/null 3>&-) || _i_uidv=
+  _i_uidv=$(id -u </dev/null 2>/dev/null 3>&-) || _i_uidv= # geteuid(): cannot block
   case $_i_uidv in
     '' | *[!0-9]*)
       _i_uidv=

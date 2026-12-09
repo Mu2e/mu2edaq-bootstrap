@@ -64,3 +64,20 @@ def test_a_cache_that_did_not_answer_klist_is_not_destroyed(tmp_path):
     assert rc == 0, err
     assert not h.calls(log, "kdestroy"), h.calls(log)
     assert "did not answer klist" in err and secs < 6
+
+
+def test_nested_shell_and_shared_nonlogin_paths_skip_id_un(tmp_path):
+    rt, env, log = _setup(tmp_path, KRB5CCNAME=h.OURS, MU2EDAQ_KRB_TTY=h.TTY)
+    rc, code, err, _ = _session(rt, env)
+    assert rc == 0 and code == "", (code, err)
+    assert [c["argv"] for c in h.calls(log, "id")] == [["-u"]], "only the uid of a nested shell"
+    Path(log).write_text("")
+    rt, env, log = _setup(tmp_path)
+    rc, code, err, _ = _session(rt, env)
+    assert rc == 0 and "export KRB5CCNAME=" in code
+    assert ["-un"] not in [c["argv"] for c in h.calls(log, "id")], "no group kinit, no account name"
+    # A login shell kinits the group keytab of the account: id -un is asked then.
+    Path(log).write_text("")
+    rc, code, err, _ = _session(rt, env, "--login")
+    assert ["-un"] in [c["argv"] for c in h.calls(log, "id")]
+    assert h.calls(log, "kinit"), err

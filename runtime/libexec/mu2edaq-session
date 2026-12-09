@@ -173,6 +173,9 @@ _s_group_kinit() {
     df_emit_note "no group ticket: kinit is not installed; the private cache is empty"
     return 1
   fi
+  # The account name (an NSS lookup, bounded) is needed only here, for the keytab.
+  _s_acct=$(df_timeout "$df_krb_to" id -un </dev/null 2>/dev/null 3>&-) || _s_acct=
+  df_valid_name "$_s_acct" || _s_acct=${USER:-${LOGNAME:-}}
   if ! _df_keytab_resolve "$_s_acct"; then
     df_emit_note "no group ticket: $_df_kt_why; the private cache is empty"
     return 1
@@ -197,15 +200,14 @@ _s_main() {
   [ "${MU2EDAQ_DOTFILES_KRB:-on}" = off ] && return 0
   command -v klist >/dev/null 2>&1 || return 0
 
-  _s_uid=$(df_timeout "$df_krb_to" id -u </dev/null 2>/dev/null 3>&-) || _s_uid=
+  # id -u is geteuid(): no NSS lookup, it cannot block, so it needs no df_timeout.
+  _s_uid=$(id -u </dev/null 2>/dev/null 3>&-) || _s_uid=
   case $_s_uid in
     '' | *[!0-9]*)
       df_emit_note "cannot determine the uid: Kerberos left unchanged"
       return 0
       ;;
   esac
-  _s_acct=$(df_timeout "$df_krb_to" id -un </dev/null 2>/dev/null 3>&-) || _s_acct=
-  df_valid_name "$_s_acct" || _s_acct=${USER:-${LOGNAME:-}}
   _s_cc=${KRB5CCNAME:-}
   _s_cls=$(df_cc_class "$_s_cc" "$_s_uid")
 
