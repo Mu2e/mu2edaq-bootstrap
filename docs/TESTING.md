@@ -69,6 +69,22 @@ the live accounts do, so `70-secrets` runs in every fresh interactive shell; `--
 reports the median of `--runs N` (default 15) per invocation, added over a home whose only login file is a
 `.bashrc` sourcing `/etc/bashrc`; run it inside the test images for target-platform figures.
 
+The lock protocol (INTERFACES §9.5, contract 1.6 (lock)) has its own stress harness,
+`tests/fixtures/A0/lock_stress.py`: rounds of N contenders (default 6) on one state directory, by default after
+planting a stale lock, each taking `install.lock`, holding an exclusive critical section and releasing it; a round
+fails on `FAIL <status>`, `VIOLATION`, `RELFAIL` or anything left behind. `--noise MS` sleeps 0..MS ms before every
+protocol step through the test hook `_df_lock_hook`, `--shim-noise MS` around mkdir/mv/rm/rmdir through PATH shims
+(any library, also an old one given with `--lib`), `--kill P` kills a contender in a fraction P of the rounds. The
+regression tests of the 1.6 (lock) fixes are `tests/shell/test_R_lock_race.py` (`LOCK_LIB=<file>` runs them
+against another library, e.g. the 1.5 one, where they fail).
+
+```sh
+python3 tests/fixtures/A0/lock_stress.py --rounds 300 --noise 20 --parallel 4      # dash and bash found here
+git show 419df89:runtime/lib/common.sh > /tmp/common-1.5.sh
+python3 tests/fixtures/A0/lock_stress.py --lib /tmp/common-1.5.sh --shim-noise 20 --rounds 300
+LOCK_LIB=/tmp/common-1.5.sh venv/bin/pytest tests/shell/test_R_lock_race.py -m "not slow"   # fails: 1.5
+```
+
 Typical durations (stream R-FIX, 2026-12-09): macOS whole suite about 48 min on a loaded host; each container suite
 about 16 min. Skips are platform facts and name their reason (`-rs`): bash 3.2 on macOS (`needs_bash5`, `--posix -i`
 reading `~/.bashrc`), no `/proc` or `timeout(1)` on macOS, EL's `/etc/profile` stopping `dash -l` before

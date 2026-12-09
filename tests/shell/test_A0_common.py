@@ -12,6 +12,7 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -192,8 +193,9 @@ df_lock_acquire install 0; echo "acq=$?"; ls "$L"
 @lock_shells
 def test_lock_without_owner_file_is_aged_by_mtime(tmp_path, shell):
     """df_lock_state ages an ownerless lock directory by its mtime (what the TAIL and status
-    show); df_lock_acquire claims it at once (contract 1.4, review installer-trust-7: a lost
-    mkdir reply left one that blocked every host for 30 minutes)."""
+    show): held while younger than DF_LOCK_GRACE, stale after; df_lock_acquire claims an old
+    one at once (contract 1.4, review installer-trust-7: a lost mkdir reply left one that blocked
+    every host for 30 minutes; the grace is 1.6 (lock))."""
     home, env = _env(tmp_path)
     d = home / ".mu2edaq" / "state" / "install.lock"
     d.mkdir(parents=True)
@@ -210,8 +212,9 @@ def test_lock_without_owner_file_is_aged_by_mtime(tmp_path, shell):
 @lock_shells
 def test_lock_lost_mkdir_reply_is_claimed(tmp_path, shell):
     """The NFS server made the directory but the reply was lost; the retransmission got EEXIST
-    (a mkdir that creates the directory and then fails stands in for it)."""
-    home, env = _env(tmp_path)
+    (a mkdir that creates the directory and then fails stands in for it). The directory is
+    ours once it has been ownerless for DF_LOCK_GRACE seconds, also with WAIT 0 (1.6 (lock))."""
+    home, env = _env(tmp_path, {"DF_LOCK_GRACE": "1"})
     fake = tmp_path / "fakebin"
     fake.mkdir()
     (fake / "mkdir").write_text('#!/bin/sh\nfor a do last=$a; done\ncase $last in\n'
@@ -263,10 +266,21 @@ echo DONE
 
 
 def _run_contenders(shell, env, n, rounds, timeout=120):
+    """Run n contenders; each is reaped as soon as it exits (one thread each), so a contender
+    that has finished is dead to kill -0 and not a zombie that still looks alive."""
     script = CRITICAL % {"common": h.sq(COMMON), "rounds": rounds}
     procs = [subprocess.Popen(list(shell[1]) + ["-c", script], env=env, stdout=subprocess.PIPE,
                               stderr=subprocess.PIPE, text=True) for _ in range(n)]
-    outs = [p.communicate(timeout=timeout) for p in procs]
+    outs = [None] * n
+
+    def reap(i):
+        outs[i] = procs[i].communicate(timeout=timeout)
+
+    threads = [threading.Thread(target=reap, args=(i,)) for i in range(n)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
     return [(p.returncode, o, e) for p, (o, e) in zip(procs, outs)]
 
 
@@ -276,23 +290,26 @@ def test_lock_concurrent_acquisition_is_mutually_exclusive(tmp_path, shell):
     home, env = _env(tmp_path)
     env["CRIT"] = str(tmp_path / "critical-section")
     results = _run_contenders(shell, env, n=6, rounds=3)
-    for rc, out, err in results:
-        assert (rc, out, err) == (0, "DONE\n", "")
-    assert not (home / ".mu2edaq" / "state" / "install.lock").exists()
+    assert results == [(0, "DONE\n", "")] * 6, results
+    assert sorted(p.name for p in (home / ".mu2edaq" / "state").iterdir()) == []
 
 
 @pytest.mark.slow
 @lock_shells
 def test_lock_concurrent_break_of_one_stale_lock(tmp_path, shell, short_host):
     """Many processes find the same stale lock at once: each may break it, exactly one may
-    hold it at any time, and nobody may remove a lock that another process has just taken."""
+    hold it at any time, nobody may remove a lock that another process has just taken, and
+    nothing is left behind. (Under 1.5 all contenders could also claim the fresh directory of
+    the mkdir winner and all withdraw, round after round: CI run 48350991281, see
+    test_R_lock_race.py.)"""
     home, env = _env(tmp_path)
     env["CRIT"] = str(tmp_path / "critical-section")
+    state = home / ".mu2edaq" / "state"
     for attempt in range(2):
-        _owner(home / ".mu2edaq" / "state", "install", short_host, _dead_pid(), int(time.time()))
+        _owner(state, "install", short_host, _dead_pid(), int(time.time()))
         results = _run_contenders(shell, env, n=6, rounds=1)
-        for rc, out, err in results:
-            assert (rc, out, err) == (0, "DONE\n", ""), attempt
+        assert results == [(0, "DONE\n", "")] * 6, (attempt, results)
+        assert sorted(p.name for p in state.iterdir()) == [], attempt
 
 
 @lock_shells
