@@ -1702,7 +1702,7 @@ The owner of the remaining work is shown in brackets.
 | OD-5 | Default: a dev install counts as v0.0.0 | none |
 | OD-6 | Default: GnuPG dotlocks stay on | none |
 | OD-7 | Default: `installed-v1.json` allows `commit: null` for `dev-*` releases | [X] |
-| OD-8 | **User decision at gate G1**: how automation that commits as a group account satisfies `useConfigOnly` | — |
+| OD-8 | **User decision (2026-12-09):** automation that commits as a group account sets `GIT_AUTHOR_*`/`GIT_COMMITTER_*` itself; an automation-only account may put a `[user]` block in `~/.gitconfig.local`. Before install, the G1 baseline lists crontabs that run git so they can be checked | [captain, G1] |
 | OD-9 | Default: one home-domain implementation, deploy's `build_domains`, using the section 13 class order | done in 1.4 for the report (R-FIX); D-6 (a)/(b) open |
 | OD-10 | Default: `report_checks` and `report_fail_on` join `FLEET_DEFAULTS` | [X] |
 | OD-11 | Default: the report adopts A4's issue conditions | [X] |
