@@ -6,7 +6,9 @@
 #   eval "$(~/.mu2edaq/current/libexec/mu2edaq-session --sh [--login])"     sh, bash
 #   eval "`~/.mu2edaq/current/libexec/mu2edaq-session --csh [--login]`"     csh, tcsh
 #
-# Run once per interactive shell by fragment 20-session. stdout carries nothing but eval-able
+# Run once per interactive shell by fragment 20-session, with --login in login shells: bash's
+# "shopt -q login_shell", the sh driver's _mu2edaq_login=1 (set by ~/.profile; $0 misses sh -l),
+# csh's $?loginsh (INTERFACES 4 and 7; decision OD-14). stdout carries nothing but eval-able
 # code, and all of it is printed at the very end: a helper that dies half-way changes nothing.
 # Every message goes to stderr. HUP, INT, QUIT and TSTP are ignored; every external command is
 # bounded by df_timeout and reads /dev/null, so nothing ever prompts. The helper never writes
@@ -56,7 +58,9 @@ _s_usage() {
     "(mu2edaq-bootstrap). Prints only eval-able code on stdout:" \
     "  sh/bash:  eval \"\$(~/.mu2edaq/current/libexec/$_s_prog --sh [--login])\"" \
     "  csh/tcsh: eval \"\`~/.mu2edaq/current/libexec/$_s_prog --csh [--login]\`\"" \
-    "  --login   the calling shell is a login shell (KRB_GROUP_KINIT=login)." \
+    "  --login   the calling shell is a login shell (KRB_GROUP_KINIT=login): bash" \
+    "            'shopt -q login_shell', sh the _mu2edaq_login=1 of ~/.profile (not \$0," \
+    "            which misses sh -l), csh \$?loginsh (INTERFACES 4 and 7)." \
     "Knobs MU2EDAQ_DOTFILES_<KNOB> (environment > ~/.mu2edaq/dotfiles.env > defaults): KRB," \
     "KRB_GROUP_KINIT, KRB_PURGE_SHARED, KRB_KEYTAB_DIR, KRB_FALLBACK_KEYTAB, KRB_PRINCIPAL," \
     "KRB_REALM, KRB_TIMEOUT, IDENTITY_AUTO, IDENTITY_BIND, VAULT_ADDR, VAULT_AUTH_PATH," \
