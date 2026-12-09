@@ -82,7 +82,31 @@ warn,
 info), its check group, a title and a remediation hint;
 .B evaluate()
 derives the codes from a target's fields and keeps the status document's own
-issues.
+issues; a status whose
+.B home_stat.exists
+is false gives only
+.B E_HOME_MISSING
+(expected on the host class) or
+.B I_NO_HOME
+plus the host facts.
+.BI vault_reason( facts )
+returns
+.RI ( reason ", " curl_rc )
+of a host's Vault probe
+.RB ( dns ,
+.BR refused ,
+.BR timeout ,
+.BR tls ,
+.BI http: CODE\fR,
+.BI other: RC\fR),
+or
+.B None
+unless the health is
+.B unreachable
+or
+.BR error ;
+.B W_VAULT_UNREACHABLE
+carries the reason in its detail and a hint per reason.
 .BR CHECKS ,
 .BR DEFAULT_CHECKS ,
 .BR OPT_IN_CHECKS ,
