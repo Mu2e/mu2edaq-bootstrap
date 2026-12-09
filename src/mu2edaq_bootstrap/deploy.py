@@ -572,6 +572,39 @@ def _snapshot(settings: Any) -> Dict[str, Any]:
     return out
 
 
+def _apply_run_settings(settings: Any, snapshot: Any) -> None:
+    """Overlay the settings snapshot of an earlier run (meta.json) on ``settings``, except the options
+    given on this command line and runs_dir (the run was found through the current one)."""
+    if not isinstance(snapshot, dict):
+        return
+    for name, value in snapshot.items():
+        if name not in DEPLOY_DEFAULTS or name == "runs_dir" or settings.sources.get(name) == "cli":
+            continue
+        if isinstance(value, list):
+            value = tuple(value)
+        elif isinstance(value, dict):
+            value = {k: tuple(v) if isinstance(v, list) else v for k, v in value.items()}
+        setattr(settings, name, value)
+        settings.sources[name] = "run"
+
+
+def _source_transports(source: RunDir) -> Dict[str, str]:
+    """Per target (``account@fqdn``), the transport the run's install sessions used (tasks.json)."""
+    found: Dict[str, str] = {}
+    for rdir in source.round_dirs():
+        doc = read_json_safe(rdir / "tasks.json") or {}
+        for task in doc.get("tasks") or []:
+            if task.get("kind") != "install":
+                continue
+            transport = next((a.split("=", 1)[1] for a in task.get("args") or []
+                              if isinstance(a, str) and a.startswith("transport=")), None)
+            host = (task.get("host") or {}).get("fqdn")
+            if transport in ("git", "bundle") and host:
+                for account in task.get("accounts") or []:
+                    found["%s@%s" % (account, host)] = transport
+    return found
+
+
 def _settings_from_snapshot(snapshot: Dict[str, Any]) -> Any:
     values = dict(snapshot)
     return types.SimpleNamespace(**values, sources={k: "run" for k in values}, origins={k: "meta.json" for k in values},
@@ -600,6 +633,14 @@ def cmd_new_run(ns: argparse.Namespace, argv: List[str], out: Output) -> int:
             source_run = RunDir.open(ns.run_id, runs_dir)
         except RunError as exc:
             raise UsageError(str(exc)) from None
+        # Undo a run with the settings of that run (INTERFACES 14.4: meta.json stores them for this);
+        # only what the command line gives explicitly overrides them.
+        _apply_run_settings(settings, (read_json_safe(source_run.file("meta.json")) or {}).get("settings"))
+        try:
+            limits = Limits.from_settings(settings)
+        except ValueError as exc:
+            raise UsageError(str(exc)) from None
+        checkout = Path(os.path.abspath(os.path.expanduser(settings.checkout or str(REPO_ROOT))))
         inv_hosts, targets, selection = _rollback_selection(source_run)
         _check_local_origin(source_run, read_json_safe(source_run.file("meta.json")) or {}, ns, settings)
         inventory_info = (read_json_safe(source_run.file("meta.json")) or {}).get("inventory") or {}
@@ -632,7 +673,8 @@ def cmd_new_run(ns: argparse.Namespace, argv: List[str], out: Output) -> int:
             trees["plain"] = source_run.read_bytes("tree.tar.gz")
         if source_run.has("tree-bundle.tar.gz"):
             trees["bundle"] = source_run.read_bytes("tree-bundle.tar.gz")
-        elif settings.transport == "bundle" and wanted:
+        elif (settings.transport == "bundle" or any(t.get("transport") == "bundle" for t in selection["rollback"])) \
+                and wanted:
             trees["bundle"] = _build_tree(checkout, wanted[-1], bundle=True, extra_tags=wanted)
 
     try:
@@ -828,6 +870,7 @@ def _rollback_selection(source: RunDir):
     for record in source.records():
         if record.get("event") == "step" and record.get("step") == "install" and record.get("outcome") == "installed":
             steps.append(record)
+    transports = _source_transports(source)
     plan = []
     seen = set()
     for record in reversed(steps):
@@ -850,7 +893,8 @@ def _rollback_selection(source: RunDir):
             restore = after.get("backup") or ("latest" if before.get("legacy") else None)
         plan.append({"target": key, "host": record.get("host"), "account": record.get("account"),
                      "access": record.get("access"), "domain": record.get("domain"), "before": before,
-                     "after": after, "action": action, "restore": restore, "seq": record.get("seq")})
+                     "after": after, "action": action, "restore": restore, "seq": record.get("seq"),
+                     "transport": transports.get(key)})
     targets = []
     for item in plan:
         host = hosts.get(item["host"])
@@ -2029,8 +2073,11 @@ def _op_rollback(ctx: Ctx) -> None:
         if entry["action"] == "install":
             tag = entry["before"]["version"]
             rel = releases.get(tag) or {}
+            # An explicit --transport wins; else the transport this target's install used (a bundle-only
+            # host cannot fetch from the repository); else git.
             transport = getattr(ctx.settings, "transport", "auto")
-            transport = transport if transport in ("git", "bundle") else "git"
+            if transport not in ("git", "bundle"):
+                transport = entry.get("transport") if entry.get("transport") in ("git", "bundle") else "git"
             args = _install_args(ctx, transport, target.host, version=tag, commit=rel.get("commit"),
                                  allow_downgrade=True, on_drift="backup")
             items.append(Item(key, target, "install", args, "bundle" if transport == "bundle" else "plain",
