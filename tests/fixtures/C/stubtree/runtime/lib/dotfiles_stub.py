@@ -74,7 +74,9 @@ def utc_iso():
 
 
 def fqdn():
-    return os.environ.get("FAKE_FLEET_HOST") or socket.getfqdn()
+    # gethostname, never getfqdn: getfqdn resolves the name through DNS, which took minutes on the GitHub macOS
+    # runner (test_C_remote_scripts::test_status_without_a_tree_and_with_the_stub timed out at 120 s there).
+    return os.environ.get("FAKE_FLEET_HOST") or socket.gethostname()
 
 
 def short():
