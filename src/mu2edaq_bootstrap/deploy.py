@@ -1181,6 +1181,16 @@ def _accounts_table() -> Dict[str, Account]:
         return {}
 
 
+def _absence_trusted(facts: Dict[str, Any], disc: HostDiscovery, expected_here: bool) -> bool:
+    """Whether "this account does not exist" may take a target out of scope: always for an account that
+    accounts.yaml does not expect on the host's class (an absence is normal there); for an expected one only from
+    its own view or the root path, never from another account's login session, which ran that account's rc
+    files before the probe and so could say anything (review fleet-tools-5)."""
+    if not expected_here:
+        return True
+    return facts.get("view") == "self" or disc.mode == "root"
+
+
 def _plan(ctx: Ctx, discovery: Dict[str, HostDiscovery]) -> None:
     accounts = _accounts_table()
     needs_git = ctx.command in ("install", "update", "canary", "sandbox") and not ctx.opts.get("dry_run")
@@ -1201,6 +1211,13 @@ def _plan(ctx: Ctx, discovery: Dict[str, HostDiscovery]) -> None:
             continue
         expected = accounts.get(target.account)
         expected_here = bool(expected and expected.expected(target.host.host_class))
+        if not facts.get("exists") and not _absence_trusted(facts, disc, expected_here):
+            # Only another account's login session says so, and that session ran the other account's rc files
+            # first (anyone who can log in as the probe account controls its output): an account that
+            # accounts.yaml expects here is not taken out of scope on that word (review fleet-tools-5).
+            result.set("blocked", "E_UNREACHABLE", "absent according to %s's session only; not confirmed (its own "
+                       "login or the root path decides)" % (disc.login or "the probe account"))
+            continue
         if not facts.get("exists"):
             # out of scope; info, or a warning where accounts.yaml expects the account (DESIGN C.1 step 3)
             if expected_here:

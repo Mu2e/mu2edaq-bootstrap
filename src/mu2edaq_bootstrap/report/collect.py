@@ -526,6 +526,11 @@ class Collector(object):
                     if account == probe or known is None or known[0] != "0":
                         continue
                     t = self.by_key[(state.host.fqdn, account)]
+                    if t.expected:
+                        # The probe account's session ran that account's rc files before the script, so its
+                        # word is a hint only: an account accounts.yaml expects here gets its own login (an
+                        # absent one is then denied: coverage incomplete, never an info; fleet-tools-5).
+                        continue
                     t.attempts.append(Attempt("login", probe, "ok", attempt.rc, attempt.secs))
                     self._finish(state, account, reach="ok", absent=True, mode="login")
             if is_target:
