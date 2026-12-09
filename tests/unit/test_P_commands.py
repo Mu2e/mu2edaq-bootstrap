@@ -63,13 +63,15 @@ def test_commands_sh_paces_new_connections_per_host(tmp_path):
     assert "rate=2" in text and "window=1" in text
     proc = run_commands(run, text)
     assert proc.returncode == 0, proc.stderr
-    mgr = sorted(float(x) for x in logs["mgr.fnal.gov"].read_text().split())
-    trk = sorted(float(x) for x in logs["trk.fnal.gov"].read_text().split())
+    assert len(logs["mgr.fnal.gov"].read_text().split()) == 5 and len(logs["trk.fnal.gov"].read_text().split()) == 2
+    # The gate's own record (epoch seconds when each session was let through; the session's own clock adds the
+    # interpreter's start-up time, which varies under load): whole-second windows, so the third start comes at
+    # least window + 1 seconds after the first, and so on.
+    mgr = sorted(int(x) for x in (run / "rate" / "mgr.fnal.gov").read_text().split())
+    trk = sorted(int(x) for x in (run / "rate" / "trk.fnal.gov").read_text().split())
     assert len(mgr) == 5 and len(trk) == 2
-    # whole-second windows: the third start comes more than one window after the first, and so on
-    assert all(mgr[i + 2] - mgr[i] >= 1.0 for i in range(3)), mgr
+    assert all(mgr[i + 2] - mgr[i] >= 2 for i in range(3)), mgr
     assert trk[-1] < mgr[2]  # another host is not held back by mgr's window
-    assert len((run / "rate" / "mgr.fnal.gov").read_text().split()) == 5
 
 
 def test_commands_sh_without_pacing_starts_at_once(tmp_path):
