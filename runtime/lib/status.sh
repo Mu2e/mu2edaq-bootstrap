@@ -1431,6 +1431,45 @@ df_cmd_diff() {
   exit "$_df_cd_rc"
 }
 
+# df_pinned_key_expiry: notes (one line each, newline-terminated) for every pinned release key
+# whose primary key or a signing subkey expires within 30 days or has expired (DESIGN B.15:
+# "doctor warns 30 days ahead"): after that day a release signed by it is rejected
+# (expired-key) and updates stop with a SECURITY notice at every login, unless a release with
+# the refreshed key was installed before. The armored keys of state/trust-pinned (else the
+# installed release's trust/) are read with gpg --show-keys in a throwaway GNUPGHOME: nothing is
+# imported, the account's keyring is not touched.
+df_pinned_key_expiry() {
+  _df_pk_fpr=$df_state/trust-pinned/signers.fpr
+  [ -r "$_df_pk_fpr" ] || return 0
+  _df_pk_asc=
+  for _df_pk_f in "$df_state/trust-pinned/release-signers.asc" "$df_cur/trust/release-signers.asc"; do
+    if [ -r "$_df_pk_f" ]; then
+      _df_pk_asc=$_df_pk_f
+      break
+    fi
+  done
+  [ -n "$_df_pk_asc" ] && command -v gpg >/dev/null 2>&1 || return 0
+  _df_pk_home=${df_tmp:-${TMPDIR:-/tmp}}/gnupg-show.$$
+  mkdir -p "$_df_pk_home" && chmod 700 "$_df_pk_home" || return 0
+  _df_pk_now=$(df_now) || return 0
+  df_timeout 20 env GNUPGHOME="$_df_pk_home" gpg --batch --no-tty --no-autostart --with-colons \
+    --show-keys "$_df_pk_asc" </dev/null 2>/dev/null 3>&- |
+    awk -F: -v now="$_df_pk_now" -v pinned="$(df_fpr_list "$_df_pk_fpr" | tr '\n' ' ')" '
+      BEGIN { n = split(pinned, p, " "); for (i = 1; i <= n; i++) pin[p[i]] = 1 }
+      $1 == "pub" { ex = $7; want = 1; cur = ""; next }
+      $1 == "fpr" && want { cur = $10; want = 0; if (ex != "") e[cur] = ex; next }
+      $1 == "sub" && cur != "" && $12 ~ /s/ && $7 != "" { if (!(cur in e) || $7 < e[cur]) e[cur] = $7 }
+      END {
+        for (f in e) {
+          if (!(f in pin)) continue
+          d = int((e[f] - now) / 86400)
+          if (e[f] <= now) printf "pinned release key %s has EXPIRED: releases it signed are rejected (expired-key); install a release with the refreshed key (mu2edaq-dotfiles install --trust-fingerprint, DESIGN B.15)\n", f
+          else if (d <= 30) printf "pinned release key %s expires in %d day(s): install a release that ships the refreshed key before then\n", f, d
+        }
+      }'
+  rm -rf "$_df_pk_home"
+}
+
 # doctor: status (no network unless --vault) plus diagnostics for people at a terminal.
 df_cmd_doctor() {
   df_action='doctor'
@@ -1472,6 +1511,21 @@ df_cmd_doctor() {
     _df_dd_notes=$_df_dd_notes"~/.config/gh/hosts.yml is shared by every person using this account"$df_nl
   [ -x "$df_rt/libexec/mu2edaq-tail" ] || [ "$df_s_installed" = 0 ] ||
     _df_dd_notes=$_df_dd_notes"libexec/mu2edaq-tail is missing from the running tree"$df_nl
+  _df_dd_x=$(df_pinned_key_expiry)
+  [ -z "$_df_dd_x" ] || _df_dd_notes=$_df_dd_notes$_df_dd_x$df_nl
+  # Local drop-ins that turn on errexit or nounset, or use ${VAR?}: the driver turns the options
+  # off again only after the file returns, so a failure inside that same file is not contained
+  # (bash ends the command list that sourced ~/.bashrc on a nounset error; dash exits on an
+  # errexit failure inside a dot script; INTERFACES 4, contract 1.4).
+  for _df_dd_f in "$df_mu"/local/env.sh "$df_mu"/local/env.bash "$df_mu"/local/interactive.sh \
+    "$df_mu"/local/interactive.bash "$df_mu"/local/logout.sh "$df_mu"/local/functions.d/*.sh \
+    "$df_mu"/local/functions.d/*.bash; do
+    [ -f "$_df_dd_f" ] && [ -r "$_df_dd_f" ] || continue
+    _df_dd_x=$(grep -n -E '^[^#]*(\<set[[:space:]]+-[A-Za-z]*[eu]|\<set[[:space:]]+-o[[:space:]]+(errexit|nounset)|\$\{[A-Za-z_][A-Za-z0-9_]*:?\?)' \
+      "$_df_dd_f" 2>/dev/null | cut -d: -f1 | tr '\n' ' ') || _df_dd_x=
+    [ -z "$_df_dd_x" ] ||
+      _df_dd_notes=$_df_dd_notes"${_df_dd_f#"$df_h"/} (line ${_df_dd_x% }) turns on set -e/-u or uses \${VAR?}: a failure inside it can end a script or shell that sources ~/.bashrc or ~/.profile (not contained by the login driver)"$df_nl
+  done
   # Expired or empty private Kerberos caches (found by the kerberos section); --clean-caches
   # removes the ones the account owns.
   _df_dd_cleaned=0
