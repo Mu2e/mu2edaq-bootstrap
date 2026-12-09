@@ -350,6 +350,10 @@ class Collector(object):
                 state = self.hosts[t.host.fqdn] = _HostState(host=host, accounts=[], order=access_order(host, settings))
             state.accounts.append(t.account)
             state.pending.append(t.account)
+        # The jump hosts of this selection: a session TO one of them counts against its per_jump cap
+        # as well (deploy's Payloads.cap_jump), so hops through it plus logins to it stay inside the
+        # gateway's sshd MaxStartups (INTERFACES 14.3: per_jump <= 8).
+        self.jumps = {state.host.jump for state in self.hosts.values() if state.host.jump}
 
     # -- driver ---------------------------------------------------------------------------------------------------
     def run(self) -> None:
@@ -461,11 +465,18 @@ class Collector(object):
                      _p: bytes = payload) -> Tuple[int, str, str]:
                 return fn(_s.host_state.host, _s.mode, _s.login, _s.accounts, _a, _s.nonce, _p)
 
-            return Task(key=key, host=host.fqdn, jump=host.jump, timeout=timeout, fn=call, meta=meta)
+            return Task(key=key, host=host.fqdn, jump=self._cap_jump(host), timeout=timeout, fn=call, meta=meta)
         if self.ssh_config is None:
             raise ValueError("Collector needs ssh_config (or session_fn)")
         argv = ssh_argv(self.ssh_config, host, session.login, jump_login(host, self.settings))
-        return Task(key=key, argv=argv, stdin=payload, host=host.fqdn, jump=host.jump, timeout=timeout, meta=meta)
+        return Task(key=key, argv=argv, stdin=payload, host=host.fqdn, jump=self._cap_jump(host), timeout=timeout,
+                    meta=meta)
+
+    def _cap_jump(self, host: Host) -> Optional[str]:
+        """The jump host whose per_jump cap a session to ``host`` counts against."""
+        if host.jump:
+            return host.jump
+        return host.fqdn if host.fqdn in self.jumps else None
 
     # -- results ----------------------------------------------------------------------------------------------
     def _absorb(self, session: _Session, result: TaskResult, final: bool = False) -> None:
