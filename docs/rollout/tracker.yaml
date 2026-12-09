@@ -94,6 +94,7 @@ phases:
       - "S-09 mgr-01 (root mode, 2026-12-09): 19 accounts collected, 2 absent (mu2epro, mu2ebatch), 0 errors. W_LEGACY_FILES 16 (hand edits to review before install), W_K5LOGIN_MALFORMED 12, W_SSH_PERMS 7 (2 accounts with private keys readable by others), W_SECRET_IN_DOTFILE 2 (mu2eshift, mu2eraw), W_SHARED_VAULT_TOKEN 1 (mu2eshift)."
       - "S-09b representative hosts (2026-12-09): mc1-worker-05 root (21 targets), trk-01, mc1-cr-01, mu2egateway01 login; 0 throttled. mu2edaq04 refused: its ECDSA host key changed (user to verify out of band)."
       - "Facts: MC-1 worker /home is nfs4 from mu2e-mc1-worker-17:/nfshome (one domain, not 18 local homes); mu2egateway01 and mu2e-trk-01 mount mgr-01's /home; mc1-cr-01 local XFS, AlmaLinux 10.3. mu2ecrv and mu2ecr01-06 have no home on MC-1."
+      - "G2 sandboxes 2026-12-09 (v0.9.0): 7 of 8 passed functionally (install from the signed tag, verify, logins, uninstall; real home unchanged; 0 B from sh -l and bash -c true). The login-time criterion cannot be judged yet: the sandbox measured one total wall time per command (bash -l -i 267-623 ms) with no baseline; S-07 g2gateway01 timed out after a burst of jump connections from back-to-back runs. Fix in progress: baseline and samples in the sandbox, persistent pacing including jump hosts (contract 1.7)."
       - "Report defects found: a missing home reported as E_TOOL_BROKEN; openbao probe gives no reason (unreachable from every host but mgr-01). Fixed in contract 1.6 (report): I_NO_HOME/E_HOME_MISSING, vault.reason, the ssh class follows the home domain (mu2egateway* -> mc2, captain 2026-12-09), deploy refuses and the report flags a domain over two ssh classes (W_DOMAIN_MIXED_SSH_CLASS, 50 codes), an unenterable home is E_HOME_NOT_OWNED/E_HOME_NOT_WRITABLE."
   - id: P5
     name: Canaries and pause for the user (G3)
@@ -118,7 +119,7 @@ gates:
       fix_home_ownership), automation that commits as a group account, legacy hand edits listed for adoption.
   - id: G2
     phase: P4
-    status: pending
+    status: in-progress
     criteria: >-
       S-01..S-08 pass. Zero writes to real homes. p95 added interactive login time under 250 ms. Zero bytes of
       output from non-interactive shells. tcsh works.
@@ -339,15 +340,15 @@ tests:
   - group: S
     name: Live sandbox (each run checks zero writes to the real home)
     items:
-      - {id: S-01, covers: mgr-01 as mu2eshift, status: pending}
-      - {id: S-02, covers: mu2e-trk-01 (NFS client), status: pending}
-      - {id: S-03, covers: "mc1-worker-05, login mode", status: pending}
-      - {id: S-03r, covers: "mc1-worker-05 as mu2etem, root mode", status: pending}
-      - {id: S-04, covers: mc1-cr-01 (AlmaLinux 10), status: pending}
-      - {id: S-05, covers: mu2egateway01, status: pending}
-      - {id: S-06, covers: mu2edaq04 (test stand), status: pending}
-      - {id: S-07, covers: g2gateway01, status: pending}
-      - {id: S-08, covers: bundle transport, status: pending}
+      - {id: S-01, covers: mgr-01 as mu2eshift, status: partial, note: "2026-12-09 root: install, verify, uninstall ok; real home unchanged; sh -l and bash -c true 0 B; bash -l -i 275 ms total (no baseline yet)"}
+      - {id: S-02, covers: mu2e-trk-01 (NFS client), status: partial, note: "2026-12-09 login: ok, real home unchanged, 0 B non-interactive; bash -l -i 274 ms total"}
+      - {id: S-03, covers: "mc1-worker-05, login mode", status: partial, note: "2026-12-09: ok, real home unchanged, 0 B non-interactive; bash -l -i 623 ms total"}
+      - {id: S-03r, covers: "mc1-worker-05 as mu2etem, root mode", status: partial, note: "2026-12-09: ok, real home unchanged, 0 B non-interactive; bash -l -i 386 ms total"}
+      - {id: S-04, covers: mc1-cr-01 (AlmaLinux 10), status: partial, note: "2026-12-09 AlmaLinux 10.3: ok, real home unchanged, 0 B non-interactive; bash -l -i 267 ms total"}
+      - {id: S-05, covers: mu2egateway01, status: partial, note: "2026-12-09: ok (ssh class mc2), real home unchanged, 0 B non-interactive; bash -l -i 594 ms total"}
+      - {id: S-06, covers: mu2edaq04 (test stand), status: blocked, note: "waits for U7 (changed host key)"}
+      - {id: S-07, covers: g2gateway01, status: fail, note: "2026-12-09: probe timed out (rc 255, 33 s, no stderr) right after two runs had jumped through it; likely its new-connection limit; rerun after the pacing fix"}
+      - {id: S-08, covers: bundle transport, status: partial, note: "2026-12-09 mu2ehwdev@mc1-worker-05 root --transport bundle: ok, real home unchanged; bash -l -i 505 ms total"}
       - {id: S-09, covers: baseline report across the whole fleet, status: partial}
       - {id: S-10, covers: deploy --dry-run across the whole fleet, status: pending}
   - group: C
