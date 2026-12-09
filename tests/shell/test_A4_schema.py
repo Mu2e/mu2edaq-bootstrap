@@ -217,8 +217,7 @@ def test_installed_json_validates(tmp_path, repo):
 @need_installed
 def test_installed_json_of_a_plain_tree_has_a_null_commit(tmp_path):
     """A dev install from a plain tree (no git) has no commit: A4 writes null, which
-    installed-v1.json does not allow yet (hand-off request A4-R11 to D). Everything else
-    validates."""
+    installed-v1.json allows for exactly that case (A4 hand-off R11, reconciled by stream X)."""
     tree = h.build_tree(tmp_path / "plain")
     home = h.new_home(tmp_path)
     r = h.run_df(home, ["install", "--source", str(tree), "--allow-unsigned-dev", "--json", "--no-packages"],
@@ -226,6 +225,8 @@ def test_installed_json_of_a_plain_tree_has_a_null_commit(tmp_path):
     assert r.rc == 0, r
     doc = json.loads((h.mu(home) / "current" / "INSTALLED.json").read_text())
     assert doc["commit"] is None and doc["signer_fpr"] is None
+    assert js.validate(doc, js.load(INSTALLED_SCHEMA)) == []
+    doc["commit"] = ""  # an empty string is still not a commit
     assert [e.split(":")[0] for e in js.validate(doc, js.load(INSTALLED_SCHEMA))] == ["/commit"]
 
 

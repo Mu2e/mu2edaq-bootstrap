@@ -223,6 +223,9 @@ def test_installed_schema():
         assert js.validate(bad, schema), key
     dev = dict(doc, version="dev-0123abc", signer_fpr=None, deploy_run="20261208T150405Z-r1")
     assert js.validate(dev, schema) == []
+    # A dev install from a plain tree (no git) has no commit (A4 hand-off 3.11, R11): null, never "".
+    assert js.validate(dict(dev, commit=None), schema) == []
+    assert js.validate(dict(dev, commit=""), schema)
 
 
 def test_harness_installed_json_matches_but_for_empty_strings(tmp_path, repo_root):

@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "urn:mu2edaq-dotfiles:schema:installed:1",
   "title": "INSTALLED.json of a release directory (schema mu2edaq-dotfiles/installed/1)",
-  "description": "docs/INTERFACES.md section 9.2, contract 1.1. Owner: stream D. The keys of INSTALLED.sh/INSTALLED.csh, lower-cased without the MU2EDAQ_DF_ prefix, plus schema and manifest_sha256 (the sha256 of the complete MANIFEST file; INSTALLED.json itself is not covered by MANIFEST). Empty SIGNER_FPR and DEPLOY_RUN are JSON null.",
+  "description": "docs/INTERFACES.md section 9.2, contract 1.1. Owner: stream D. The keys of INSTALLED.sh/INSTALLED.csh, lower-cased without the MU2EDAQ_DF_ prefix, plus schema and manifest_sha256 (the sha256 of the complete MANIFEST file; INSTALLED.json itself is not covered by MANIFEST). Empty SIGNER_FPR and DEPLOY_RUN are JSON null, and so is the empty COMMIT of a dev install from a plain tree (no git).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -12,7 +12,7 @@
   "properties": {
     "schema": {"const": "mu2edaq-dotfiles/installed/1"},
     "version": {"type": "string", "pattern": "^(v[0-9]+\\.[0-9]+\\.[0-9]+|dev-[0-9a-f]{7})$", "description": "the tag (v0.9.0) or dev-<sha7>"},
-    "commit": {"type": "string", "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$"},
+    "commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$", "description": "the release commit; null only for a dev install from a plain tree without git (A4 hand-off 3.11)"},
     "release_id": {
       "type": "string",
       "pattern": "^[A-Za-z0-9._@+-]+$",
