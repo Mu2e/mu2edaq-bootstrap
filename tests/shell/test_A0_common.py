@@ -274,7 +274,12 @@ def _run_contenders(shell, env, n, rounds, timeout=120):
     outs = [None] * n
 
     def reap(i):
-        outs[i] = procs[i].communicate(timeout=timeout)
+        try:
+            outs[i] = procs[i].communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            procs[i].kill()
+            out, err = procs[i].communicate()
+            outs[i] = (out, err + "\n(timed out after %d s)" % timeout)
 
     threads = [threading.Thread(target=reap, args=(i,)) for i in range(n)]
     for t in threads:
