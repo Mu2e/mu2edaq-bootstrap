@@ -1486,3 +1486,27 @@ and the sections that depend on it point here.
   purge put to the user explicitly.
   **Why:** they reproduce the legacy behaviour, and each can be reversed per account through `dotfiles.env` without a
   release.
+
+### 17.1 Captain decisions (2026-12-09)
+
+Each open decision above is settled as follows. "Default" means the recommended default given there.
+The owner of the remaining work is shown in brackets.
+
+| OD | Decision | Remaining work |
+|---|---|---|
+| OD-1 | Default: the pinned list is trust-pinned ∪ `--trust-fingerprint`; the fallback to the candidate clone's `config/release-signers.fpr` is removed for `--version` installs | [X / 3b fix] |
+| OD-2 | Default: a deploy install runs the INSTALLED release's `current/bin/mu2edaq-dotfiles install --source ~/.mu2edaq/bootstrap --version V` when a release exists. A first install uses the clone's tool and refuses a dirty work tree | [X, required] |
+| OD-3 | Default: one integrity rule set, taking the stricter side, implemented once and used by both `status` and `mu2edaq-integrity` | [3b fix] |
+| OD-4 | Default: verifier failures for environment reasons exit 4 (5 for the network); only trust failures exit 6 | [3b fix] |
+| OD-5 | Default: a dev install counts as v0.0.0 | none |
+| OD-6 | Default: GnuPG dotlocks stay on | none |
+| OD-7 | Default: `installed-v1.json` allows `commit: null` for `dev-*` releases | [X] |
+| OD-8 | **User decision at gate G1**: how automation that commits as a group account satisfies `useConfigOnly` | — |
+| OD-9 | Default: one home-domain implementation, deploy's `build_domains`, using the section 13 class order | [3b fix] |
+| OD-10 | Default: `report_checks` and `report_fail_on` join `FLEET_DEFAULTS` | [X] |
+| OD-11 | Default: the report adopts A4's issue conditions | [X] |
+| OD-12 | Default: unchanged | none |
+| OD-13 | Default: readiness marker, reproduce, and fix B if the loss is real | [X] |
+| OD-14 | Default: A1's rule (the `.profile` flag); A3's documentation follows | [3b fix / F] |
+| OD-15 | Done: gate G1 is reset to pending and stream G1 is done; the G2/I/J/M scopes are confirmed as DESIGN C.3; the tracker artifact is published | none |
+| OD-16 | **User decision at the G3 canary pause** (D22/D23, including the shared-cache purge in VNC xterms) | — |
