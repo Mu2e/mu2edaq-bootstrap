@@ -105,7 +105,9 @@ where() {
 # Scratch directory of the version probes (see the header): next to the payload directory, removed on exit.
 vbase=${MU2EDAQ_PAYLOAD_DIR:-}
 vbase=${vbase%/*}
-[ -n "$vbase" ] && [ -d "$vbase" ] || vbase=${TMPDIR:-/tmp}
+if [ -z "$vbase" ] || [ ! -d "$vbase" ]; then
+  vbase=${TMPDIR:-/tmp}
+fi
 vdir=$(mktemp -d "$vbase/mu2edaq-collect.XXXXXXXX" 2>/dev/null) || vdir=
 if [ -z "$vdir" ] || [ ! -d "$vdir" ] || ! chmod 0700 "$vdir"; then
   vdir=

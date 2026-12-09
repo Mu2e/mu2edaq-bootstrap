@@ -182,7 +182,9 @@ _mdq_isolated() {
     _mdq_iso_d=$1
     _mdq_iso_s=$2
     shift 2
-    [ -n "$_mdq_iso_d" ] && [ -d "$_mdq_iso_d" ] || return 1
+    if [ -z "$_mdq_iso_d" ] || [ ! -d "$_mdq_iso_d" ]; then
+        return 1
+    fi
     _mdq_to "$_mdq_iso_s" env HOME="$_mdq_iso_d" XDG_CONFIG_HOME="$_mdq_iso_d/config" \
         XDG_CACHE_HOME="$_mdq_iso_d/cache" XDG_DATA_HOME="$_mdq_iso_d/data" XDG_STATE_HOME="$_mdq_iso_d/state" \
         GH_CONFIG_DIR="$_mdq_iso_d/gh" GNUPGHOME="$_mdq_iso_d/gnupg" GH_NO_UPDATE_NOTIFIER=1 \
