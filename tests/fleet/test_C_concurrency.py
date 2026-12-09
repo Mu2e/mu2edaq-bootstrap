@@ -34,7 +34,7 @@ def topology():
 
 @pytest.fixture
 def fleet(tmp_path):
-    shell = str(cfleet.ENV_BIN / "timed-shell")
+    shell = str(cfleet.FIX / "bin" / "timed-shell")
     defaults = {"shell": shell, "accounts": {"mu2edaq": {"uid": 51937}, "mu2eshift": {"uid": 55438}}}
     f = cfleet.CFleet(tmp_path, hosts=topology(), defaults=defaults,
                       extra_inventory={**{h: "Farm MC1" for h in WORKERS}, **{h: "Tracker" for h in DIRECT}})

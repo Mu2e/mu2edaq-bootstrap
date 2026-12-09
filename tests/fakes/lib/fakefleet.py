@@ -860,7 +860,7 @@ def rewrite_env_command(cmd, ctx):
     have = set()
     while i < len(cmd) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=", cmd[i]):
         key, _, val = cmd[i].partition("=")
-        if key == "PATH":
+        if key == "PATH" and val.split(":")[0] != str(FAKES_BIN):  # idempotent: runuser, then the env hook
             val = "%s:%s" % (FAKES_BIN, val)
         assigns.append("%s=%s" % (key, val))
         have.add(key)
@@ -957,6 +957,17 @@ def cmd_runuser(argv):
         env.update(ctx)
     child = [("-" if login else "") + posixpath.basename(sh)] + (["-c", command] if command else []) + rest
     os.execve(exe, child, env)
+    return 0  # pragma: no cover
+
+
+def cmd_env(argv):
+    # type: (List[str]) -> int
+    """tests/fakes/bin/env on a fleet host: env(1) with the fakes first on PATH and the fleet context kept
+    through ``env -i`` (the same rewrite as the fake runuser's), then the system env."""
+    ctx = {k: v for k, v in os.environ.items() if k.startswith(("SHIM_", "FAKE_"))}
+    cmd = rewrite_env_command(["env"] + list(argv), ctx)
+    real = "/usr/bin/env" if os.path.exists("/usr/bin/env") else "/bin/env"
+    os.execv(real, [real] + cmd[1:])
     return 0  # pragma: no cover
 
 
@@ -1345,8 +1356,8 @@ def cmd_stat(argv):
 # main
 # --------------------------------------------------------------------------------------------
 
-COMMANDS = {"ssh": cmd_ssh, "runuser": cmd_runuser, "getent": cmd_getent, "getent-local": cmd_getent_local,
-            "findmnt": cmd_findmnt, "stat": cmd_stat, "id": cmd_id}
+COMMANDS = {"ssh": cmd_ssh, "runuser": cmd_runuser, "env": cmd_env, "getent": cmd_getent,
+            "getent-local": cmd_getent_local, "findmnt": cmd_findmnt, "stat": cmd_stat, "id": cmd_id}
 
 
 def main(argv):

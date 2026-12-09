@@ -197,7 +197,9 @@ def test_local_mode_on_a_fleet_host(fleet):
     assert target["key"] == "mu2eshift@%s" % MGR and target["collected"]
     assert target["collector"]["via"] == "local" and target["groups"] == ["DAQ Control"]
     assert target["home"] == str(home(fleet, MGR, "mu2eshift"))
-    assert read_shim_log(fleet.log, cmd="ssh") == []  # --local never uses ssh
+    # --local never opens an ssh session. The account script's "ssh -V" version probe reaches the shim now that
+    # the fakes stay first on PATH through the login-mode "env -i" (tests/fakes/bin/env, C-5/D-7).
+    assert [c["argv"] for c in read_shim_log(fleet.log, cmd="ssh") if c["argv"] != ["-V"]] == []
 
 
 def test_local_mode_refuses_another_account_without_root(fleet):

@@ -4,10 +4,10 @@
   ``runtime/bin/mu2edaq-dotfiles`` is the stub of INTERFACES 8/9.4) with one annotated tag per version. It is both
   the deploy *checkout* and, by path, the *repo_url* that remote clones fetch from. git runs with no global or
   system configuration (the developer's config signs commits and tags).
-- :class:`CFleet` writes a fake-fleet topology (tests/fakes/README.md) in which every host's payload sees
-  ``tests/fixtures/C/bin`` (the login-mode ``env`` wrapper) and the shims first on ``MU2EDAQ_PAYLOAD_PATH`` and a
-  sandbox ``/tmp`` (``MU2EDAQ_PAYLOAD_TMPDIR``), a matching cluster-tools inventory, a fake Kerberos ticket, a
-  short ControlPath directory, and runs ``python -m mu2edaq_bootstrap.deploy`` with that environment.
+- :class:`CFleet` writes a fake-fleet topology (tests/fakes/README.md) in which every host's payload sees the shims
+  first on ``MU2EDAQ_PAYLOAD_PATH`` (their ``env`` hook keeps the fleet alive through the login-mode ``env -i``)
+  and a sandbox ``/tmp`` (``MU2EDAQ_PAYLOAD_TMPDIR``), a matching cluster-tools inventory, a fake Kerberos ticket,
+  a short ControlPath directory, and runs ``python -m mu2edaq_bootstrap.deploy`` with that environment.
 
 Python 3.9, standard library plus PyYAML.
 """
@@ -35,7 +35,6 @@ from helpers.fleet import fleet_env, sandbox_home, write_fleet  # noqa: E402
 from helpers.shims import FAKES_BIN, read_shim_log, shim_environment  # noqa: E402
 
 STUBTREE = FIX / "stubtree"
-ENV_BIN = FIX / "bin"
 FPR = "0123456789ABCDEF0123456789ABCDEF01234567"
 HEADER = "# Managed by mu2edaq-bootstrap (stub API 1)"
 NFS_HOME = {"source": "mu2e-mgr-01.fnal.gov:/home", "fstype": "nfs4", "target": "/home"}
@@ -136,7 +135,7 @@ class CFleet:
         hosts = json.loads(json.dumps(hosts if hosts is not None else BASE_HOSTS))
         for fqdn, spec in hosts.items():
             env = dict(spec.get("env") or {})
-            env.setdefault("MU2EDAQ_PAYLOAD_PATH", "%s:%s:/usr/bin:/bin:/usr/sbin:/sbin" % (ENV_BIN, FAKES_BIN))
+            env.setdefault("MU2EDAQ_PAYLOAD_PATH", "%s:/usr/bin:/bin:/usr/sbin:/sbin" % FAKES_BIN)
             env.setdefault("MU2EDAQ_PAYLOAD_TMPDIR", str(self.root / "hosts" / fqdn / "fs" / "tmp"))
             spec["env"] = env
         topology = {"defaults": defaults or {"shell": "/bin/bash", "accounts": {"mu2edaq": {"uid": 51937},

@@ -21,6 +21,9 @@ FAKES_LIB = FAKES_DIR / "lib"
 SHIM_NAMES = ("kinit", "klist", "kdestroy", "curl", "gpg", "bao", "ssh", "getent", "findmnt",
               "runuser", "hostname", "id")
 EXTRA_SHIM_NAMES = ("stat",)
+#: Hooks in tests/fakes/bin that record nothing: ``env`` keeps the fakes and the fleet context through
+#: ``env -i`` on a fake fleet host (login-mode payloads; tests/fakes/README.md) and is plain env elsewhere.
+HOOK_NAMES = ("env",)
 
 
 def shim_environment(log_path, base_path=BASE_PATH, python=None):

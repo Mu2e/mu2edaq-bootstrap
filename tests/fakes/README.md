@@ -5,7 +5,8 @@ Owner: stream E. Binding contract: `docs/INTERFACES.md` section 15. Self-tests:
 
 The shims stand in for the commands that must never reach the real world in hermetic tests:
 `kinit klist kdestroy curl gpg bao ssh getent findmnt runuser hostname id`, plus `stat`
-(an extension, see below). They are POSIX sh scripts in `bin/`, sharing `lib/shim.sh` and
+(an extension, see below), and one hook that records nothing: `env` (fake fleet hosts only, see
+"env (login mode)"). They are POSIX sh scripts in `bin/`, sharing `lib/shim.sh` and
 `lib/krb5.sh`; the fleet emulation behind `ssh`, `runuser`, `getent`, `findmnt`, `stat` and
 `id` is Python (`lib/fakefleet.py`, Python 3.9, standard library plus PyYAML). Nothing here runs
 on a DAQ host; the "Python only in `src/` and `tools/`" rule of INTERFACES section 0 is about
@@ -182,6 +183,16 @@ fake identity to U and run the command (login form: fresh environment, cwd = hom
 remote protocol runs `runuser -u <acct> -- env -i HOME=… PATH=/usr/bin:/bin /bin/sh <script>`
 (INTERFACES 14.3), an `env -i` command keeps the fakes first on its PATH (or gets one) and keeps
 the fleet context variables, so the script still talks to the fake fleet.
+
+### env (login mode)
+
+`bin/env` is a hook, not a recording shim (`helpers.shims.HOOK_NAMES`). On a fake fleet host
+(`FAKE_FLEET` and `FAKE_FLEET_HOST` set) it applies the fake runuser's rewrite to `env -i NAME=VALUE...
+CMD` (the fakes first on PATH, the `FAKE_*`/`SHIM_*` context kept; applying it twice changes nothing)
+and execs the system env. A login-mode payload runs its account scripts as `env -i HOME=… PATH=/usr/bin:/bin
+/bin/sh <script>` (INTERFACES 14.3); with the fakes first on the payload's PATH (`MU2EDAQ_PAYLOAD_PATH`)
+the script keeps talking to the fake fleet, in login mode as in root mode. Elsewhere the hook is the
+system `env`, unchanged. (This replaces stream C's `tests/fixtures/C/bin/env` workaround; C-5, D-7.)
 
 ### Running "on" a host without ssh
 

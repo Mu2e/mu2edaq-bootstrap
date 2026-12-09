@@ -119,6 +119,34 @@ def test_remote_environment_is_sshd_like(fleet):
     assert "KRB5CCNAME" not in env, "no delegation: sshd sets no cache"
 
 
+def test_env_dash_i_keeps_the_fleet_in_login_mode(fleet):
+    """The env hook (C-5, D-7): a login-mode payload's "env -i ... PATH=/usr/bin:/bin" keeps the fakes first
+    and the fleet context, as the fake runuser does in root mode, so getent/id/stat still answer for the fleet;
+    without the hook the account script met the real tools (macOS has no getent at all)."""
+    cmd = ("env -i HOME=\"$HOME\" USER=mu2eshift PATH=/usr/bin:/bin /bin/sh -c "
+           "'echo \"$PATH|$FAKE_FLEET_HOST|$(id -un)|$(getent passwd mu2edaq | cut -d: -f1,3)\"'")
+    rc, out, err = ssh(fleet, "mu2eshift@" + MGR, cmd)
+    assert rc == 0, err
+    path, host, user, ent = out.strip().split("|")
+    assert path.split(":")[:3] == [str(FAKES_BIN), "/usr/bin", "/bin"]
+    assert (host, user, ent) == (MGR, "mu2eshift", "mu2edaq:51937")
+    # Twice through the rewrite (runuser, then the hook) is the same as once.
+    lib = fakefleet()
+    once = lib.rewrite_env_command(["env", "-i", "PATH=/usr/bin:/bin", "sh"], {"FAKE_FLEET_HOST": MGR})
+    assert lib.rewrite_env_command(once, {"FAKE_FLEET_HOST": MGR}) == once
+
+
+def test_env_hook_is_plain_env_off_the_fleet(tmp_path):
+    """Outside a fleet host (no FAKE_FLEET_HOST) the hook is the system env: nothing is added."""
+    env = {"PATH": "%s:/usr/bin:/bin" % FAKES_BIN, "HOME": str(tmp_path), "FAKE_FLEET": "/nonexistent",
+           "SHIM_LOG": str(tmp_path / "log")}
+    rc, out, err = run([str(FAKES_BIN / "env"), "-i", "A=1", "/usr/bin/env"], env)
+    assert (rc, out, err) == (0, "A=1\n", "")
+    rc, out, _err = run(["/bin/sh", "-c", "env -u FAKE_FLEET | grep -c ^FAKE_FLEET="], env)
+    assert out.strip() == "0"
+    assert not (tmp_path / "log").exists(), "the hook records nothing"
+
+
 def test_nfs_clients_share_the_server_home(fleet):
     rc, _, err = ssh(fleet, "mu2etrk@" + MGR, "echo written-on-mgr > marker")
     assert rc == 0, err

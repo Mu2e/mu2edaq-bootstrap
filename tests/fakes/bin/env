@@ -1,0 +1,14 @@
+#!/bin/sh
+# Fake-fleet hook for env(1). Contract: tests/fakes/README.md. Owner: stream E (added by stream X).
+# Not a recording shim. On a fake fleet host ($FAKE_FLEET and $FAKE_FLEET_HOST set) it keeps the fakes first on
+# PATH and the fleet context (FAKE_FLEET_*, SHIM_*) through "env -i NAME=VALUE... CMD", exactly as the fake
+# runuser does in root mode, so a login-mode payload (env -i HOME=... PATH=/usr/bin:/bin /bin/sh run.sh,
+# INTERFACES 14.3) still talks to the fake fleet (C-5, D-7). Anywhere else it is the system env, unchanged.
+if [ -n "${FAKE_FLEET:-}" ] && [ -n "${FAKE_FLEET_HOST:-}" ]; then
+  case $0 in */*) _env_here=${0%/*} ;; *) _env_here=. ;; esac
+  exec "${SHIM_PYTHON:-python3}" "$_env_here/../lib/fakefleet.py" env "$@"
+fi
+if [ -x /usr/bin/env ]; then
+  exec /usr/bin/env "$@"
+fi
+exec /bin/env "$@"

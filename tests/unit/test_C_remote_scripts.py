@@ -56,7 +56,7 @@ def test_shellcheck_clean():
     assert len(files) >= len(KINDS) + 1
     proc = subprocess.run([SHELLCHECK, "-x", "-s", "sh"] + files, capture_output=True, text=True)
     assert proc.returncode == 0, proc.stdout
-    fixtures = [str(REPO / "tests/fixtures/C/bin/env"), str(STUBTREE / "runtime/bin/mu2edaq-dotfiles")]
+    fixtures = [str(STUBTREE / "runtime/bin/mu2edaq-dotfiles"), str(STUBTREE / "runtime/libexec/mu2edaq-verify-tag")]
     proc = subprocess.run([SHELLCHECK, "-s", "sh"] + fixtures, capture_output=True, text=True)
     assert proc.returncode == 0, proc.stdout
 
