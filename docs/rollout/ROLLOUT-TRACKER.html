@@ -67,10 +67,10 @@ footer{color:var(--muted);font-size:.85rem;padding:2rem 1rem}
 <div class="card"><h3>Phases (7)</h3><p><span class="chip tone-ok">done</span>&#160;4 <span class="chip tone-active">in-progress</span>&#160;1 <span class="chip tone-idle">pending</span>&#160;2</p></div>
 <div class="card"><h3>Gates (6)</h3><p><span class="chip tone-ok">done</span>&#160;1 <span class="chip tone-active">in-progress</span>&#160;2 <span class="chip tone-idle">pending</span>&#160;3</p></div>
 <div class="card"><h3>Streams (23)</h3><p><span class="chip tone-ok">done</span>&#160;18 <span class="chip tone-idle">pending</span>&#160;4 <span class="chip tone-bad">blocked</span>&#160;1</p></div>
-<div class="card"><h3>Tests (48)</h3><p><span class="chip tone-ok">pass</span>&#160;23 <span class="chip tone-active">partial</span>&#160;8 <span class="chip tone-idle">pending</span>&#160;15 <span class="chip tone-bad">blocked</span>&#160;1 <span class="chip tone-bad">fail</span>&#160;1</p></div>
+<div class="card"><h3>Tests (48)</h3><p><span class="chip tone-ok">pass</span>&#160;23 <span class="chip tone-active">partial</span>&#160;8 <span class="chip tone-idle">pending</span>&#160;16 <span class="chip tone-bad">fail</span>&#160;1</p></div>
 <div class="card"><h3>Decisions (24)</h3><p><span class="chip tone-ok">confirmed</span>&#160;22 <span class="chip tone-warn">default</span>&#160;2</p></div>
 <div class="card"><h3>Risks (10)</h3><p><span class="chip tone-active">partial</span>&#160;1 <span class="chip tone-idle">open</span>&#160;9</p></div>
-<div class="card"><h3>Needs user (10)</h3><p><span class="chip tone-idle">pending</span>&#160;10</p></div>
+<div class="card"><h3>Needs user (10)</h3><p><span class="chip tone-ok">done</span>&#160;1 <span class="chip tone-idle">pending</span>&#160;9</p></div>
 </div>
 <h3>Methodology</h3>
 <ul><li>Contract first: docs/INTERFACES.md is binding and wins over docs/DESIGN.md.</li><li>Parallel streams in git worktrees under mu2edaq-main/wt/, one branch per stream, merged fast-forward by the merge captain (D16).</li><li>Each stream owns a fixed set of paths; cross-ownership changes go through docs/rollout/handoff/&lt;stream&gt;.md.</li><li>Hermetic tests first (real shells in temporary HOMEs, recording shims), then a read-only baseline report, a sandbox on every host class, canaries, a pause for the user, then waves (D14).</li><li>Correctness before features: non-interactive shells run builtins only and print nothing; frozen stubs carry an out-of-band kill switch.</li></ul>
@@ -175,7 +175,7 @@ footer{color:var(--muted);font-size:.85rem;padding:2rem 1rem}
 <tr><th scope="row">H-23</th><td>H-07 and H-22 inside the almalinux:9 and almalinux:10 containers</td><td><span class="chip tone-ok">pass</span></td></tr>
 </tbody></table></div>
 <h3 id="tests-S">S: Live sandbox (each run checks zero writes to the real home)</h3>
-<p><span class="chip tone-active">partial</span>&#160;8 <span class="chip tone-idle">pending</span>&#160;1 <span class="chip tone-bad">blocked</span>&#160;1 <span class="chip tone-bad">fail</span>&#160;1</p>
+<p><span class="chip tone-active">partial</span>&#160;8 <span class="chip tone-idle">pending</span>&#160;2 <span class="chip tone-bad">fail</span>&#160;1</p>
 <div class="scroll" role="region" aria-labelledby="t-tests-S-cap" tabindex="0">
 <table id="t-tests-S">
 <caption id="t-tests-S-cap">Tests S</caption>
@@ -187,7 +187,7 @@ footer{color:var(--muted);font-size:.85rem;padding:2rem 1rem}
 <tr><th scope="row">S-03r</th><td>mc1-worker-05 as mu2etem, root mode <small>2026-12-09: ok, real home unchanged, 0 B non-interactive; bash -l -i 386 ms total</small></td><td><span class="chip tone-active">partial</span></td></tr>
 <tr><th scope="row">S-04</th><td>mc1-cr-01 (AlmaLinux 10) <small>2026-12-09 AlmaLinux 10.3: ok, real home unchanged, 0 B non-interactive; bash -l -i 267 ms total</small></td><td><span class="chip tone-active">partial</span></td></tr>
 <tr><th scope="row">S-05</th><td>mu2egateway01 <small>2026-12-09: ok (ssh class mc2), real home unchanged, 0 B non-interactive; bash -l -i 594 ms total</small></td><td><span class="chip tone-active">partial</span></td></tr>
-<tr><th scope="row">S-06</th><td>mu2edaq04 (test stand) <small>waits for U7 (changed host key)</small></td><td><span class="chip tone-bad">blocked</span></td></tr>
+<tr><th scope="row">S-06</th><td>mu2edaq04 (test stand) <small>U7 done (old known_hosts entry removed); run with the sandbox rerun</small></td><td><span class="chip tone-idle">pending</span></td></tr>
 <tr><th scope="row">S-07</th><td>g2gateway01 <small>2026-12-09: probe timed out (rc 255, 33 s, no stderr) right after two runs had jumped through it; likely its new-connection limit; rerun after the pacing fix</small></td><td><span class="chip tone-bad">fail</span></td></tr>
 <tr><th scope="row">S-08</th><td>bundle transport <small>2026-12-09 mu2ehwdev@mc1-worker-05 root --transport bundle: ok, real home unchanged; bash -l -i 505 ms total</small></td><td><span class="chip tone-active">partial</span></td></tr>
 <tr><th scope="row">S-09</th><td>baseline report across the whole fleet</td><td><span class="chip tone-active">partial</span></td></tr>
@@ -393,7 +393,7 @@ footer{color:var(--muted);font-size:.85rem;padding:2rem 1rem}
 <tr><th scope="row">U3</th><td>Canary go/no-go after running the DESIGN C.6 checklist.</td><td>P5 pause (G3)</td><td><span class="chip tone-idle">pending</span></td></tr>
 <tr><th scope="row">U4</th><td>Schedule wave 4 (mu2edaq, mu2eshift, mu2ecr01-06) outside data taking.</td><td>before F-W4</td><td><span class="chip tone-idle">pending</span></td></tr>
 <tr><th scope="row">U6</th><td>After U1 and U2: approve merging mu2edaq-kerberos v1.3.0 to main and tagging it (power-recovery&#x27;s ticket minting then uses mgr-01).</td><td>after U2</td><td><span class="chip tone-idle">pending</span></td></tr>
-<tr><th scope="row">U7</th><td>Verify mu2edaq04&#x27;s new ECDSA host key (SHA256:rhNLTjC19stI/5IQXl1eXU4oHSg5buiO22SdAp+kmCE) out of band, then ssh-keygen -R mu2edaq04.fnal.gov and rerun its baseline.</td><td>before S-08 (teststand sandbox)</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">U7</th><td>(2026-12-09: user removed the old, stale entry) Verify mu2edaq04&#x27;s new ECDSA host key (SHA256:rhNLTjC19stI/5IQXl1eXU4oHSg5buiO22SdAp+kmCE) out of band, then ssh-keygen -R mu2edaq04.fnal.gov and rerun its baseline.</td><td>before S-08 (teststand sandbox)</td><td><span class="chip tone-ok">done</span></td></tr>
 <tr><th scope="row">U8</th><td>chmod 600 the private keys readable by others in 2 accounts on mgr-01 (W_SSH_PERMS in S-09); keys are diagnosed only, never written.</td><td>before G3</td><td><span class="chip tone-idle">pending</span></td></tr>
 <tr><th scope="row">U9</th><td>Rotate the secrets found in mu2eshift and mu2eraw login files after the install moves them to secrets.env.</td><td>after their wave</td><td><span class="chip tone-idle">pending</span></td></tr>
 <tr><th scope="row">U10</th><td>Open 8200/tcp on mu2e-mgr-01 to the DAQ hosts (or fix CA trust) once the report names the reason openbao is unreachable.</td><td>before U1 is useful</td><td><span class="chip tone-idle">pending</span></td></tr>

@@ -346,7 +346,7 @@ tests:
       - {id: S-03r, covers: "mc1-worker-05 as mu2etem, root mode", status: partial, note: "2026-12-09: ok, real home unchanged, 0 B non-interactive; bash -l -i 386 ms total"}
       - {id: S-04, covers: mc1-cr-01 (AlmaLinux 10), status: partial, note: "2026-12-09 AlmaLinux 10.3: ok, real home unchanged, 0 B non-interactive; bash -l -i 267 ms total"}
       - {id: S-05, covers: mu2egateway01, status: partial, note: "2026-12-09: ok (ssh class mc2), real home unchanged, 0 B non-interactive; bash -l -i 594 ms total"}
-      - {id: S-06, covers: mu2edaq04 (test stand), status: blocked, note: "waits for U7 (changed host key)"}
+      - {id: S-06, covers: mu2edaq04 (test stand), status: pending, note: "U7 done (old known_hosts entry removed); run with the sandbox rerun"}
       - {id: S-07, covers: g2gateway01, status: fail, note: "2026-12-09: probe timed out (rc 255, 33 s, no stderr) right after two runs had jumped through it; likely its new-connection limit; rerun after the pacing fix"}
       - {id: S-08, covers: bundle transport, status: partial, note: "2026-12-09 mu2ehwdev@mc1-worker-05 root --transport bundle: ok, real home unchanged; bash -l -i 505 ms total"}
       - {id: S-09, covers: baseline report across the whole fleet, status: partial}
@@ -591,7 +591,7 @@ needs_user:
   - {id: U3, status: pending, item: Canary go/no-go after running the DESIGN C.6 checklist., when: P5 pause (G3)}
   - {id: U4, status: pending, item: "Schedule wave 4 (mu2edaq, mu2eshift, mu2ecr01-06) outside data taking.", when: before F-W4}
   - {id: U6, status: pending, item: "After U1 and U2: approve merging mu2edaq-kerberos v1.3.0 to main and tagging it (power-recovery's ticket minting then uses mgr-01).", when: after U2}
-  - {id: U7, status: pending, item: "Verify mu2edaq04's new ECDSA host key (SHA256:rhNLTjC19stI/5IQXl1eXU4oHSg5buiO22SdAp+kmCE) out of band, then ssh-keygen -R mu2edaq04.fnal.gov and rerun its baseline.", when: before S-08 (teststand sandbox)}
+  - {id: U7, status: done, item: "(2026-12-09: user removed the old, stale entry) Verify mu2edaq04's new ECDSA host key (SHA256:rhNLTjC19stI/5IQXl1eXU4oHSg5buiO22SdAp+kmCE) out of band, then ssh-keygen -R mu2edaq04.fnal.gov and rerun its baseline.", when: before S-08 (teststand sandbox)}
   - {id: U8, status: pending, item: "chmod 600 the private keys readable by others in 2 accounts on mgr-01 (W_SSH_PERMS in S-09); keys are diagnosed only, never written.", when: before G3}
   - {id: U9, status: pending, item: "Rotate the secrets found in mu2eshift and mu2eraw login files after the install moves them to secrets.env.", when: after their wave}
   - {id: U10, status: pending, item: "Open 8200/tcp on mu2e-mgr-01 to the DAQ hosts (or fix CA trust) once the report names the reason openbao is unreachable.", when: before U1 is useful}
