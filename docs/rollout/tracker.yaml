@@ -92,7 +92,7 @@ phases:
     summary: Read-only fleet baseline report (S-09, S-10), then sandbox installs (--home tmp) on every host class (S-01..S-08).
     details:
       - "S-09 mgr-01 (root mode, 2026-12-09): 19 accounts collected, 2 absent (mu2epro, mu2ebatch), 0 errors. W_LEGACY_FILES 16 (hand edits to review before install), W_K5LOGIN_MALFORMED 12, W_SSH_PERMS 7 (2 accounts with private keys readable by others), W_SECRET_IN_DOTFILE 2 (mu2eshift, mu2eraw), W_SHARED_VAULT_TOKEN 1 (mu2eshift)."
-      - "S-09b representative hosts (2026-12-09): mc1-worker-05 root (21 targets), trk-01, mc1-cr-01, mu2egateway01 login; 0 throttled. mu2edaq04 refused: its ECDSA host key changed (user to verify out of band)."
+      - "S-09b representative hosts (2026-12-09): mc1-worker-05 root (21 targets), trk-01, mc1-cr-01, mu2egateway01 login; 0 throttled. mu2edaq04 refused at first (a stale ECDSA entry in the operator's known_hosts, removed by the user, U7); rerun 23:01: collected, 0 errors, 9 warnings (hand-edited .bashrc/.bash_profile/.profile, 8 malformed .k5login lines, no keytab, ~/.ssh/config 0644), /home nfs4 from mu2edaq13-ctrl:/home, openbao timeout (curl 28)."
       - "Facts: MC-1 worker /home is nfs4 from mu2e-mc1-worker-17:/nfshome (one domain, not 18 local homes); mu2egateway01 and mu2e-trk-01 mount mgr-01's /home; mc1-cr-01 local XFS, AlmaLinux 10.3. mu2ecrv and mu2ecr01-06 have no home on MC-1."
       - "G2 sandboxes 2026-12-09 (v0.9.0): 7 of 8 passed functionally (install from the signed tag, verify, logins, uninstall; real home unchanged; 0 B from sh -l and bash -c true). The login-time criterion cannot be judged yet: the sandbox measured one total wall time per command (bash -l -i 267-623 ms) with no baseline; S-07 g2gateway01 timed out after a burst of jump connections from back-to-back runs. Fix in progress: baseline and samples in the sandbox, persistent pacing including jump hosts (contract 1.7)."
       - "Report defects found: a missing home reported as E_TOOL_BROKEN; openbao probe gives no reason (unreachable from every host but mgr-01). Fixed in contract 1.6 (report): I_NO_HOME/E_HOME_MISSING, vault.reason, the ssh class follows the home domain (mu2egateway* -> mc2, captain 2026-12-09), deploy refuses and the report flags a domain over two ssh classes (W_DOMAIN_MIXED_SSH_CLASS, 50 codes), an unenterable home is E_HOME_NOT_OWNED/E_HOME_NOT_WRITABLE."
@@ -393,7 +393,7 @@ compat:
        kinds: [expert, shifter]}
     - {id: mc1-gateway, label: mc1-gateway (g2gateway01-02), os: unknown, home: unknown,
        kinds: [expert, shifter]}
-    - {id: teststand, label: teststand (IERC), os: unknown, home: unknown,
+    - {id: teststand, label: teststand (IERC), os: "AlmaLinux 9.9 (mu2edaq04)", home: "NFS client of mu2edaq13-ctrl:/home (mu2edaq04)",
        kinds: [expert, hwtest]}
   account_kinds:
     - {id: expert, label: expert, accounts: [mu2edaq]}
@@ -451,11 +451,11 @@ os_tools:
                ssh-selector: absent, uv: unknown}
       notes: "mu2egateway01 mounts mgr-01's /home (same domain as MC-2); g2gateway01-02 not yet surveyed."
     - host: IERC test stands
-      os: unknown
-      source: not surveyed
-      values: {bash: unknown, tcsh: unknown, git: unknown, gh: unknown, bao: unknown, python3: unknown,
-               ssh-selector: unknown, uv: unknown}
-      notes: "Filled in by the G1 baseline report (S-09)."
+      os: "AlmaLinux 9.9 (mu2edaq04)"
+      source: baseline report 2026-12-09 (mu2edaq04, login)
+      values: {bash: "5.1", tcsh: absent, git: "2.52.1", gh: absent, bao: absent, python3: "3.9.25",
+               ssh-selector: absent, uv: unknown}
+      notes: "/home is nfs4 from mu2edaq13-ctrl.fnal.gov:/home; github.com reachable; openbao on mgr-01:8200 times out (curl exit 28)."
 
 decisions:
   - {id: D1, status: confirmed, text: "New public repo Mu2e/mu2edaq-bootstrap, a submodule of mu2edaq-main. The collaboration Bootstrap repo is not touched."}
@@ -573,7 +573,7 @@ risks:
     owner: C, captain (G1)
     status: open
   - id: R10
-    risk: "openbao on mu2e-mgr-01:8200 answers only on mgr-01 itself: unreachable from trk-01, mu2egateway01, mc1-worker-05 and mc1-cr-01 (S-09b)."
+    risk: "openbao on mu2e-mgr-01:8200 answers only on mgr-01 itself: unreachable from trk-01, mu2egateway01, mc1-worker-05 and mc1-cr-01 (S-09b); from mu2edaq04 the new probe says timeout (curl exit 28), i.e. packets dropped by a firewall, not TLS."
     mitigation: "VAULT_LOGIN/VAULT_SECRETS stay off; the report now records the reason (dns/refused/timeout/tls); then open 8200/tcp to the DAQ subnets or fix CA trust before U1 matters."
     owner: captain (diagnosis), user (firewall)
     status: open
