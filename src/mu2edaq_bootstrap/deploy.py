@@ -522,6 +522,25 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     except (Interrupted, KeyboardInterrupt):
         out.warn("interrupted")
         return EXIT["aborted"]
+    except (RunError, OSError) as exc:
+        # A run directory that cannot be created or read (permissions, a torn journal line, a
+        # malformed meta.json): a precondition, never exit 1 ("some targets blocked").
+        return _internal_exit(out, exc, "E_PRECONDITION")
+    except Exception as exc:  # noqa: BLE001 - the last resort: never let exit 1 mean a crash
+        return _internal_exit(out, exc, "E_INTERNAL")
+
+
+def _internal_exit(out: Output, exc: BaseException, code: str) -> int:
+    """One line (and the JSON error document) for an error that ends the tool; exit 3, so it never
+    reads as 1 = "some targets blocked, skipped or with a warning". MU2EDAQ_DOTFILES_DEBUG=1
+    prints the traceback as well."""
+    out.warn("error (%s): %s: %s" % (code, type(exc).__name__, exc))
+    if os.environ.get("MU2EDAQ_DOTFILES_DEBUG"):
+        import traceback
+        traceback.print_exception(type(exc), exc, exc.__traceback__, file=sys.stderr)
+    out.emit({"schema": "mu2edaq-bootstrap/deploy-result/1", "exit_code": EXIT["precondition"],
+              "error": "%s: %s" % (type(exc).__name__, exc), "code": code})
+    return EXIT["precondition"]
 
 
 def _settings(ns: argparse.Namespace, out: Output) -> Any:
@@ -614,6 +633,8 @@ def cmd_new_run(ns: argparse.Namespace, argv: List[str], out: Output) -> int:
         run = RunDir.create(runs_dir, command, getattr(ns, "wave", None))
     except RunError as exc:
         raise UsageError(str(exc)) from None
+    except OSError as exc:
+        raise PreconditionError("cannot create a run directory in %s: %s" % (runs_dir, exc)) from None
     for name, data in trees.items():
         run.write_bytes("tree.tar.gz" if name == "plain" else "tree-%s.tar.gz" % name, data)
     cfg = None
