@@ -226,6 +226,8 @@ def test_installed_schema():
     # A dev install from a plain tree (no git) has no commit (A4 hand-off 3.11, R11): null, never "".
     assert js.validate(dict(dev, commit=None), schema) == []
     assert js.validate(dict(dev, commit=""), schema)
+    # ... and only there: a vX.Y.Z release always names its commit (INTERFACES 17.1 OD-7).
+    assert js.validate(dict(doc, commit=None), schema)
 
 
 def test_harness_installed_json_matches_but_for_empty_strings(tmp_path, repo_root):

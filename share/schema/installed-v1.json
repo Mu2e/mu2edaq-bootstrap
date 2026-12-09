@@ -12,7 +12,7 @@
   "properties": {
     "schema": {"const": "mu2edaq-dotfiles/installed/1"},
     "version": {"type": "string", "pattern": "^(v[0-9]+\\.[0-9]+\\.[0-9]+|dev-[0-9a-f]{7})$", "description": "the tag (v0.9.0) or dev-<sha7>"},
-    "commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$", "description": "the release commit; null only for a dev install from a plain tree without git (A4 hand-off 3.11)"},
+    "commit": {"type": ["string", "null"], "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$", "description": "the release commit; null only for a dev install from a plain tree without git (A4 hand-off 3.11; a tag release always has one, see the if/then below)"},
     "release_id": {
       "type": "string",
       "pattern": "^[A-Za-z0-9._@+-]+$",
@@ -26,5 +26,8 @@
     "signer_fpr": {"type": ["string", "null"], "pattern": "^[0-9A-Fa-f]{40}([0-9A-Fa-f]{24})?$"},
     "deploy_run": {"type": ["string", "null"], "pattern": "^[A-Za-z0-9._@:+-]+$"},
     "manifest_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
-  }
+  },
+  "if": {"required": ["version"], "properties": {"version": {"type": "string", "pattern": "^v"}}},
+  "then": {"properties": {"commit": {"type": "string"}}},
+  "$comment": "INTERFACES 17.1 OD-7: commit may be null only when version is dev-*; a vX.Y.Z release names its commit."
 }
