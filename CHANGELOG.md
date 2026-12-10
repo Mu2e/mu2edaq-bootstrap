@@ -3,6 +3,20 @@
 All notable changes to mu2edaq-bootstrap. Versions are strict, annotated, GPG-signed tags `vX.Y.Z` whose `VERSION`
 file equals the tag (decisions D20, D21); see `docs/OPERATIONS.md` section 4 for cutting a release.
 
+## [Unreleased] - 0.9.2
+
+### Person capture from the forwarded login ticket (contract 1.7 (krb))
+
+- **Fixed: no person was ever captured from a forwarded (`ssh -K`) login ticket, and that ticket was not destroyed.**
+  sshd names its per-login cache from OpenSSH's template `krb5cc_<uid>_XXXXXXXXXX`, of which glibc's `mkstemp` fills
+  only the last six characters: `FILE:/tmp/krb5cc_51937_XXXX43y1Bv` (seen on mu2e-mc1-cr-04, AlmaLinux 10.3; EL9 is
+  the same). `df_cc_class` required exactly 6 characters after `krb5cc_<uid>_`, so the cache was `other`: the banner
+  said `person none`, `mu2e-whoami` showed no person, and the person's TGT stayed in sshd's cache (readable by every
+  user of the account) until sshd removed it at logout. A `delegated` cache is now `FILE:/tmp/krb5cc_<uid>_` plus 6
+  to 16 characters from `[A-Za-z0-9]`; the person is captured, the ticket destroyed, and the group ticket made in a
+  new private cache, as D13/D22 intended. Decision-table row `delegated-sshd-name-person-login` (fails on 0.9.1 in
+  bash, dash and tcsh) and classifier cases for the real name.
+
 ## [0.9.1] - 2026-12-10
 
 Contract 1.7. The login runtime, stubs, ssh fragments and signer keys are unchanged from 0.9.0; this release carries

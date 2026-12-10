@@ -51,7 +51,10 @@ CLASS_CASES = [
     ("", "shared"), ("KCM:", "shared"), ("FILE:/tmp/krb5cc_55438", "shared"), ("/tmp/krb5cc_55438", "shared"),
     ("KCM:55438", "shared"), ("KEYRING:persistent:55438", "shared"),
     ("FILE:/tmp/krb5cc_55438_AbC123", "delegated"), ("FILE:/tmp/krb5cc_55438_zzzzzz", "delegated"),
-    ("FILE:/tmp/krb5cc_55438_AbC12", "other"), ("FILE:/tmp/krb5cc_55438_AbC1234", "other"),
+    ("FILE:/tmp/krb5cc_55438_AbC12", "other"), ("FILE:/tmp/krb5cc_55438_AbC1234", "delegated"),
+    # sshd's real name on EL9/EL10 (OpenSSH's 10-X template, glibc fills the last 6; live mu2e-mc1-cr-04)
+    ("FILE:/tmp/krb5cc_55438_XXXX43y1Bv", "delegated"), ("FILE:/tmp/krb5cc_55438_" + "a" * 16, "delegated"),
+    ("FILE:/tmp/krb5cc_55438_" + "a" * 17, "other"), ("FILE:/tmp/krb5cc_55438_XXXX43y1B-", "other"),
     ("FILE:/tmp/krb5cc_55438_Ab_123", "other"), ("FILE:/tmp/krb5cc_55438_Ab-123", "other"),
     ("/tmp/krb5cc_55438_AbC123", "other"),
     ("FILE:/tmp/krb5cc_55438_mu2e_0123456789abcdef", "ours"), ("FILE:/tmp/krb5cc_55438_mu2e_", "ours"),

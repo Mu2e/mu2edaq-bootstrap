@@ -59,7 +59,9 @@ decisions of 2026-12-09 in INTERFACES §17.1 (and B.15 below for the release-key
   - cluster "mu2e-vault", raft storage, HA active;
   - valid TLS at `https://mu2e-mgr-01.fnal.gov:8200`;
   - `/etc/openbao.d/krb5` exists.
-- `/etc/krb5.conf` has no `default_ccache_name`, so the default cache is `FILE:/tmp/krb5cc_<uid>`. sshd gives each login its own `FILE:/tmp/krb5cc_<uid>_XXXXXX`.
+- `/etc/krb5.conf` has no `default_ccache_name`, so the default cache is `FILE:/tmp/krb5cc_<uid>`. sshd gives each login its own `FILE:/tmp/krb5cc_<uid>_XXXX<6 random>` (OpenSSH's 10-X template; glibc's
+  `mkstemp` fills the last 6. Corrected 2026-12-10 on mu2e-mc1-cr-04: the survey's `_XXXXXX` reading made the
+  runtime require exactly 6 characters and miss every forwarded login ticket).
 
 **Live ~mu2eshift**
 - Login files:

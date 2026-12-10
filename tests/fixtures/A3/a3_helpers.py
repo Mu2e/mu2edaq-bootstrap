@@ -367,7 +367,7 @@ def cc_class(cc: Optional[str], uid: str = UID, ssh_connection: bool = False) ->
         return "shared"
     if cc.startswith("FILE:/tmp/krb5cc_%s_mu2e_" % uid):
         return "ours"
-    if re.match(r"^FILE:/tmp/krb5cc_%s_[A-Za-z0-9]{6}$" % uid, cc):
+    if re.match(r"^FILE:/tmp/krb5cc_%s_[A-Za-z0-9]{6,16}$" % uid, cc):  # 1.7 (krb): sshd's XXXX<6 random>
         return "delegated"
     if cc.startswith("KCM:%s:" % uid) and len(cc) > len("KCM:%s:" % uid) and ssh_connection:
         return "delegated"

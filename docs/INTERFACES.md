@@ -802,7 +802,9 @@ The grammar (A0 §1.5; `lib/core.sh`, `mu2edaq-dotenv --csh` and `doctor` implem
 - `T` is the output of `tty`, or `notty`. `uid` comes from `id -u`; it is never hard-coded.
 - **Cache classes** (`df_cc_class`):
   - `shared`: an empty `KRB5CCNAME`, `FILE:/tmp/krb5cc_<uid>`, `/tmp/krb5cc_<uid>`, `KCM:`, `KCM:<uid>`, or `KEYRING:persistent:<uid>`;
-  - `delegated`: `FILE:/tmp/krb5cc_<uid>_` followed by exactly 6 characters from `[A-Za-z0-9]`, or `KCM:<uid>:*` when `SSH_CONNECTION` is set;
+  - `delegated`: `FILE:/tmp/krb5cc_<uid>_` followed by 6 to 16 characters from `[A-Za-z0-9]` (sshd's per-login
+    cache: OpenSSH's template `krb5cc_<uid>_XXXXXXXXXX`, of which glibc's `mkstemp` fills only the last 6, e.g.
+    `FILE:/tmp/krb5cc_51937_XXXX43y1Bv`; 1.7 (krb), was "exactly 6"), or `KCM:<uid>:*` when `SSH_CONNECTION` is set;
   - `ours`: `FILE:/tmp/krb5cc_<uid>_mu2e_*`;
   - `other`: anything else.
 - **Person:** a principal `name@KRB_REALM` where `name` contains no `/` and is not a group account (`generated/accounts.tsv`).
@@ -1768,6 +1770,11 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   the frame ended 124 with empty status output (`E_TOOL_BROKEN`; CI runs 48422518096, 48452752790, 48465387626,
   `test_plan_install_verify_and_report_with_the_real_tree`). Now 110 s. The report's per-account limit follows the
   same setting.
+- **1.7 (krb) (2026-12-10).** §10: a `delegated` cache is `FILE:/tmp/krb5cc_<uid>_` followed by 6 to 16 characters
+  from `[A-Za-z0-9]` (was exactly 6). sshd's real per-login cache on EL9/EL10 is `FILE:/tmp/krb5cc_<uid>_XXXX` plus
+  six random characters (OpenSSH's 10-X template, of which glibc's `mkstemp` fills the last 6); the survey of
+  2026-12-08 read it as `_XXXXXX`. Found on canary C-03 (mu2e-mc1-cr-04): `person none` after `ssh -K`, and the
+  person's TGT was neither captured nor destroyed. Release 0.9.2.
 ## 17. Open decisions
 
 Items the hand-offs left for the captain or the user, or on which two hand-offs disagree. Each has the behaviour

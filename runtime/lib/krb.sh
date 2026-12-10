@@ -229,9 +229,12 @@ df_cc_class() {
         printf 'ours\n'
         return 0
         ;;
-      "FILE:/tmp/krb5cc_${_df_cl_uid}_"??????)
+      "FILE:/tmp/krb5cc_${_df_cl_uid}_"??????*)
+        # sshd's per-login cache: OpenSSH's template krb5cc_<uid>_XXXXXXXXXX, of which glibc's
+        # mkstemp fills only the last 6 (FILE:/tmp/krb5cc_51937_XXXX43y1Bv on EL9/EL10), so
+        # 6 to 16 characters from [A-Za-z0-9] (1.7 (krb); 1.0-1.7 required exactly 6).
         case ${_df_cl_cc#"FILE:/tmp/krb5cc_${_df_cl_uid}_"} in
-          *[!A-Za-z0-9]*) ;;
+          *[!A-Za-z0-9]* | ?????????????????*) ;;
           *)
             printf 'delegated\n'
             return 0

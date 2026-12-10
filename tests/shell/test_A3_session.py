@@ -66,8 +66,12 @@ PERSON_ENV = {"MU2EDAQ_PERSON": "someone", "MU2EDAQ_PERSON_SRC": "mu2e-identity"
 VAULT_ENV = {"VAULT_TOKEN": "s.oldtoken", "BAO_TOKEN": "s.oldtoken"}
 SAME_TTY_OURS = {"KRB5CCNAME": h.OURS, "MU2EDAQ_KRB_CC": h.OURS, "MU2EDAQ_KRB_TTY": h.TTY}
 
+# sshd's real per-login cache on EL9/EL10 (OpenSSH's 10-X template; glibc's mkstemp fills the last 6), as seen on
+# mu2e-mc1-cr-04 on 2026-12-10, where 1.0-1.7 classed it "other": no person, and the person's TGT was not destroyed.
+DELEGATED_SSHD = "FILE:/tmp/krb5cc_%s_XXXX43y1Bv" % h.UID
+
 ROWS = [
-    # --- delegated (sshd's FILE:/tmp/krb5cc_<uid>_XXXXXX) holding a person ----------------
+    # --- delegated (sshd's FILE:/tmp/krb5cc_<uid>_XXXX<6 random>) holding a person ---------
     Row("delegated-person-login", env={"KRB5CCNAME": h.DELEGATED}, caches={h.DELEGATED: h.PERSON_P},
         login=True, kinit=OWN_KINIT, destroyed=[h.DELEGATED], person=True),
     Row("delegated-person-nonlogin", env={"KRB5CCNAME": h.DELEGATED}, caches={h.DELEGATED: h.PERSON_P},
@@ -201,6 +205,9 @@ ROWS = [
                                                 "MU2EDAQ_KRB_PREV": h.OURS, **PERSON_ENV},
         caches={h.DELEGATED: h.PERSON_P}, login=True, kinit=OWN_KINIT, destroyed=[h.DELEGATED],
         person=True, unset=("MU2EDAQ_KRB_PREV",)),
+    # appended (indices above are used by other tests): sshd's real cache name, 1.7 (krb)
+    Row("delegated-sshd-name-person-login", env={"KRB5CCNAME": DELEGATED_SSHD}, caches={DELEGATED_SSHD: h.PERSON_P},
+        login=True, kinit=OWN_KINIT, destroyed=[DELEGATED_SSHD], person=True),
 ]
 
 
