@@ -3,7 +3,11 @@
 All notable changes to mu2edaq-bootstrap. Versions are strict, annotated, GPG-signed tags `vX.Y.Z` whose `VERSION`
 file equals the tag (decisions D20, D21); see `docs/OPERATIONS.md` section 4 for cutting a release.
 
-## [Unreleased] - 0.9.1
+## [0.9.1] - 2026-12-10
+
+Contract 1.7. The login runtime, stubs, ssh fragments and signer keys are unchanged from 0.9.0; this release carries
+the operator-side changes of the live checks (sandbox measurement, persistent pacing, the verify timeout) and is the
+release of the canary update drill (C-06): canary accounts on v0.9.0 are offered it at login.
 
 ### Verify timeout (contract 1.7 (verify timeout))
 
