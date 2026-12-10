@@ -56,7 +56,7 @@ footer{color:var(--muted);font-size:.85rem;padding:2rem 1rem}
 <header>
 <h1>mu2edaq-bootstrap rollout tracker</h1>
 <p class="sub">github.com/Mu2e/mu2edaq-bootstrap (public; submodule of Mu2e/mu2edaq-main)</p>
-<p class="sub">Updated 2026-12-09. Version 0.9.0 (signed tag v0.9.0 at 49139ad, 2026-12-09; contract 1.6).</p>
+<p class="sub">Updated 2026-12-09. Version 0.9.1 (signed tags v0.9.0 at 49139ad and v0.9.1 at 3b37501; contract 1.7).</p>
 </header>
 <nav aria-label="Sections"><ul><li><a href="#overview">Overview</a></li><li><a href="#phases">Phases</a></li><li><a href="#gates">Gates</a></li><li><a href="#streams">Streams</a></li><li><a href="#tests">Test matrix</a></li><li><a href="#compat">Compatibility matrix</a></li><li><a href="#os-tools">OS x tools</a></li><li><a href="#decisions">Decisions</a></li><li><a href="#ledger">Commit ledger</a></li><li><a href="#risks">Risks</a></li><li><a href="#needs-user">Needs user</a></li><li><a href="#deviations">Deviations</a></li></ul></nav>
 <main id="main">
@@ -355,6 +355,9 @@ footer{color:var(--muted);font-size:.85rem;padding:2rem 1rem}
 <tr><th scope="row">mu2edaq-bootstrap</th><td><code>b4b2dad</code></td><td>2026-12-09</td><td>P3</td><td>Lock races fixed (contract 1.6 (lock)): no pile-on into a fresh lock directory; stress harness</td></tr>
 <tr><th scope="row">mu2edaq-bootstrap</th><td><code>ae040df</code></td><td>2026-12-09</td><td>P4</td><td>Baseline report fixes (contract 1.6 (report)): I_NO_HOME, vault.reason, ssh class follows the home domain, unenterable homes</td></tr>
 <tr><th scope="row">mu2edaq-bootstrap</th><td><code>49139ad</code></td><td>2026-12-09</td><td>P3</td><td>Release 0.9.0: signed tag v0.9.0 (gate G0)</td></tr>
+<tr><th scope="row">mu2edaq-bootstrap</th><td><code>57ce4d9</code></td><td>2026-12-10</td><td>P5</td><td>verify timeout 180 s (the remote per-account limit was the 10 s floor; the intermittent CI failure)</td></tr>
+<tr><th scope="row">mu2edaq-bootstrap</th><td><code>3b37501</code></td><td>2026-12-10</td><td>P5</td><td>Release 0.9.1: signed tag v0.9.1 (runtime unchanged; the C-06 update drill)</td></tr>
+<tr><th scope="row">mu2edaq-bootstrap</th><td><code>b2f0f13</code></td><td>2026-12-10</td><td>P5</td><td>access_order mc2/gateway [login, root]; OD-16 (D22/D23) confirmed by the user</td></tr>
 <tr><th scope="row">mu2edaq-shifter-tools</th><td><code>e83d612</code></td><td>2026-12-08</td><td>P2</td><td>1.2.0: install-commands.sh, keyed ~/.mu2edaq/env writes (tag t01.02.00)</td></tr>
 <tr><th scope="row">mu2edaq-cluster-tools</th><td><code>1063921</code></td><td>2026-12-08</td><td>P2</td><td>1.1.1: MC1 gateways, Farm MC1 proxy_user (tag t01.01.01)</td></tr>
 <tr><th scope="row">mu2edaq-cluster-tools</th><td><code>6f97ffe</code></td><td>2026-12-08</td><td>P2</td><td>CI: actions pinned by SHA, ubuntu-24.04 runner; CI green again (was failing at startup since 2026-11-23)</td></tr>

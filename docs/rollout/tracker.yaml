@@ -18,7 +18,7 @@ project:
   name: mu2edaq-bootstrap
   repo: github.com/Mu2e/mu2edaq-bootstrap (public; submodule of Mu2e/mu2edaq-main)
   updated: "2026-12-09"
-  version: "0.9.0 (signed tag v0.9.0 at 49139ad, 2026-12-09; contract 1.6)"
+  version: "0.9.1 (signed tags v0.9.0 at 49139ad and v0.9.1 at 3b37501; contract 1.7)"
   summary: >-
     Managed, signed, hash-manifested login environment (bash primary; sh and csh/tcsh at parity)
     for the Mu2e DAQ group accounts on every DAQ host class (MC-2 / mgr-01 NFS domain, MC-1
@@ -511,6 +511,9 @@ ledger:
       - {sha: "b4b2dad", date: "2026-12-09", phase: P3, subject: "Lock races fixed (contract 1.6 (lock)): no pile-on into a fresh lock directory; stress harness"}
       - {sha: "ae040df", date: "2026-12-09", phase: P4, subject: "Baseline report fixes (contract 1.6 (report)): I_NO_HOME, vault.reason, ssh class follows the home domain, unenterable homes"}
       - {sha: "49139ad", date: "2026-12-09", phase: P3, subject: "Release 0.9.0: signed tag v0.9.0 (gate G0)"}
+      - {sha: "57ce4d9", date: "2026-12-10", phase: P5, subject: "verify timeout 180 s (the remote per-account limit was the 10 s floor; the intermittent CI failure)"}
+      - {sha: "3b37501", date: "2026-12-10", phase: P5, subject: "Release 0.9.1: signed tag v0.9.1 (runtime unchanged; the C-06 update drill)"}
+      - {sha: "b2f0f13", date: "2026-12-10", phase: P5, subject: "access_order mc2/gateway [login, root]; OD-16 (D22/D23) confirmed by the user"}
   - repo: mu2edaq-shifter-tools
     commits:
       - {sha: "e83d612", date: "2026-12-08", phase: P2, subject: "1.2.0: install-commands.sh, keyed ~/.mu2edaq/env writes (tag t01.02.00)"}
