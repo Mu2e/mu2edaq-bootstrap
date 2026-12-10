@@ -3,7 +3,11 @@
 All notable changes to mu2edaq-bootstrap. Versions are strict, annotated, GPG-signed tags `vX.Y.Z` whose `VERSION`
 file equals the tag (decisions D20, D21); see `docs/OPERATIONS.md` section 4 for cutting a release.
 
-## [Unreleased] - 0.9.3
+## [0.9.3] - 2026-12-10
+
+Contract 1.7. Person capture on hosts whose sshd delivers forwarded tickets into a shared KEYRING/KCM collection
+(mu2e-mc1-worker-17/18, AlmaLinux 10.3, `default_ccache_name = KEYRING:persistent:%{uid}`), next to the per-login FILE
+caches of the other hosts: mixed host environments are supported (user decision 2026-12-10).
 
 Contract 1.7 (krb collections). The login runtime changes in one place, `mu2edaq-session`; the operator tools are
 unchanged.
