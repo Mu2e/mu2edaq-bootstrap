@@ -118,7 +118,10 @@ over the baseline median (250; over it, the warning
 .BR W_LOGIN_BUDGET ).
 .TP
 .BR timeouts.connect ", " timeouts.probe ", " timeouts.install ", " timeouts.verify
-Seconds (15, 60, 900, 60).
+Seconds (15, 60, 900, 180).
+A deploy session bounds each account script remotely
+by the kind's timeout minus 10 + 2 x connect + 30 seconds
+(at least 10): 110 s for verify and status with the defaults.
 .TP
 .B min_ticket_minutes
 Minimum remaining Kerberos ticket lifetime at preflight (60).

@@ -1261,7 +1261,7 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   `auth_denied dns refused unreachable jump_down` (1.6: and `throttled`) or a connect/banner timeout; a local timeout or an ssh error after
   the payload was sent may have run the account script: `failed`, for install, uninstall and rollback with
   `E_OUTCOME_UNKNOWN`. The remote limit is `account_timeout = kind_timeout - (10 + 2 x connect_timeout + 30)`, at
-  least 10 s, so it fires before the local one. An account that `config/accounts.yaml` expects on the host's class is
+  least 10 s, so it fires before the local one. With the defaults (verify 180 s, connect 15 s) a verify or status account gets 110 s (1.7: it was 10 s with verify 60). An account that `config/accounts.yaml` expects on the host's class is
   taken out of scope as absent only on its own view or the root path, never on a probe account's login session
   (blocked `E_UNREACHABLE` otherwise). `--print-commands`: `commands.sh` holds every session to the total cap with
   round-wide slot directories. An error that ends the tool (a run directory that cannot be created or read, any
@@ -1761,6 +1761,13 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   - Test harness (§15): the fake fleet's `rate_limit` `style: drop`. Fleet test fixtures keep the state in their
     private `HOME`; a settings namespace without `pacing_state` (a run recorded before 1.7, unit tests) has none.
 
+- **1.7 (verify timeout) (2026-12-10).** `timeouts.verify` (`verify_timeout`) defaults to 180 s (was 60). With
+  `connect_timeout` 15 the remote per-account limit of a verify or status session, `kind_timeout - (10 + 2 x connect
+  + 30)`, was the 10 s floor: `status --json`, `verify --json` (two sha256 passes over the release, man pages
+  included since 1.5) and the shell checks of one account sometimes took longer on GitHub's container runners, and
+  the frame ended 124 with empty status output (`E_TOOL_BROKEN`; CI runs 48422518096, 48452752790, 48465387626,
+  `test_plan_install_verify_and_report_with_the_real_tree`). Now 110 s. The report's per-account limit follows the
+  same setting.
 ## 17. Open decisions
 
 Items the hand-offs left for the captain or the user, or on which two hand-offs disagree. Each has the behaviour

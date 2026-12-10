@@ -791,7 +791,7 @@ and adds g2gateway01/02.
      `E_OUTCOME_UNKNOWN`; its pre-state is journaled and `rollback --run` undoes such an install. Deploy does not run
      an extra status round to learn the state (`deploy verify` shows it). The remote account script is bounded by
      `account_timeout = kind_timeout - (10 + 2 x connect_timeout + 30)`, at least 10 s, so it ends before the local
-     limit.
+     limit. With the defaults (verify 180 s, connect 15 s) a verify or status account gets 110 s (1.7: it was 10 s with verify 60).
 5. **Post-run.** `runs/<id>/result.json` (`mu2edaq-bootstrap/deploy-result/1`, also the `--json` output); the run
    writes no `report.{json,txt,html}` (this section used to say it did): a fleet report comes from
    `mu2edaq-dotfiles-report`. Writing `report-raw/1` records into the run directory, so that `--from-dir runs/<id>`

@@ -5,6 +5,13 @@ file equals the tag (decisions D20, D21); see `docs/OPERATIONS.md` section 4 for
 
 ## [Unreleased] - 0.9.1
 
+### Verify timeout (contract 1.7 (verify timeout))
+
+- `timeouts.verify` defaults to 180 s (was 60): the remote per-account limit of verify and status sessions was the
+  10 s floor, which slow hosts and CI runners exceeded (frame exit 124, "status: empty status output",
+  `E_TOOL_BROKEN`). It is now 110 s with the default connect timeout. The e2e test prints the failing targets'
+  journal records when verify fails.
+
 ### Contract 1.7: sandbox measurement and persistent pacing
 
 Follows the first live G2 sandbox runs (2026-12-09 22:41-22:43 UTC, `mu2edaq-dotfiles-deploy sandbox --version v0.9.0`,

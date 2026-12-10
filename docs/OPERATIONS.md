@@ -315,7 +315,7 @@ A session that ended without its frame counts as never started (`blocked`) only 
 timeout, an ssh error after the payload was sent) may have run the account script: the target is `failed`, and for
 install, uninstall and rollback the code is `E_OUTCOME_UNKNOWN`. `bin/mu2edaq-dotfiles-deploy verify` shows the real
 state; `rollback --run` undoes such an install. The remote account script is bounded by `account_timeout =
-kind_timeout - (10 + 2 x connect_timeout + 30)` (at least 10 s), so it stops before the local limit.
+kind_timeout - (10 + 2 x connect_timeout + 30)` (at least 10 s), so it stops before the local limit. With the defaults (verify 180 s, connect 15 s) a verify or status account gets 110 s (1.7: it was 10 s with verify 60).
 
 Deploy-local codes (in `result.json` and the journal only):
 

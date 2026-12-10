@@ -156,7 +156,7 @@ FLEET_DEFAULTS: Dict[str, Option] = {
     "connect_timeout": Option(15, yaml="timeouts.connect", help="ssh ConnectTimeout in seconds"),
     "probe_timeout": Option(60, yaml="timeouts.probe", help="seconds allowed for a discovery session"),
     "install_timeout": Option(900, yaml="timeouts.install", help="seconds allowed for an install session"),
-    "verify_timeout": Option(60, yaml="timeouts.verify", help="seconds allowed for a verify/status session"),
+    "verify_timeout": Option(180, yaml="timeouts.verify", help="seconds allowed for a verify/status session"),
     "command_timeout": Option(None, kind="float", help="--command-timeout: replaces every per-kind timeout"),
     "min_ticket_minutes": Option(60, help="minimum remaining Kerberos ticket lifetime at preflight"),
     "transport": Option("auto", choices=("auto", "git", "bundle"), help="release transport"),
