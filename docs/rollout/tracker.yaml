@@ -18,7 +18,7 @@ project:
   name: mu2edaq-bootstrap
   repo: github.com/Mu2e/mu2edaq-bootstrap (public; submodule of Mu2e/mu2edaq-main)
   updated: "2026-12-09"
-  version: "0.9.2 (signed tags v0.9.0 49139ad, v0.9.1 3b37501, v0.9.2 b0cea76; contract 1.7)"
+  version: "0.9.3 (signed tags v0.9.0 49139ad, v0.9.1 3b37501, v0.9.2 b0cea76, v0.9.3 18a4e61; contract 1.7)"
   summary: >-
     Managed, signed, hash-manifested login environment (bash primary; sh and csh/tcsh at parity)
     for the Mu2e DAQ group accounts on every DAQ host class (MC-2 / mgr-01 NFS domain, MC-1
@@ -520,6 +520,8 @@ ledger:
       - {sha: "b2f0f13", date: "2026-12-10", phase: P5, subject: "access_order mc2/gateway [login, root]; OD-16 (D22/D23) confirmed by the user"}
       - {sha: "fe3b659", date: "2026-12-10", phase: P5, subject: "krb: sshd's real per-login cache name (krb5cc_<uid>_XXXX<6 random>); person capture from ssh -K never worked before (found on C-03)"}
       - {sha: "b0cea76", date: "2026-12-10", phase: P5, subject: "Release 0.9.2: signed tag v0.9.2 (the person-capture fix)"}
+      - {sha: "95b889c", date: "2026-12-10", phase: P6, subject: "Person capture from shared KEYRING/KCM collections (mc1-worker-17/18), no age check by default (live klist -f)"}
+      - {sha: "18a4e61", date: "2026-12-10", phase: P6, subject: "Release 0.9.3: signed tag v0.9.3 (mixed Kerberos host environments)"}
   - repo: mu2edaq-shifter-tools
     commits:
       - {sha: "e83d612", date: "2026-12-08", phase: P2, subject: "1.2.0: install-commands.sh, keyed ~/.mu2edaq/env writes (tag t01.02.00)"}
