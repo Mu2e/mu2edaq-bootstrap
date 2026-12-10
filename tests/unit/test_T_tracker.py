@@ -139,10 +139,11 @@ def test_required_content(data):
     assert {s["id"] for s in data["streams"]} == want_streams
     decisions = {d["id"]: d for d in data["decisions"]}
     assert sorted(decisions, key=lambda x: int(x[1:])) == ["D%d" % i for i in range(1, 25)]
+    # D22 and D23 were defaults until the user confirmed them at the G3 canary pause (OD-16, 2026-12-10).
     for d in ("D22", "D23"):
-        assert decisions[d]["status"] == "default"
-        assert decisions[d]["note"] == "default — re-confirm at canary pause"
-    assert all(decisions[d]["status"] == "confirmed" for d in decisions if d not in ("D22", "D23"))
+        assert decisions[d]["status"] == "confirmed"
+        assert "canary pause" in decisions[d]["note"]
+    assert all(decisions[d]["status"] == "confirmed" for d in decisions)
 
 
 def test_test_matrix_complete_and_valid(data):
@@ -185,7 +186,7 @@ def test_ledger_shas(data):
     (lambda d: d["os_tools"]["rows"][0]["values"].__setitem__("bash", 5.1), "quote versions"),
     (lambda d: d["project"].__setitem__("repo", "https://github.com/Mu2e/mu2edaq-bootstrap"), "URLs are not allowed"),
     (lambda d: d["decisions"].pop(21), "missing D22"),
-    (lambda d: d["decisions"][22].pop("note"), "needs a note"),
+    (lambda d: (d["decisions"][22].__setitem__("status", "default"), d["decisions"][22].pop("note")), "needs a note"),
     (lambda d: d["streams"][1]["depends_on"].append("ZZ"), "depends_on 'ZZ'"),
     (lambda d: d["compat"]["overrides"].append(
         {"host_class": "nope", "kind": "*", "mode": "cron", "status": "n/a", "note": "x"}), "unknown host_class"),
