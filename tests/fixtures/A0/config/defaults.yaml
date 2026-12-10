@@ -18,6 +18,8 @@ interactive:
   KRB_PRINCIPAL: ""
   KRB_REALM: EXAMPLE.ORG
   KRB_TIMEOUT: 11
+  KRB_COLLECTION_PERSON: "off"
+  KRB_COLLECTION_WINDOW: 77
   IDENTITY_AUTO: "off"
   IDENTITY_BIND: "off"
   VAULT_ADDR: "https://vault.example.org:8200"

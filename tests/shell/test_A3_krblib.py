@@ -129,6 +129,51 @@ PERSON_CASES = [
 ]
 
 
+COLL = "KEYRING:persistent:" + h.UID
+
+
+@pytest.mark.parametrize("year4", ["", "1"], ids=["yy", "yyyy"])
+@pytest.mark.parametrize("shell", SHELLS, ids=[s[0] for s in SHELLS])
+def test_cc_collection_ticket(shell, year4, rt, env, tmp_path):
+    """df_cc_collection_ticket reads klist -f (MIT time stamps in both year formats): the forwarded
+    flag, the start time against the window, the collection forms of the cache name."""
+    env = dict(env, SHIM_KRB5_DEFAULT_CC=COLL, SHIM_KLIST_YEAR4=year4)
+    krb_root = tmp_path / "krb"
+
+    def run(cc, window=None, uid=h.UID):
+        e = dict(env)
+        if window:
+            e["MU2EDAQ_DOTFILES_KRB_COLLECTION_WINDOW"] = window
+        body = "df_cc_collection_ticket %s %s; echo \"rc=$? p=$df_cc_coll_principal\"" % (h.sq(cc), h.sq(uid))
+        rc, out, err = _lib(shell[1], rt, body, e)
+        assert rc == 0, err
+        return out.strip()
+
+    ok = "rc=0 p=" + h.PERSON_P
+    h.write_cache(krb_root, COLL, h.PERSON_P, flags="fFRIA", age=3)
+    for cc in ("", COLL, COLL + ":" + h.UID, "KEYRING:persistent:%s:x" % h.UID):
+        assert run(cc) == ok, cc
+    # not a collection form: a FILE cache, another uid's keyring, a KCM subsidiary of another uid
+    for cc in ("FILE:/tmp/krb5cc_" + h.UID, "KEYRING:persistent:1000", "KCM:1000", COLL.replace("persistent", "session")):
+        assert run(cc).startswith("rc=1"), cc
+    assert run("", uid="") .startswith("rc=1") and run("", uid="x1").startswith("rc=1")
+    # flags: f is the forwarded flag; F (forwardable) is not
+    for flags, want in (("FRIA", 1), ("fFRIA", 0), ("f", 0), ("FfI", 0), ("PRIA", 1), ("", 1)):
+        h.write_cache(krb_root, COLL, h.PERSON_P, flags=flags, age=3)
+        assert run("").startswith("rc=%d" % want), flags
+    # age against the window (default 120 s, at most 60 s ahead)
+    for age, window, want in ((119, None, 0), (200, None, 1), (200, "300", 0), (-30, None, 0), (-300, None, 1),
+                              (3, "junk", 0), (200, "0", 1)):
+        h.write_cache(krb_root, COLL, h.PERSON_P, flags="fFRIA", age=age)
+        assert run("", window).startswith("rc=%d" % want), (age, window)
+    # no cache, or the default cache is not a collection
+    h.cache_path(krb_root, COLL).unlink()
+    assert run("").startswith("rc=1")
+    h.write_cache(krb_root, h.SHARED, h.PERSON_P, flags="fFRIA", age=3)
+    env["SHIM_KRB5_DEFAULT_CC"] = h.SHARED
+    assert run("").startswith("rc=1")
+
+
 @pytest.mark.parametrize("shell", SHELLS, ids=[s[0] for s in SHELLS])
 def test_is_person(shell, rt, env):
     body = "".join('df_is_person %s && echo "yes" || echo "no"\n' % h.sq(p) for p, _ in PERSON_CASES)

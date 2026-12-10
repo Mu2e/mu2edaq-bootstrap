@@ -158,8 +158,39 @@ are bounded by the smaller of this and 2 s, so a hung sssd-kcm costs a login
 about 2 s.
 0 or a non-integer falls back to 5.
 .TP
+.BR KRB_COLLECTION_PERSON " (ssh-login)"
+.BR ssh\-login | off .
+In a login shell with
+.B SSH_CONNECTION
+set, capture the person from a shared KEYRING or KCM collection cache
+(a host whose
+.B krb5.conf
+has
+.BR "default_ccache_name = KEYRING:persistent:%{uid}" )
+when its krbtgt ticket is the one sshd just delegated: forwarded (flag
+.B f
+in
+.BR "klist \-f" )
+and started within
+.BR KRB_COLLECTION_WINDOW .
+The cache is then destroyed whatever
+.B KRB_PURGE_SHARED
+says.
+.B off
+never captures; the shared cache is only purged.
+Any value other than
+.B ssh\-login
+counts as
+.BR off .
+.TP
+.BR KRB_COLLECTION_WINDOW " (120)"
+Seconds before now that the start time of that ticket may lie (and at most 60 s
+after it).
+0 or a non-integer falls back to 120.
+.TP
 .BR IDENTITY_AUTO " (on)"
-Capture the person from the delegated login ticket.
+Capture the person from the delegated login ticket (and from the collection
+ticket above).
 .TP
 .BR IDENTITY_BIND " (tty)"
 .BR tty | off :

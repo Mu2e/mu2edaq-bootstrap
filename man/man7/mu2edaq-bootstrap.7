@@ -149,7 +149,8 @@ never the clone's, whose work tree is not verified code).
 .SS Kerberos and identity
 .BR mu2edaq-session (1)
 runs once per interactive shell: it captures the person from the delegated
-login ticket,
+login ticket (on hosts that keep credentials in a KEYRING or KCM
+collection, from the forwarded ticket in it),
 destroys that ticket, and puts the group keytab's ticket in a private cache
 .B FILE:/tmp/krb5cc_<uid>_mu2e_*
 that survives logout (tmux, nohup).

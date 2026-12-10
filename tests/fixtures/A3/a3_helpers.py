@@ -143,19 +143,31 @@ def write_keytab(path: Path, principals: Sequence[str]) -> Path:
 
 
 def cache_path(krb_root: Path, ccname: str) -> Path:
-    """The file a FILE: cache name maps to under SHIM_KRB5_ROOT (only /tmp/krb5cc* moves)."""
+    """The file a cache name maps to under SHIM_KRB5_ROOT (only /tmp/krb5cc* moves; a KEYRING or
+    KCM collection is one file, collection/<KEYRING|KCM>_<uid>, tests/fakes/lib/krb5.sh)."""
+    if ccname.startswith("KEYRING:persistent:"):
+        return Path(str(krb_root)) / "collection" / ("KEYRING_" + ccname.split(":")[2])
+    if ccname.startswith("KCM:"):
+        return Path(str(krb_root)) / "collection" / ("KCM_" + (ccname.split(":")[1] or UID))
     name = ccname[5:] if ccname.startswith("FILE:") else ccname
     if name.startswith("/tmp/krb5cc"):
         return Path(str(krb_root) + name)
     return Path(name)
 
 
-def write_cache(krb_root: Path, ccname: str, principal: str, lifetime: int = 86400) -> Path:
+def write_cache(krb_root: Path, ccname: str, principal: str, lifetime: int = 86400,
+                flags: Optional[str] = None, age: int = 0) -> Path:
+    """Write a fake cache. ``flags`` (the klist -f letters, e.g. "fFRIA" for a forwarded ticket) and
+    ``age`` (seconds since the ticket's start time; negative = in the future) are for the
+    collection caches of the 1.7 (krb collections) rows; the expiry stays ``lifetime`` from now."""
     path = cache_path(krb_root, ccname)
     path.parent.mkdir(parents=True, exist_ok=True)
     now = int(time.time())
-    path.write_text("fake-krb5-ccache 1\nprincipal %s\nissued %d\nexpires %d\n"
-                    % (principal, now, now + lifetime))
+    text = ("fake-krb5-ccache 1\nprincipal %s\nissued %d\nexpires %d\n"
+            % (principal, now - age, now + lifetime))
+    if flags is not None:
+        text += "flags %s\n" % flags
+    path.write_text(text)
     os.chmod(str(path), 0o600)
     return path
 

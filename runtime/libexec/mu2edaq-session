@@ -33,6 +33,15 @@
 #      unless KRB_GROUP_KINIT=never.
 #   4. delegated without a person (the contract table has no row for it): the cache is left to
 #      sshd, which removes it at logout; new private cache; group kinit as in 5.
+#   4b. shared and a KEYRING/KCM collection (KRB5CCNAME empty with such a default cache, or
+#      KEYRING:persistent:<uid>, KCM:<uid>, KCM:), in a login shell with SSH_CONNECTION set
+#      (IDENTITY_AUTO=on, KRB_COLLECTION_PERSON=ssh-login), whose primary cache holds a person's
+#      krbtgt ticket with the FORWARDED flag (klist -f) that started at most KRB_COLLECTION_WINDOW
+#      seconds ago: that is sshd's delegation (EL10 sets default_ccache_name = KEYRING:persistent:
+#      %{uid}, so there is no per-login FILE cache). Handled as in 3: capture P, Vault login,
+#      kdestroy that cache (also with KRB_PURGE_SHARED=never: the forwarded ticket must not stay
+#      readable in the shared collection; one note), new private cache, group kinit. Any condition
+#      that fails: 5 or 6 below, no person.
 #   5. shared, holding a person: purge unless KRB_PURGE_SHARED=never; new private cache; group
 #      kinit if KRB_GROUP_KINIT=always, or =login in a login shell.
 #   6. shared without a person (or empty): purge if KRB_PURGE_SHARED=always; then as in 5.
@@ -63,7 +72,7 @@ _s_usage() {
     "            which misses sh -l), csh \$?loginsh (INTERFACES 4 and 7)." \
     "Knobs MU2EDAQ_DOTFILES_<KNOB> (environment > ~/.mu2edaq/dotfiles.env > defaults): KRB," \
     "KRB_GROUP_KINIT, KRB_PURGE_SHARED, KRB_KEYTAB_DIR, KRB_FALLBACK_KEYTAB, KRB_PRINCIPAL," \
-    "KRB_REALM, KRB_TIMEOUT, IDENTITY_AUTO, IDENTITY_BIND, VAULT_ADDR, VAULT_AUTH_PATH," \
+    "KRB_REALM, KRB_TIMEOUT, KRB_COLLECTION_PERSON, KRB_COLLECTION_WINDOW, IDENTITY_AUTO, IDENTITY_BIND, VAULT_ADDR, VAULT_AUTH_PATH," \
     "VAULT_LOGIN, VAULT_TIMEOUT. See docs/INTERFACES.md section 10."
 }
 
@@ -226,7 +235,19 @@ _s_main() {
   # not destroyed either.
   _s_person=
   _s_hung=0
-  if [ "$_s_cls" != shared ] || [ "${MU2EDAQ_DOTFILES_KRB_PURGE_SHARED:-always}" = person ]; then
+  # Shared KEYRING/KCM collection holding the ticket sshd just delegated (forwarded flag, fresh):
+  # the person is captured from it before it is purged (1.7 (krb collections)). Every
+  # condition that fails leaves the shared behaviour below untouched.
+  _s_coll=0
+  if [ "$_s_cls" = shared ] && [ "$_s_login" = 1 ] && [ -n "${SSH_CONNECTION:-}" ] &&
+    [ "${MU2EDAQ_DOTFILES_IDENTITY_AUTO:-on}" != off ] &&
+    [ "${MU2EDAQ_DOTFILES_KRB_COLLECTION_PERSON:-ssh-login}" = ssh-login ] &&
+    df_cc_collection_ticket "$_s_cc" "$_s_uid" && df_is_person "$df_cc_coll_principal"; then
+    _s_coll=1
+    _s_person=$df_cc_coll_principal
+  fi
+  if [ "$_s_coll" = 0 ] &&
+    { [ "$_s_cls" != shared ] || [ "${MU2EDAQ_DOTFILES_KRB_PURGE_SHARED:-always}" = person ]; }; then
     _s_prc=0
     _s_person=$(df_cc_principal "$_s_cc") || _s_prc=$?
     if [ "$_s_prc" -eq 124 ]; then
@@ -266,11 +287,26 @@ _s_main() {
       fi
       ;;
     shared)
-      case ${MU2EDAQ_DOTFILES_KRB_PURGE_SHARED:-always} in
-        never) ;;
-        person) [ -z "$_s_person" ] || _s_destroy "$_s_cc" ;;
-        *) _s_destroy "$_s_cc" ;;
-      esac
+      if [ "$_s_coll" = 1 ]; then
+        # The captured person's forwarded ticket must not stay readable in the shared collection:
+        # it is destroyed whatever KRB_PURGE_SHARED says (only the primary cache, never -A).
+        df_identity_emit "${_s_person%@*}" krb5-login "$_s_tty"
+        if [ "${MU2EDAQ_DOTFILES_VAULT_LOGIN:-off}" = on ]; then
+          _s_vault_login "$_s_cc" # before the kdestroy: it needs the person's ticket
+        fi
+        if _s_destroy "$_s_cc"; then
+          _s_person_destroyed=1
+          if [ "${MU2EDAQ_DOTFILES_KRB_PURGE_SHARED:-always}" = never ]; then
+            df_emit_note "KRB_PURGE_SHARED=never: the forwarded ticket of ${_s_person%@*} in the shared cache was destroyed anyway"
+          fi
+        fi
+      else
+        case ${MU2EDAQ_DOTFILES_KRB_PURGE_SHARED:-always} in
+          never) ;;
+          person) [ -z "$_s_person" ] || _s_destroy "$_s_cc" ;;
+          *) _s_destroy "$_s_cc" ;;
+        esac
+      fi
       ;;
   esac
 

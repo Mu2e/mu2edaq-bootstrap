@@ -78,6 +78,8 @@ KNOBS: Dict[str, Tuple[str, str, Tuple[str, ...], bool]] = {
     "KRB_PRINCIPAL": ("interactive", "string", (), True),
     "KRB_REALM": ("interactive", "realm", (), False),
     "KRB_TIMEOUT": ("interactive", "int", (), False),
+    "KRB_COLLECTION_PERSON": ("interactive", "enum", ("ssh-login", "off"), False),
+    "KRB_COLLECTION_WINDOW": ("interactive", "int", (), False),
     "IDENTITY_AUTO": ("interactive", "enum", ("on", "off"), False),
     "IDENTITY_BIND": ("interactive", "enum", ("tty", "off"), False),
     "VAULT_ADDR": ("interactive", "url", (), False),

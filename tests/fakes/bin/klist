@@ -2,6 +2,7 @@
 # shellcheck source-path=SCRIPTDIR
 # Fake MIT klist (recording shim). Contract: tests/fakes/README.md. Owner: stream E.
 # Default: lists the fake FILE: cache; "klist: No credentials cache found" and rc 1 without one;
+# -f adds the MIT "renew until ..., Flags: <letters>" line; times are MM/DD/YY (SHIM_KLIST_YEAR4=1: YYYY).
 # -s is silent (rc 0 only for an unexpired cache); -k [-t] [-e] lists a fake keytab; -l lists the cache.
 SHIM_NAME=klist
 SHIM_UNAME=KLIST
@@ -12,7 +13,7 @@ case $0 in */*) _shim_here=${0%/*} ;; *) _shim_here=. ;; esac
 . "$SHIM_LIBDIR/krb5.sh"
 shim_begin "$@"
 
-mode=cache silent=0 list_all=0 show_times=0 show_enc=0
+mode=cache silent=0 list_all=0 show_times=0 show_enc=0 show_flags=0
 OPTIND=1
 while getopts ':ceflAsakitKVdCn' opt; do
   case $opt in
@@ -21,6 +22,7 @@ while getopts ':ceflAsakitKVdCn' opt; do
     l) list_all=1 ;;
     t) show_times=1 ;;
     e) show_enc=1 ;;
+    f) show_flags=1 ;;
     V) printf 'Kerberos 5 version 1.21.1\n'; exit 0 ;;
     \?)
       printf "klist: invalid option -- '%s'\n" "$OPTARG" >&2
@@ -93,4 +95,7 @@ realm=${krb_principal##*@}
 printf 'Ticket cache: %s\nDefault principal: %s\n\n' "$krb_cc_name" "$krb_principal"
 printf 'Valid starting       Expires              Service principal\n'
 printf '%s  %s  krbtgt/%s@%s\n' "$(krb_fmt_time "${krb_issued:-0}")" "$(krb_fmt_time "${krb_expires:-0}")" "$realm" "$realm"
+if [ "$show_flags" = 1 ]; then
+  printf '\trenew until %s, Flags: %s\n' "$(krb_fmt_time "$((${krb_expires:-0} + 604800))")" "$krb_flags"
+fi
 exit 0

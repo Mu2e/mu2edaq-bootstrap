@@ -694,6 +694,15 @@ mu2e-krb IDENTITY               # a service identity's ticket from Vault (needs 
 mu2e-krb --list | --back | --group
 ```
 
+- **`person none` after `ssh -K`** on a host with `default_ccache_name = KEYRING:persistent:%{uid}` (mu2e-mc1-worker-17,
+  -18; `echo $KRB5CCNAME` is empty, `klist` shows `Ticket cache: KEYRING:persistent:<uid>:<uid>`): since 0.9.3 the
+  person is captured from that cache when its krbtgt ticket is *forwarded* (`klist -f` shows `f` in the flags) and
+  started within `KRB_COLLECTION_WINDOW` (120 s) of the login, in a login shell with `SSH_CONNECTION` set. No
+  person usually means the login did not forward credentials (plain `ssh` without `-K`/`GSSAPIDelegateCredentials`),
+  the ticket is older than the window, or `KRB_COLLECTION_PERSON=off`. The forwarded ticket is destroyed in the
+  collection (also under `KRB_PURGE_SHARED=never`). Two people logging in to one account within the window can see
+  the earlier shell capture the later person (INTERFACES §10); set `MU2EDAQ_DOTFILES_KRB_COLLECTION_PERSON=off` in
+  `~/.mu2edaq/dotfiles.env` to disable.
 - At login the person comes from the delegated ticket of the ssh login (`krb5-login`); that ticket is destroyed and
   the group keytab's ticket goes into a private cache `FILE:/tmp/krb5cc_<uid>_mu2e_*` that survives logout (tmux,
   nohup). `klist` shows it. Private caches accumulate; `mu2edaq-dotfiles doctor --clean-caches` removes the

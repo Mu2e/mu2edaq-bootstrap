@@ -179,6 +179,43 @@ the delegated cache, a new private cache, the group kinit unless
 without a person: left to sshd (which removes it at logout); a new private
 cache; group kinit as
 in 5.
+.IP 4b. 4
+.B shared
+and a KEYRING or KCM collection
+.RB ( KRB5CCNAME
+empty with such a default cache, or
+.BR KEYRING:persistent:<uid> ,
+.BR KCM:<uid> ,
+.BR KCM: ),
+in a login shell with
+.B SSH_CONNECTION
+set
+.RB ( IDENTITY_AUTO=on ,
+.BR KRB_COLLECTION_PERSON=ssh\-login ),
+whose primary cache holds a person's krbtgt ticket with the forwarded flag
+.RB ( "klist \-f" :
+.B f
+in the flags) that started at most
+.B KRB_COLLECTION_WINDOW
+seconds ago (and at most 60 s ahead): sshd's delegation on a host with
+.BR "default_ccache_name = KEYRING:persistent:%{uid}" ,
+which has no per-login FILE cache.
+Handled as in 3: capture P, Vault login, kdestroy of that cache (never
+.BR "kdestroy \-A" ),
+a new private cache, the group kinit.
+The cache is destroyed also with
+.BR KRB_PURGE_SHARED=never ,
+with one note: the forwarded ticket must not stay readable in the shared
+collection.
+If any condition fails, 5 or 6 applies and no person is captured.
+A ticket in the collection from the person's own
+.B kinit
+has no forwarded flag.
+Residual risk: two people logging in to the same account on the same host within
+the window; the primary cache is the latest login's.
+The tty binding limits it and
+.B KRB_COLLECTION_PERSON=off
+removes it.
 .IP 5. 4
 .B shared
 and holding a person: purged unless
@@ -336,6 +373,8 @@ Knobs
 .BR KRB_FALLBACK_KEYTAB ,
 .BR KRB_PRINCIPAL ,
 .BR KRB_REALM ,
+.BR KRB_COLLECTION_PERSON ,
+.BR KRB_COLLECTION_WINDOW ,
 .B KRB_TIMEOUT
 (0 or a non-integer falls back to 5),
 .BR IDENTITY_AUTO ,

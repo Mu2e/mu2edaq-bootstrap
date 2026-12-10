@@ -24,6 +24,13 @@
 #                                df_krb_cache_to with KRB5CCNAME=CCNAME, or with
 #                                KRB5CCNAME unset when CCNAME is empty: MIT krb5 takes an empty
 #                                KRB5CCNAME for a FILE cache named "", not for the default.
+#   df_cc_collection_ticket CCNAME UID
+#                                Status 0 and df_cc_coll_principal set when the shared cache CCNAME
+#                                is a KEYRING/KCM collection whose primary cache holds a krbtgt
+#                                ticket with the FORWARDED flag (klist -f, flags field has f) that
+#                                started at most KRB_COLLECTION_WINDOW seconds ago (and at most 60 s
+#                                ahead): the ticket sshd delegated to this login (1.7 (krb
+#                                collections)). The principal is not judged here (df_is_person).
 #   df_is_person PRINCIPAL       Status 0 if PRINCIPAL is <name>@<KRB_REALM> where <name> matches
 #                                [A-Za-z0-9_][A-Za-z0-9._-]* (so it has no "/") and is not a group
 #                                account listed in generated/accounts.tsv. Fails closed (status 1,
@@ -271,6 +278,116 @@ df_cc_principal() {
   done
   case $_df_cp_p in '' | *[[:space:]]*) return 1 ;; esac
   printf '%s\n' "$_df_cp_p"
+}
+
+# _df_cc_klist_epoch DATE TIME: set _df_ke_epoch to the epoch seconds of a klist time stamp, MIT's
+# "MM/DD/YY HH:MM:SS" or "MM/DD/YYYY HH:MM:SS" (local time; a two-digit year below 70 is 20YY).
+# GNU date -d (EL9, EL10) on the ISO form, else BSD date -j -f (macOS); both bounded. Status 1
+# when the stamp is not in that form or neither date understands it.
+_df_cc_klist_epoch() {
+  _df_ke_epoch=
+  case ${1:-} in
+    [0-9][0-9]/[0-9][0-9]/[0-9][0-9][0-9][0-9]) _df_ke_y=${1##*/} ;;
+    [0-9][0-9]/[0-9][0-9]/[0-9][0-9])
+      _df_ke_y=${1##*/}
+      case $_df_ke_y in [0-6]?) _df_ke_y=20$_df_ke_y ;; *) _df_ke_y=19$_df_ke_y ;; esac
+      ;;
+    *) return 1 ;;
+  esac
+  case ${2:-} in [0-9][0-9]:[0-9][0-9]:[0-9][0-9]) ;; *) return 1 ;; esac
+  _df_ke_m=${1%%/*}
+  _df_ke_d=${1#*/}
+  _df_ke_d=${_df_ke_d%%/*}
+  _df_ke_iso="$_df_ke_y-$_df_ke_m-$_df_ke_d $2"
+  _df_ke_e=$(df_timeout 2 date -d "$_df_ke_iso" +%s </dev/null 2>/dev/null 3>&-) || _df_ke_e=
+  case $_df_ke_e in '' | *[!0-9]*)
+    _df_ke_e=$(df_timeout 2 date -j -f '%Y-%m-%d %H:%M:%S' "$_df_ke_iso" +%s </dev/null 2>/dev/null 3>&-) || _df_ke_e=
+    ;;
+  esac
+  case $_df_ke_e in '' | *[!0-9]*) return 1 ;; esac
+  _df_ke_epoch=$_df_ke_e
+  return 0
+}
+
+# df_cc_collection_ticket CCNAME UID: the person capture of INTERFACES 10 (1.7 (krb collections)).
+# Status 0 and df_cc_coll_principal set when CCNAME (a shared cache) is a collection cache whose
+# primary cache holds a krbtgt ticket that sshd just delegated; status 1 otherwise. It does not
+# judge the principal (df_is_person does). A collection cache is KRB5CCNAME empty with the default
+# cache (the "Ticket cache:" line of klist) KEYRING: or KCM:, or KRB5CCNAME KEYRING:persistent:<uid>[:...],
+# KCM:<uid>[:...] or KCM:. One klist -f under LC_ALL=C, bounded by df_krb_cache_to. Conditions:
+#   - the krbtgt/<realm>@<realm> line is followed by a MIT "Flags:" field containing f (forwarded;
+#     a person's own kinit has no f: the flag tells sshd's delegation apart);
+#   - its "Valid starting" time is at most KRB_COLLECTION_WINDOW seconds (default 120) before now
+#     and at most 60 s after it: an older ticket in the persistent keyring is an earlier login's.
+# The caller has already checked SSH_CONNECTION, --login, IDENTITY_AUTO and the knob.
+# df_cc_coll_principal is an output, read by the calling helper.
+# shellcheck disable=SC2034
+df_cc_collection_ticket() {
+  df_cc_coll_principal=
+  _df_cc_cc=${1-}
+  _df_cc_uid=${2-}
+  case $_df_cc_uid in '' | *[!0-9]*) return 1 ;; esac
+  case $_df_cc_cc in
+    '' | KCM: | "KCM:$_df_cc_uid" | "KCM:$_df_cc_uid:"* | "KEYRING:persistent:$_df_cc_uid" | \
+      "KEYRING:persistent:$_df_cc_uid:"*) ;;
+    *) return 1 ;;
+  esac
+  df_krb_timeout
+  _df_cc_win=${MU2EDAQ_DOTFILES_KRB_COLLECTION_WINDOW:-120}
+  case $_df_cc_win in '' | *[!0-9]* | 0) _df_cc_win=120 ;; esac
+  _df_cc_realm=${MU2EDAQ_DOTFILES_KRB_REALM:-FNAL.GOV}
+  _df_cc_out=$(
+    LC_ALL=C
+    export LC_ALL
+    df_with_cc "$_df_cc_cc" df_timeout "$df_krb_cache_to" klist -f </dev/null 2>/dev/null 3>&-
+  ) || return 1
+  _df_cc_name=
+  _df_cc_p=
+  _df_cc_in=0
+  _df_cc_got=0
+  _df_cc_d=
+  _df_cc_t=
+  _df_cc_fl=
+  _df_cc_rest=$_df_cc_out$_df_krb_nl
+  while [ -n "$_df_cc_rest" ]; do
+    _df_cc_l=${_df_cc_rest%%"$_df_krb_nl"*}
+    _df_cc_rest=${_df_cc_rest#*"$_df_krb_nl"}
+    while :; do
+      case $_df_cc_l in *[[:space:]]) _df_cc_l=${_df_cc_l%?} ;; *) break ;; esac
+    done
+    case $_df_cc_l in
+      "Ticket cache: "*) _df_cc_name=${_df_cc_l#Ticket cache: } ;;
+      "Default principal: "*) _df_cc_p=${_df_cc_l#Default principal: } ;;
+      [0-9][0-9]/[0-9][0-9]/*"krbtgt/$_df_cc_realm@$_df_cc_realm")
+        if [ "$_df_cc_got" = 0 ]; then
+          _df_cc_in=1
+          _df_cc_d=${_df_cc_l%%[[:space:]]*}
+          _df_cc_t=${_df_cc_l#"$_df_cc_d"}
+          _df_cc_t=${_df_cc_t#"${_df_cc_t%%[![:space:]]*}"}
+          _df_cc_t=${_df_cc_t%%[[:space:]]*}
+        fi
+        ;;
+      [0-9][0-9]/[0-9][0-9]/*) _df_cc_in=0 ;;
+      *"Flags: "*)
+        if [ "$_df_cc_in" = 1 ]; then
+          _df_cc_fl=${_df_cc_l#*Flags: }
+          _df_cc_got=1
+          _df_cc_in=0
+        fi
+        ;;
+    esac
+  done
+  [ "$_df_cc_got" = 1 ] && [ -n "$_df_cc_p" ] || return 1
+  case $_df_cc_cc in
+    '') case $_df_cc_name in KEYRING:* | KCM:*) ;; *) return 1 ;; esac ;;
+  esac
+  case $_df_cc_fl in *f*) ;; *) return 1 ;; esac
+  _df_cc_klist_epoch "$_df_cc_d" "$_df_cc_t" || return 1
+  _df_cc_now=$(df_now) || return 1
+  _df_cc_age=$((_df_cc_now - _df_ke_epoch))
+  [ "$_df_cc_age" -ge -60 ] && [ "$_df_cc_age" -le "$_df_cc_win" ] || return 1
+  df_cc_coll_principal=$_df_cc_p
+  return 0
 }
 
 # _df_is_group_account NAME: status 0 if NAME is listed in generated/accounts.tsv, 1 if not,

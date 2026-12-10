@@ -3,6 +3,32 @@
 All notable changes to mu2edaq-bootstrap. Versions are strict, annotated, GPG-signed tags `vX.Y.Z` whose `VERSION`
 file equals the tag (decisions D20, D21); see `docs/OPERATIONS.md` section 4 for cutting a release.
 
+## [Unreleased] - 0.9.3
+
+Contract 1.7 (krb collections). The login runtime changes in one place, `mu2edaq-session`; the operator tools are
+unchanged.
+
+### Person capture from a shared KEYRING/KCM collection (contract 1.7 (krb collections))
+
+- **Fixed: on hosts whose `krb5.conf` has `default_ccache_name = KEYRING:persistent:%{uid}` (mu2e-mc1-worker-17 and
+  -18, AlmaLinux 10.3) the banner said `person none` after `ssh -K`.** There is no per-login FILE cache there:
+  `KRB5CCNAME` is unset, the default cache is the persistent keyring (`Ticket cache: KEYRING:persistent:51937:51937`),
+  `df_cc_class` says `shared`, and the default `KRB_PURGE_SHARED=always` purged it without reading the principal.
+  The group ticket was right; the person was lost. The other MC-1 hosts (workers 01..16 on AlmaLinux 9.9, cr-04 on
+  AlmaLinux 10.3, no `default_ccache_name`) use sshd's per-login FILE cache and were fine since 0.9.2.
+- **Rule.** In a login shell with `SSH_CONNECTION` set, `IDENTITY_AUTO=on` and `KRB_COLLECTION_PERSON=ssh-login`
+  (new, default), a shared KEYRING/KCM collection cache whose primary krbtgt ticket belongs to a person, carries the
+  FORWARDED flag (`klist -f`, `f`; a person's own `kinit` has none) and started at most `KRB_COLLECTION_WINDOW` s ago
+  (new, default 120; and at most 60 s ahead) is treated like the `delegated` row: the person is captured, Vault login
+  if on, the cache destroyed, a private cache and the group kinit. The cache is destroyed also under
+  `KRB_PURGE_SHARED=never`, with a note. Every other case keeps the shared behaviour and captures nobody. A plain
+  `FILE:/tmp/krb5cc_<uid>` is not a collection. Non-interactive shells are untouched.
+- Residual risk, documented in INTERFACES §10 and DESIGN A.2: two people logging in to the same account on one host
+  within the window; the tty binding and `KRB_COLLECTION_PERSON=off` limit and remove it.
+- Tests: 21 decision-table rows (`keyring-*`, `kcm-*`; the capture rows fail on 0.9.2), `df_cc_collection_ticket`
+  cases in both klist year formats; the fake klist grew `-f`, MIT time stamps, KEYRING/KCM collections and
+  `SHIM_KRB5_DEFAULT_CC`.
+
 ## [0.9.2] - 2026-12-10
 
 Contract 1.7. Fixes the capture of the person from a forwarded login ticket (found on canary C-03); the rest of the

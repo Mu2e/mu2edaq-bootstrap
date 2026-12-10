@@ -42,7 +42,7 @@ decisions of 2026-12-09 in INTERFACES §17.1 (and B.15 below for the release-key
 | D19 | openbao kv-v2 mount `mu2edaq`: `kerberos/<identity>` and `secrets/<account>/<name>` |
 | D20 | Strict annotated `vX.Y.Z` tags, and `VERSION` must equal the tag. Excluded from `mu2edaq-tag-release.sh` |
 | D21 | Tags are GPG-signed (B94450DBD9531A10F22952440C158B13A02A4BF4). Verification uses a private GNUPGHOME and pinned fingerprints |
-| D22 | *Default:* legacy-equivalent Kerberos (`KRB_PURGE_SHARED=always`, `KRB_GROUP_KINIT=login`). The defects are fixed |
+| D22 | *Default:* legacy-equivalent Kerberos (`KRB_PURGE_SHARED=always`, `KRB_GROUP_KINIT=login`). The defects are fixed. *Note (0.9.3):* the shared-cache purge is skipped for the person only in one case: a shared KEYRING/KCM collection holding the ticket sshd just delegated is read first (person capture, A.2), and is then destroyed under every `KRB_PURGE_SHARED` value |
 | D23 | *Default:* identity and Vault token are bound to the tty (`IDENTITY_BIND=tty`) |
 | D24 | YAML is rendered into `runtime/generated/` at release time (`tools/render-config.py`, checked in CI). Install is pure POSIX sh |
 
@@ -62,6 +62,23 @@ decisions of 2026-12-09 in INTERFACES §17.1 (and B.15 below for the release-key
 - `/etc/krb5.conf` has no `default_ccache_name`, so the default cache is `FILE:/tmp/krb5cc_<uid>`. sshd gives each login its own `FILE:/tmp/krb5cc_<uid>_XXXX<6 random>` (OpenSSH's 10-X template; glibc's
   `mkstemp` fills the last 6. Corrected 2026-12-10 on mu2e-mc1-cr-04: the survey's `_XXXXXX` reading made the
   runtime require exactly 6 characters and miss every forwarded login ticket).
+
+**Mixed Kerberos cache environments (live, 2026-12-10, `ssh -K` as mu2eshift, non-interactive `klist`)**
+- mu2e-mc1-worker-01..16: AlmaLinux 9.9, openssh-server-9.9p1-17.el9_9, no `default_ccache_name`;
+  `KRB5CCNAME=FILE:/tmp/krb5cc_51937_XXXXhyXh9I`.
+- mu2e-mc1-worker-17 and -18: AlmaLinux 10.3, openssh-server-9.9p1-34.el10_3, `krb5.conf` has
+  `default_ccache_name = KEYRING:persistent:%{uid}`; after the login `KRB5CCNAME` is unset and `klist` shows
+  `Ticket cache: KEYRING:persistent:51937:51937`. sshd's delegated ticket is the collection's primary cache; there is
+  no per-login file to recognise. 0.9.2 purged it unread (`person none`).
+- mu2e-mc1-cr-04: AlmaLinux 10.3, no `default_ccache_name`: a per-login FILE cache, like EL9.
+- Decision (user, 2026-12-10): the runtime supports the mix; the hosts are not changed. A collection cache holds
+  tickets of earlier logins too (the persistent keyring outlives sessions), so the capture needs more than the cache
+  class: the forwarded flag (sshd's delegation; a person's own `kinit` lacks it) and a start time within
+  `KRB_COLLECTION_WINDOW` (120 s). INTERFACES §10 has the rule.
+- **Residual risk.** Two people logging in to the same account on the same host within the window: the primary
+  cache is the latest login's, so the earlier login's shell may capture the later person. Bounded by the window, by
+  the tty/session binding (D23, the identity never leaves that terminal) and removable with
+  `KRB_COLLECTION_PERSON=off`. Accepted: the legacy behaviour purged the shared cache unread, and kept no person at all.
 
 **Live ~mu2eshift**
 - Login files:

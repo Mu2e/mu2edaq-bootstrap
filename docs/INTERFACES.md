@@ -10,7 +10,7 @@ v0.9.0 (man pages in the release), 1.6 the fix of the first live run (connection
 first on mgr and mc1-worker), 1.6 (lock) the lock races of CI run 48350991281 and 1.6 (report) the defects of the
 baseline report S-09, 1.7 the sandbox measurement of gate G2 (baseline, samples, added p95, output heads) and the
 persistent pacing (window across runs, jump hosts, connect timeouts, no ControlMaster for direct sessions) after the
-first live G2 sandbox runs, see §16; decisions still open are in §17). "Stub API 1" (§3) stays frozen for the whole 1.x
+first live G2 sandbox runs, 1.7 (krb collections) the person capture from a KEYRING/KCM collection, see §16; decisions still open are in §17). "Stub API 1" (§3) stays frozen for the whole 1.x
 major series.
 
 ---------------------------------------------------------------------------------------------------------
@@ -317,7 +317,9 @@ Names with the `MU2EDAQ_DOTFILES_` prefix that are **not** rendered knobs (the r
 | `KRB_PRINCIPAL` | `""` | overrides the group principal taken from the keytab |
 | `KRB_REALM` | `FNAL.GOV` | |
 | `KRB_TIMEOUT` | `5` | seconds for each `kinit` (a KDC round trip); calls that touch only a cache or a keytab (`klist`, `klist -k`, `kdestroy`) are bounded by `min(KRB_TIMEOUT, 2)` (1.4: a hung sssd-kcm costs one 2 s wait). `0` or a non-integer falls back to `5` in the helpers: `0` would mean "no limit" to `df_timeout`, which a login must never get. The renderer accepts `0`, so the helpers' fallback is the guard (A3 R2) |
-| `IDENTITY_AUTO` | `on` | capture the person from the delegated login ticket |
+| `KRB_COLLECTION_PERSON` | `ssh-login` | `ssh-login \| off` (1.7 (krb collections)). `ssh-login`: in a login shell with `SSH_CONNECTION` set, capture the person from a *shared* KEYRING/KCM collection cache when its ticket is the one sshd just delegated (§10). `off`: never; the shared cache is only purged. Fail closed: in the environment any value other than `ssh-login` counts as `off`; the renderer refuses other values in YAML |
+| `KRB_COLLECTION_WINDOW` | `120` | seconds: how old the start time of that ticket may be (and 60 s into the future). `0` or a non-integer falls back to `120` in the helper |
+| `IDENTITY_AUTO` | `on` | capture the person from the delegated login ticket (also the collection capture above) |
 | `IDENTITY_BIND` | `tty` | `tty` (D23) \| `off` |
 | `VAULT_ADDR` | `https://mu2e-mgr-01.fnal.gov:8200` | |
 | `VAULT_KV_MOUNT` | `mu2edaq` | |
@@ -807,6 +809,11 @@ The grammar (A0 §1.5; `lib/core.sh`, `mu2edaq-dotenv --csh` and `doctor` implem
     `FILE:/tmp/krb5cc_51937_XXXX43y1Bv`; 1.7 (krb), was "exactly 6"), or `KCM:<uid>:*` when `SSH_CONNECTION` is set;
   - `ours`: `FILE:/tmp/krb5cc_<uid>_mu2e_*`;
   - `other`: anything else.
+- **Collection cache** (1.7 (krb collections)): a `shared` cache that is a KEYRING or KCM collection, i.e.
+  `KRB5CCNAME` is empty and the default cache (the `Ticket cache:` line of `klist`, from `krb5.conf`
+  `default_ccache_name`, e.g. `KEYRING:persistent:%{uid}` on the EL10 workers) is `KEYRING:...` or `KCM:...`, or
+  `KRB5CCNAME` itself is `KEYRING:persistent:<uid>[:...]`, `KCM:<uid>[:...]` or `KCM:`. (Only the `shared` forms
+  of `df_cc_class` reach the check.) A plain `FILE:/tmp/krb5cc_<uid>` is not a collection.
 - **Person:** a principal `name@KRB_REALM` where `name` contains no `/` and is not a group account (`generated/accounts.tsv`).
   If `accounts.tsv` is unreadable nothing counts as a person (fail closed: a delegated cache is then kept).
 
@@ -820,9 +827,29 @@ can be had, nothing is destroyed or emitted.
 | `T` = `MU2EDAQ_KRB_TTY` (and `T` is not `notty`) and the class is not `shared` | Keep the cache (nested shell or re-source); bind identity (below) only |
 | `delegated` and holds a person P | **capture** P (if `IDENTITY_AUTO=on`) → Vault SPNEGO login (if `VAULT_LOGIN=on`) → `kdestroy` that cache → new private cache → group kinit (`login` or `always`) |
 | `delegated` without a person (a group principal, no principal, or an empty sshd cache) | **Left to sshd** (not destroyed; sshd removes it at logout) → new private cache → group kinit as in the `shared` rows (A3 R1) |
+| `shared`, a collection cache (above), login shell with `SSH_CONNECTION` set, `IDENTITY_AUTO=on`, `KRB_COLLECTION_PERSON=ssh-login`, and its primary cache holds a krbtgt ticket of a person P that is **forwarded** (the `f` in the flags of `klist -f`) and whose start time is at most `KRB_COLLECTION_WINDOW` s in the past (and at most 60 s in the future) | Like the `delegated` person row: **capture** P → Vault SPNEGO login (if `VAULT_LOGIN=on`) → `kdestroy` that cache → new private cache → group kinit. The cache is destroyed **whatever `KRB_PURGE_SHARED` says**, `never` included (one note): the forwarded ticket must not stay readable in the shared collection. Only the primary cache is destroyed, never `kdestroy -A`. If any condition fails, the next two rows apply and no person is captured |
 | `shared` and holds a person | Purge if `KRB_PURGE_SHARED` is `always` or `person` → new private cache → group kinit if `always`, or if `login` and this is a login shell |
 | `shared` with no person (or empty) | Purge if `KRB_PURGE_SHARED=always` → new private cache → group kinit as in the previous row |
 | `ours` or `other`, inherited from another tty | **Never destroyed.** If it holds a person and `IDENTITY_BIND=tty`: new private cache plus group kinit as above. Otherwise keep it |
+
+**Collection capture, as implemented** (`df_cc_collection_ticket`): one `klist -f` under `LC_ALL=C`, bounded as every
+cache call (`min(KRB_TIMEOUT, 2)` s), with `KRB5CCNAME` set to the cache or unset when it is empty. From its output:
+the principal is the `Default principal:` line; the ticket is the first `krbtgt/<realm>@<realm>` line (realm
+`KRB_REALM`) and its flags those of the `Flags:` field that follows it (MIT letters: `f` forwarded, `F` forwardable;
+case matters); the start time is its first two fields, `MM/DD/YY HH:MM:SS` or `MM/DD/YYYY HH:MM:SS` in local time (a
+two-digit year below 70 is 20YY), turned into epoch seconds by GNU `date -d` on the ISO form (EL9, EL10) or, where that
+fails, BSD `date -j -f` (macOS), each bounded by 2 s, only in this helper. Then `df_is_person` judges the principal. A
+`klist` that times out, fails, or prints none of this leaves the shared behaviour unchanged (a hung KCM is destroyed
+or not as before, without a person). A ticket from a person's own `kinit` has no `f`; that is what tells sshd's
+delegation apart. The ENV phase never runs any of it. The capture runs only when `KRB_COLLECTION_PERSON` is `ssh-login` (or unset), so a mistyped
+value disables it.
+
+**Residual risk** (accepted, DESIGN A.2): when two people log in to the same account on the same host within
+`KRB_COLLECTION_WINDOW` s of each other, the collection's primary cache is the latest login's, so the earlier login's
+shell may capture the later person (it reads whichever forwarded ticket is primary at that moment). The window keeps
+the exposure to seconds, and the binding (D23) ties the captured person to that shell's terminal and terminal session,
+so it never reaches another terminal. `KRB_COLLECTION_PERSON=off` removes the capture (the shared cache is then only
+purged and the banner says `person none`; `mu2e-identity <user>` sets the person by hand).
 
 **Group kinit:**
 - Keytab `KRB_KEYTAB_DIR/<account>.keytab`; else `KRB_FALLBACK_KEYTAB`; the principal is the first line of `klist -k` that ends in `@KRB_REALM`, unless `KRB_PRINCIPAL` is set.
@@ -1775,6 +1802,19 @@ def access_order(host: Host, settings) -> Tuple[str,...]                   # ("l
   six random characters (OpenSSH's 10-X template, of which glibc's `mkstemp` fills the last 6); the survey of
   2026-12-08 read it as `_XXXXXX`. Found on canary C-03 (mu2e-mc1-cr-04): `person none` after `ssh -K`, and the
   person's TGT was neither captured nor destroyed. Release 0.9.2.
+- **1.7 (krb collections) (2026-12-10).** §5, §10: person capture from a shared KEYRING/KCM collection cache, the new
+  knobs `KRB_COLLECTION_PERSON` (`ssh-login` \| `off`) and `KRB_COLLECTION_WINDOW` (120 s), release 0.9.3. Live facts
+  (`ssh -K` as mu2eshift, non-interactive `klist`, 2026-12-10): mu2e-mc1-worker-01..16 are AlmaLinux 9.9 with
+  openssh-server-9.9p1-17.el9_9 and no `default_ccache_name`; `KRB5CCNAME=FILE:/tmp/krb5cc_51937_XXXXhyXh9I` and the
+  person is captured (since 0.9.2). mu2e-mc1-worker-17 and -18 are AlmaLinux 10.3 with openssh-server-9.9p1-34.el10_3
+  and `default_ccache_name = KEYRING:persistent:%{uid}` in `krb5.conf`: after the login `KRB5CCNAME` is unset and
+  `klist` shows `Ticket cache: KEYRING:persistent:51937:51937`, `Default principal: <person>@FNAL.GOV`. With 0.9.2 the
+  banner said `person none`: `df_cc_class("")` is `shared`, the default `KRB_PURGE_SHARED=always` purges it without
+  reading the principal. mu2e-mc1-cr-04 is AlmaLinux 10.3 without `default_ccache_name` (a per-login FILE cache, like
+  EL9). The user decided to make the runtime work in a mixed host environment rather than change the hosts. The
+  non-interactive path is untouched; `mu2edaq-session` is the only consumer (the sh and csh drivers already pass
+  `--login` in login shells).
+
 ## 17. Open decisions
 
 Items the hand-offs left for the captain or the user, or on which two hand-offs disagree. Each has the behaviour

@@ -26,6 +26,8 @@ G2 = "mu2edaq/mu2edaq/mu2e.fnal.gov@FNAL.GOV"       # principal of the fallback 
 CR = "mu2e-controlroom/mu2edaq/mu2e.fnal.gov@FNAL.GOV"
 KCM_SUB = "KCM:%s:abc" % h.UID
 SSH_CONN = "10.226.1.5 50000 10.226.1.10 22"
+KR = "KEYRING:persistent:" + h.UID                    # EL10 default_ccache_name (1.7 (krb collections))
+KR_ENV = {"SSH_CONNECTION": SSH_CONN, "SHIM_KRB5_DEFAULT_CC": KR}
 
 
 @pytest.fixture(scope="module")
@@ -38,7 +40,7 @@ class Row:
 
     def __init__(self, rid, env=None, caches=None, login=True, keytabs=None, new_cache=True,
                  kinit=None, destroyed=(), kept=(), person=False, vault=False, notes=(),
-                 no_krb_calls=False, unset=(), keep_env=(), kinit_fails=False):
+                 no_krb_calls=False, unset=(), keep_env=(), kinit_fails=False, vault_cc=h.DELEGATED):
         self.id = rid
         self.env = env or {}
         self.caches = caches or {}
@@ -48,6 +50,7 @@ class Row:
         self.new_cache = new_cache
         self.kinit = kinit           # None: no kinit; else (keytab file name, principal)
         self.kinit_fails = kinit_fails
+        self.vault_cc = vault_cc     # KRB5CCNAME of the Vault login (None: unset)
         self.destroyed = destroyed   # cache names that must be kdestroyed ("" = the default)
         self.kept = kept             # cache names whose files must survive
         self.person = person
@@ -208,6 +211,56 @@ ROWS = [
     # appended (indices above are used by other tests): sshd's real cache name, 1.7 (krb)
     Row("delegated-sshd-name-person-login", env={"KRB5CCNAME": DELEGATED_SSHD}, caches={DELEGATED_SSHD: h.PERSON_P},
         login=True, kinit=OWN_KINIT, destroyed=[DELEGATED_SSHD], person=True),
+    # appended: person capture from a shared KEYRING/KCM collection, 1.7 (krb collections). EL10 hosts
+    # set default_ccache_name = KEYRING:persistent:%{uid}: no per-login FILE cache, KRB5CCNAME unset.
+    # A cache value is (principal, klist -f flags, age of the ticket in s).
+    Row("keyring-forwarded-fresh-person", env=dict(KR_ENV), caches={KR: (h.PERSON_P, "fFRIA", 5)},
+        login=True, kinit=OWN_KINIT, destroyed=[""], person=True),
+    Row("keyring-forwarded-explicit-ccname", env={"SSH_CONNECTION": SSH_CONN, "KRB5CCNAME": KR},
+        caches={KR: (h.PERSON_P, "fFRIA", 5)}, login=True, kinit=OWN_KINIT, destroyed=[KR], person=True),
+    Row("kcm-forwarded-fresh-person", env=dict(KR_ENV, SHIM_KRB5_DEFAULT_CC="KCM:" + h.UID),
+        caches={"KCM:" + h.UID: (h.PERSON_P, "fFRIA", 5)}, login=True, kinit=OWN_KINIT,
+        destroyed=[""], person=True),
+    Row("kcm-bare-forwarded-fresh-person", env={"SSH_CONNECTION": SSH_CONN, "KRB5CCNAME": "KCM:"},
+        caches={"KCM:": (h.PERSON_P, "fFRIA", 5)}, login=True, kinit=OWN_KINIT, destroyed=["KCM:"],
+        person=True),
+    Row("keyring-forwarded-vault", env=dict(KR_ENV, MU2EDAQ_DOTFILES_VAULT_LOGIN="on", SHIM_CURL_URL_MAP="{urlmap}"),
+        caches={KR: (h.PERSON_P, "fFRIA", 5)}, login=True, kinit=OWN_KINIT, destroyed=[""], person=True,
+        vault=True, vault_cc=None),
+    Row("keyring-forwarded-window-edge", env=dict(KR_ENV), caches={KR: (h.PERSON_P, "fFRIA", 100)},
+        login=True, kinit=OWN_KINIT, destroyed=[""], person=True),
+    Row("keyring-forwarded-window-knob", env=dict(KR_ENV, MU2EDAQ_DOTFILES_KRB_COLLECTION_WINDOW="900"),
+        caches={KR: (h.PERSON_P, "fFRIA", 600)}, login=True, kinit=OWN_KINIT, destroyed=[""], person=True),
+    Row("keyring-forwarded-purge-never", env=dict(KR_ENV, MU2EDAQ_DOTFILES_KRB_PURGE_SHARED="never"),
+        caches={KR: (h.PERSON_P, "fFRIA", 5)}, login=True, kinit=OWN_KINIT, destroyed=[""], person=True,
+        notes=[r"KRB_PURGE_SHARED=never: the forwarded ticket of %s in the shared cache was destroyed anyway$"
+               % h.PERSON]),
+    Row("keyring-forwarded-purge-person", env=dict(KR_ENV, MU2EDAQ_DOTFILES_KRB_PURGE_SHARED="person"),
+        caches={KR: (h.PERSON_P, "fFRIA", 5)}, login=True, kinit=OWN_KINIT, destroyed=[""], person=True),
+    Row("keyring-not-forwarded", env=dict(KR_ENV), caches={KR: (h.PERSON_P, "FRIA", 5)},
+        login=True, kinit=OWN_KINIT, destroyed=[""]),
+    Row("keyring-stale", env=dict(KR_ENV), caches={KR: (h.PERSON_P, "fFRIA", 600)},
+        login=True, kinit=OWN_KINIT, destroyed=[""]),
+    Row("keyring-ticket-from-the-future", env=dict(KR_ENV), caches={KR: (h.PERSON_P, "fFRIA", -300)},
+        login=True, kinit=OWN_KINIT, destroyed=[""]),
+    Row("keyring-no-ssh-connection", env={"SHIM_KRB5_DEFAULT_CC": KR}, caches={KR: (h.PERSON_P, "fFRIA", 5)},
+        login=True, kinit=OWN_KINIT, destroyed=[""]),
+    Row("keyring-non-login-shell", env=dict(KR_ENV), caches={KR: (h.PERSON_P, "fFRIA", 5)},
+        login=False, kinit=None, destroyed=[""]),
+    Row("keyring-knob-off", env=dict(KR_ENV, MU2EDAQ_DOTFILES_KRB_COLLECTION_PERSON="off"),
+        caches={KR: (h.PERSON_P, "fFRIA", 5)}, login=True, kinit=OWN_KINIT, destroyed=[""]),
+    Row("keyring-identity-auto-off", env=dict(KR_ENV, MU2EDAQ_DOTFILES_IDENTITY_AUTO="off"),
+        caches={KR: (h.PERSON_P, "fFRIA", 5)}, login=True, kinit=OWN_KINIT, destroyed=[""]),
+    Row("keyring-group-principal", env=dict(KR_ENV), caches={KR: (h.GROUP_P, "fFRIA", 5)},
+        login=True, kinit=OWN_KINIT, destroyed=[""]),
+    Row("keyring-empty", env=dict(KR_ENV), login=True, kinit=OWN_KINIT, destroyed=[""]),
+    Row("keyring-purge-never-not-forwarded", env=dict(KR_ENV, MU2EDAQ_DOTFILES_KRB_PURGE_SHARED="never"),
+        caches={KR: (h.PERSON_P, "FRIA", 5)}, login=True, kinit=OWN_KINIT, kept=[KR]),
+    Row("plain-shared-file-forwarded-is-no-collection",
+        env={"SSH_CONNECTION": SSH_CONN, "KRB5CCNAME": h.SHARED}, caches={h.SHARED: (h.PERSON_P, "fFRIA", 5)},
+        login=True, kinit=OWN_KINIT, destroyed=[h.SHARED]),
+    Row("default-file-forwarded-is-no-collection", env={"SSH_CONNECTION": SSH_CONN},
+        caches={h.SHARED: (h.PERSON_P, "fFRIA", 5)}, login=True, kinit=OWN_KINIT, destroyed=[""]),
 ]
 
 
@@ -222,8 +275,9 @@ def _setup(row, tmp_path, shim_env):
     krb_root = tmp_path / "krb"
     env_in = {k: _subst(v, tmp_path) for k, v in row.env.items()}
     env = h.base_env(tmp_path, home, shim_env["SHIM_LOG"], env_in)
-    for cc, principal in row.caches.items():
-        h.write_cache(krb_root, _subst(cc, tmp_path), principal)
+    for cc, spec in row.caches.items():
+        principal, flags, age = spec if isinstance(spec, tuple) else (spec, None, 0)
+        h.write_cache(krb_root, _subst(cc, tmp_path), principal, flags=flags, age=age)
     answer = tmp_path / "login.json"
     answer.write_text('{"request_id":"r1","auth":{"client_token":"%s","accessor":"a1","policies":["p"]}}\n'
                       % h.TOKEN)
@@ -298,7 +352,7 @@ def test_decision_table(row, consumer, rt, tmp_path, shim_env):
     assert [c["env"]["KRB5CCNAME"] for c in kdestroys] == [cc or None for cc in row.destroyed]
     for cc in row.destroyed:
         if cc.startswith("FILE:") or cc == "":
-            path = h.cache_path(krb_root, cc or h.SHARED)
+            path = h.cache_path(krb_root, cc or env_in.get("SHIM_KRB5_DEFAULT_CC", h.SHARED))
             assert not path.exists(), path
     for cc in row.kept:
         assert h.cache_path(krb_root, _subst(cc, tmp_path)).exists(), cc
@@ -324,7 +378,7 @@ def test_decision_table(row, consumer, rt, tmp_path, shim_env):
         assert out.get("VAULT_TOKEN") == out.get("BAO_TOKEN") == h.TOKEN
         assert out.get("MU2EDAQ_VAULT_TTY") == h.TTY
         assert len(curls) == 1
-        assert curls[0]["env"]["KRB5CCNAME"] == h.DELEGATED
+        assert curls[0]["env"]["KRB5CCNAME"] == row.vault_cc
         assert curls[0]["argv"][:1] == ["-q"] and "--negotiate" in curls[0]["argv"]
         assert curls[0]["argv"][-1] == h.VAULT_ADDR + "/v1/auth/kerberos/login"
         seq = [c["cmd"] for c in calls]
