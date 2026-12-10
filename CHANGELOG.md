@@ -3,7 +3,10 @@
 All notable changes to mu2edaq-bootstrap. Versions are strict, annotated, GPG-signed tags `vX.Y.Z` whose `VERSION`
 file equals the tag (decisions D20, D21); see `docs/OPERATIONS.md` section 4 for cutting a release.
 
-## [Unreleased] - 0.9.2
+## [0.9.2] - 2026-12-10
+
+Contract 1.7. Fixes the capture of the person from a forwarded login ticket (found on canary C-03); the rest of the
+runtime is unchanged from 0.9.1. Canary accounts on 0.9.0/0.9.1 are offered it at login.
 
 ### Person capture from the forwarded login ticket (contract 1.7 (krb))
 
