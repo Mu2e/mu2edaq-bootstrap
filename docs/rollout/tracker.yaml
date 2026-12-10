@@ -99,15 +99,15 @@ phases:
       - "Report defects found: a missing home reported as E_TOOL_BROKEN; openbao probe gives no reason (unreachable from every host but mgr-01). Fixed in contract 1.6 (report): I_NO_HOME/E_HOME_MISSING, vault.reason, the ssh class follows the home domain (mu2egateway* -> mc2, captain 2026-12-09), deploy refuses and the report flags a domain over two ssh classes (W_DOMAIN_MIXED_SSH_CLASS, 50 codes), an unenterable home is E_HOME_NOT_OWNED/E_HOME_NOT_WRITABLE."
   - id: P5
     name: Canaries and pause for the user (G3)
-    status: in-progress
+    status: done
     summary: Canaries C-01..C-06 incl. rollback and update drills; the user runs the canary checklist and gives go/no-go. D22/D23 re-confirmed here.
     details:
       - "C-01..C-06 passed (2026-12-10). Canary decision go 05:15Z after the user's checklist; D22/D23 confirmed. Defects found and fixed on the way: the verify timeout (10 s floor, 0.9.1), person capture from sshd's real cache name (0.9.2)."
-      - "All three canaries on v0.9.2 since 13:39Z (run 20261210T133827Z-install-649d); G3 needs 24 h without problems on it: waves no earlier than 2026-12-11 13:40Z."
+      - "All three canaries on v0.9.2 since 13:39Z (run 20261210T133827Z-install-649d). G3 passed 2026-12-10: the user approved after the pause and waived the 24 h soak (user decision); waves start now."
 
   - id: P6
     name: Waves and close-out (G4.n, G5)
-    status: pending
+    status: in-progress
     summary: Seven waves (DESIGN C.7), then shifter-tools v2.0.0, trigger-cluster and batch-queues switches, superproject docs, signed v1.0.0, final pointer bump, tracker closed.
 
 gates:
@@ -130,7 +130,7 @@ gates:
       output from non-interactive shells. tcsh works.
   - id: G3
     phase: P5
-    status: in-progress
+    status: pass
     criteria: >-
       C-01..C-06 pass. The user approves after the pause. 24 h with no problems. Then shifter-tools v2.0.0 plus the
       trigger-cluster and batch-queues switches.
