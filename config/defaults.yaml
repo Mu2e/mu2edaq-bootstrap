@@ -18,7 +18,7 @@ interactive:              # INTERACTIVE phase and helpers
   KRB_REALM: FNAL.GOV
   KRB_TIMEOUT: "5"
   KRB_COLLECTION_PERSON: ssh-login  # ssh-login | off   person from a KEYRING/KCM collection (1.7 krb collections)
-  KRB_COLLECTION_WINDOW: "120"      # seconds a delegated ticket counts as this login's
+  KRB_COLLECTION_WINDOW: "0"        # > 0: max age (s) of that forwarded ticket; 0: no age check
   IDENTITY_AUTO: "on"
   IDENTITY_BIND: tty      # tty | off                       (D23 default)
   VAULT_ADDR: "https://mu2e-mgr-01.fnal.gov:8200"

@@ -161,9 +161,10 @@ def test_cc_collection_ticket(shell, year4, rt, env, tmp_path):
     for flags, want in (("FRIA", 1), ("fFRIA", 0), ("f", 0), ("FfI", 0), ("PRIA", 1), ("", 1)):
         h.write_cache(krb_root, COLL, h.PERSON_P, flags=flags, age=3)
         assert run("").startswith("rc=%d" % want), flags
-    # age against the window (default 120 s, at most 60 s ahead)
-    for age, window, want in ((119, None, 0), (200, None, 1), (200, "300", 0), (-30, None, 0), (-300, None, 1),
-                              (3, "junk", 0), (200, "0", 1)):
+    # age: no check by default (0); with a window > 0 at most that old and at most 60 s ahead
+    for age, window, want in ((119, None, 0), (200, None, 0), (1300, None, 0), (-300, None, 0), (200, "0", 0),
+                              (3, "junk", 0), (119, "120", 0), (200, "120", 1), (200, "300", 0), (-30, "120", 0),
+                              (-300, "120", 1)):
         h.write_cache(krb_root, COLL, h.PERSON_P, flags="fFRIA", age=age)
         assert run("", window).startswith("rc=%d" % want), (age, window)
     # no cache, or the default cache is not a collection
@@ -358,3 +359,31 @@ def test_hermetic_nothing_in_the_real_tmp_or_home(tmp_path, shim_env):
     # every cache the helpers touched was under the private Kerberos root
     made = sorted(p.name for p in (krb / "tmp").iterdir())
     assert made and all(n.startswith("krb5cc_%s_mu2e_" % uid) for n in made), made
+
+
+# The live layout of MIT klist -f on AlmaLinux 10.3 (mu2e-mc1-worker-17, 2026-12-10, LC_ALL=C, after ssh -K):
+# a two-digit year, no "renew until", the flags alone on the next line. The start time there was 21 min old.
+LIVE_EL10_KLIST = """Ticket cache: KEYRING:persistent:%(uid)s:%(uid)s
+Default principal: %(p)s
+
+Valid starting     Expires            Service principal
+12/10/26 07:31:50  12/11/26 09:30:16  krbtgt/FNAL.GOV@FNAL.GOV
+\tFlags: FfAT
+"""
+
+
+@pytest.mark.parametrize("shell", SHELLS, ids=[s[0] for s in SHELLS])
+def test_cc_collection_ticket_live_el10_layout(shell, rt, env, tmp_path):
+    """The exact klist -f output of a fresh ssh -K login on mu2e-mc1-worker-17: captured with the default (no age
+    check); with a 120 s window the old start time is refused."""
+    bin_dir = tmp_path / "livebin"
+    bin_dir.mkdir()
+    text = LIVE_EL10_KLIST % {"uid": h.UID, "p": h.PERSON_P}
+    (bin_dir / "klist").write_text("#!/bin/sh\nprintf '%s' " + h.sq(text.replace("\\t", "\t")) + "\n")
+    (bin_dir / "klist").chmod(0o755)
+    e = dict(env, PATH="%s:%s" % (bin_dir, env["PATH"]))
+    body = "df_cc_collection_ticket '' %s; echo \"rc=$? p=$df_cc_coll_principal\"" % h.sq(h.UID)
+    rc, out, err = _lib(shell[1], rt, body, e)
+    assert rc == 0 and out.strip() == "rc=0 p=" + h.PERSON_P, (out, err)
+    rc, out, err = _lib(shell[1], rt, body, dict(e, MU2EDAQ_DOTFILES_KRB_COLLECTION_WINDOW="120"))
+    assert rc == 0 and out.strip().startswith("rc=1"), (out, err)

@@ -171,8 +171,9 @@ when its krbtgt ticket is the one sshd just delegated: forwarded (flag
 .B f
 in
 .BR "klist \-f" )
-and started within
-.BR KRB_COLLECTION_WINDOW .
+and, with a positive
+.BR KRB_COLLECTION_WINDOW ,
+started within it.
 The cache is then destroyed whatever
 .B KRB_PURGE_SHARED
 says.
@@ -183,10 +184,13 @@ Any value other than
 counts as
 .BR off .
 .TP
-.BR KRB_COLLECTION_WINDOW " (120)"
-Seconds before now that the start time of that ticket may lie (and at most 60 s
-after it).
-0 or a non-integer falls back to 120.
+.BR KRB_COLLECTION_WINDOW " (0)"
+0: no age check.
+A positive number: seconds before now that the start time of that ticket may
+lie (and at most 60 s after it).
+A non-integer counts as 0.
+A forwarded ticket keeps the start time of the client's first forward, so a
+window can refuse a fresh login.
 .TP
 .BR IDENTITY_AUTO " (on)"
 Capture the person from the delegated login ticket (and from the collection

@@ -18,8 +18,9 @@ unchanged.
   AlmaLinux 10.3, no `default_ccache_name`) use sshd's per-login FILE cache and were fine since 0.9.2.
 - **Rule.** In a login shell with `SSH_CONNECTION` set, `IDENTITY_AUTO=on` and `KRB_COLLECTION_PERSON=ssh-login`
   (new, default), a shared KEYRING/KCM collection cache whose primary krbtgt ticket belongs to a person, carries the
-  FORWARDED flag (`klist -f`, `f`; a person's own `kinit` has none) and started at most `KRB_COLLECTION_WINDOW` s ago
-  (new, default 120; and at most 60 s ahead) is treated like the `delegated` row: the person is captured, Vault login
+  FORWARDED flag (`klist -f`, `f`; a person's own `kinit` has none) is treated like the `delegated` row (with
+  `KRB_COLLECTION_WINDOW` > 0, new, default 0, also only if it started at most that many seconds ago; the live
+  forwarded TGT on worker-17 was 21 min old on a fresh login, so no age check by default): the person is captured, Vault login
   if on, the cache destroyed, a private cache and the group kinit. The cache is destroyed also under
   `KRB_PURGE_SHARED=never`, with a note. Every other case keeps the shared behaviour and captures nobody. A plain
   `FILE:/tmp/krb5cc_<uid>` is not a collection. Non-interactive shells are untouched.

@@ -73,8 +73,9 @@ decisions of 2026-12-09 in INTERFACES §17.1 (and B.15 below for the release-key
 - mu2e-mc1-cr-04: AlmaLinux 10.3, no `default_ccache_name`: a per-login FILE cache, like EL9.
 - Decision (user, 2026-12-10): the runtime supports the mix; the hosts are not changed. A collection cache holds
   tickets of earlier logins too (the persistent keyring outlives sessions), so the capture needs more than the cache
-  class: the forwarded flag (sshd's delegation; a person's own `kinit` lacks it) and a start time within
-  `KRB_COLLECTION_WINDOW` (120 s). INTERFACES §10 has the rule.
+  class: the forwarded flag (sshd's delegation; a person's own `kinit` lacks it). A start-time window was planned but
+  is off by default (`KRB_COLLECTION_WINDOW=0`): a forwarded TGT keeps the start time of the client's first forward
+  (21 min old on a fresh login to worker-17). INTERFACES §10 has the rule.
 - **Residual risk.** Two people logging in to the same account on the same host within the window: the primary
   cache is the latest login's, so the earlier login's shell may capture the later person. Bounded by the window, by
   the tty/session binding (D23, the identity never leaves that terminal) and removable with

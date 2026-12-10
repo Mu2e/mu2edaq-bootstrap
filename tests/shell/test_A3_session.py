@@ -239,10 +239,14 @@ ROWS = [
         caches={KR: (h.PERSON_P, "fFRIA", 5)}, login=True, kinit=OWN_KINIT, destroyed=[""], person=True),
     Row("keyring-not-forwarded", env=dict(KR_ENV), caches={KR: (h.PERSON_P, "FRIA", 5)},
         login=True, kinit=OWN_KINIT, destroyed=[""]),
-    Row("keyring-stale", env=dict(KR_ENV), caches={KR: (h.PERSON_P, "fFRIA", 600)},
-        login=True, kinit=OWN_KINIT, destroyed=[""]),
-    Row("keyring-ticket-from-the-future", env=dict(KR_ENV), caches={KR: (h.PERSON_P, "fFRIA", -300)},
-        login=True, kinit=OWN_KINIT, destroyed=[""]),
+    # the age check is opt-in (KRB_COLLECTION_WINDOW > 0; default 0): live mu2e-mc1-worker-17 showed a forwarded
+    # TGT 21 min old on a fresh login (the client reuses the start time of its first forward)
+    Row("keyring-forwarded-old-start-default", env=dict(KR_ENV), caches={KR: (h.PERSON_P, "fFRIA", 1300)},
+        login=True, kinit=OWN_KINIT, destroyed=[""], person=True),
+    Row("keyring-stale", env=dict(KR_ENV, MU2EDAQ_DOTFILES_KRB_COLLECTION_WINDOW="120"),
+        caches={KR: (h.PERSON_P, "fFRIA", 600)}, login=True, kinit=OWN_KINIT, destroyed=[""]),
+    Row("keyring-ticket-from-the-future", env=dict(KR_ENV, MU2EDAQ_DOTFILES_KRB_COLLECTION_WINDOW="120"),
+        caches={KR: (h.PERSON_P, "fFRIA", -300)}, login=True, kinit=OWN_KINIT, destroyed=[""]),
     Row("keyring-no-ssh-connection", env={"SHIM_KRB5_DEFAULT_CC": KR}, caches={KR: (h.PERSON_P, "fFRIA", 5)},
         login=True, kinit=OWN_KINIT, destroyed=[""]),
     Row("keyring-non-login-shell", env=dict(KR_ENV), caches={KR: (h.PERSON_P, "fFRIA", 5)},

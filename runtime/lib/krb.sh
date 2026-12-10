@@ -28,8 +28,8 @@
 #                                Status 0 and df_cc_coll_principal set when the shared cache CCNAME
 #                                is a KEYRING/KCM collection whose primary cache holds a krbtgt
 #                                ticket with the FORWARDED flag (klist -f, flags field has f) that
-#                                started at most KRB_COLLECTION_WINDOW seconds ago (and at most 60 s
-#                                ahead): the ticket sshd delegated to this login (1.7 (krb
+#                                started within KRB_COLLECTION_WINDOW seconds if that is > 0 (default
+#                                0: no age check): the ticket sshd delegated to this login (1.7 (krb
 #                                collections)). The principal is not judged here (df_is_person).
 #   df_is_person PRINCIPAL       Status 0 if PRINCIPAL is <name>@<KRB_REALM> where <name> matches
 #                                [A-Za-z0-9_][A-Za-z0-9._-]* (so it has no "/") and is not a group
@@ -317,8 +317,10 @@ _df_cc_klist_epoch() {
 # KCM:<uid>[:...] or KCM:. One klist -f under LC_ALL=C, bounded by df_krb_cache_to. Conditions:
 #   - the krbtgt/<realm>@<realm> line is followed by a MIT "Flags:" field containing f (forwarded;
 #     a person's own kinit has no f: the flag tells sshd's delegation apart);
-#   - its "Valid starting" time is at most KRB_COLLECTION_WINDOW seconds (default 120) before now
-#     and at most 60 s after it: an older ticket in the persistent keyring is an earlier login's.
+#   - with KRB_COLLECTION_WINDOW > 0 only: its "Valid starting" time is at most that many seconds
+#     before now and at most 60 s after it. Default 0 (no age check): a forwarded TGT keeps the start
+#     time of the client's first forward (macOS reuses it; live mu2e-mc1-worker-17, 2026-12-10: 21 min
+#     old on a fresh login), so the age does not tell this login's ticket from an earlier one.
 # The caller has already checked SSH_CONNECTION, --login, IDENTITY_AUTO and the knob.
 # df_cc_coll_principal is an output, read by the calling helper.
 # shellcheck disable=SC2034
@@ -333,8 +335,8 @@ df_cc_collection_ticket() {
     *) return 1 ;;
   esac
   df_krb_timeout
-  _df_cc_win=${MU2EDAQ_DOTFILES_KRB_COLLECTION_WINDOW:-120}
-  case $_df_cc_win in '' | *[!0-9]* | 0) _df_cc_win=120 ;; esac
+  _df_cc_win=${MU2EDAQ_DOTFILES_KRB_COLLECTION_WINDOW:-0}
+  case $_df_cc_win in '' | *[!0-9]*) _df_cc_win=0 ;; esac
   _df_cc_realm=${MU2EDAQ_DOTFILES_KRB_REALM:-FNAL.GOV}
   _df_cc_out=$(
     LC_ALL=C
@@ -382,10 +384,12 @@ df_cc_collection_ticket() {
     '') case $_df_cc_name in KEYRING:* | KCM:*) ;; *) return 1 ;; esac ;;
   esac
   case $_df_cc_fl in *f*) ;; *) return 1 ;; esac
-  _df_cc_klist_epoch "$_df_cc_d" "$_df_cc_t" || return 1
-  _df_cc_now=$(df_now) || return 1
-  _df_cc_age=$((_df_cc_now - _df_ke_epoch))
-  [ "$_df_cc_age" -ge -60 ] && [ "$_df_cc_age" -le "$_df_cc_win" ] || return 1
+  if [ "$_df_cc_win" -gt 0 ]; then
+    _df_cc_klist_epoch "$_df_cc_d" "$_df_cc_t" || return 1
+    _df_cc_now=$(df_now) || return 1
+    _df_cc_age=$((_df_cc_now - _df_ke_epoch))
+    [ "$_df_cc_age" -ge -60 ] && [ "$_df_cc_age" -le "$_df_cc_win" ] || return 1
+  fi
   df_cc_coll_principal=$_df_cc_p
   return 0
 }
