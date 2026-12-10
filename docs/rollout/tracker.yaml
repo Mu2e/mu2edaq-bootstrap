@@ -356,8 +356,8 @@ tests:
     name: Canaries
     items:
       - {id: C-01, covers: "mu2eextmon on the mgr-01 NFS domain, with every MC-2 member verified", status: pending}
-      - {id: C-02, covers: "mu2etem on mc1-worker-16, root path", status: pending}
-      - {id: C-03, covers: mu2eshift on mc1-cr-04, status: pending}
+      - {id: C-02, covers: "mu2etem on mc1-worker-16, root path", status: pending, note: "home is MC-1 /nfshome (every mounting worker verified); its ~/.ssh/config is a strict subset of the managed mc1 config"}
+      - {id: C-03, covers: mu2eshift on mc1-cr-04, status: pending, note: "user kept cr-04 (2026-12-10) although 1 mu2eshift session is active; its .bashrc is the 8e2f3d4 template plus a PATH line the runtime covers; today every non-interactive ssh there prints .local/bin/env: No such file (unguarded line 66), which the install removes"}
       - {id: C-04, covers: the user's canary checklist (DESIGN C.6), status: pending}
       - {id: C-05, covers: rollback drill, status: pending}
       - {id: C-06, covers: "update drill: v0.9.1 offered at login", status: pending}

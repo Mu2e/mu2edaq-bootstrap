@@ -201,8 +201,8 @@ footer{color:var(--muted);font-size:.85rem;padding:2rem 1rem}
 <thead><tr><th scope="col">ID</th><th scope="col">Covers</th><th scope="col">Status</th></tr></thead>
 <tbody>
 <tr><th scope="row">C-01</th><td>mu2eextmon on the mgr-01 NFS domain, with every MC-2 member verified</td><td><span class="chip tone-idle">pending</span></td></tr>
-<tr><th scope="row">C-02</th><td>mu2etem on mc1-worker-16, root path</td><td><span class="chip tone-idle">pending</span></td></tr>
-<tr><th scope="row">C-03</th><td>mu2eshift on mc1-cr-04</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">C-02</th><td>mu2etem on mc1-worker-16, root path <small>home is MC-1 /nfshome (every mounting worker verified); its ~/.ssh/config is a strict subset of the managed mc1 config</small></td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">C-03</th><td>mu2eshift on mc1-cr-04 <small>user kept cr-04 (2026-12-10) although 1 mu2eshift session is active; its .bashrc is the 8e2f3d4 template plus a PATH line the runtime covers; today every non-interactive ssh there prints .local/bin/env: No such file (unguarded line 66), which the install removes</small></td><td><span class="chip tone-idle">pending</span></td></tr>
 <tr><th scope="row">C-04</th><td>the user&#x27;s canary checklist (DESIGN C.6)</td><td><span class="chip tone-idle">pending</span></td></tr>
 <tr><th scope="row">C-05</th><td>rollback drill</td><td><span class="chip tone-idle">pending</span></td></tr>
 <tr><th scope="row">C-06</th><td>update drill: v0.9.1 offered at login</td><td><span class="chip tone-idle">pending</span></td></tr>
