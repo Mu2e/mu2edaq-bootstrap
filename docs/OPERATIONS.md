@@ -150,10 +150,17 @@ S-07 g2gateway01, S-08 bundle transport (`--transport bundle`), S-10 `install --
 ### 1.5 Canary and decision (C-01..C-06, gate G3) [operator]
 
 ```sh
-bin/mu2edaq-dotfiles-deploy canary --targets mu2eextmon@mu2e-mgr-01       # C-01: the NFS domain, every MC-2 member verified
-bin/mu2edaq-dotfiles-deploy canary --targets mu2etem@mu2e-mc1-worker-16    # C-02: root path; NFS home (/nfshome)
-bin/mu2edaq-dotfiles-deploy canary --targets mu2eshift@mu2e-mc1-cr-04      # C-03: console
+bin/mu2edaq-dotfiles-deploy canary --version v0.9.0 --targets \
+  mu2eextmon@mu2e-mgr-01,mu2eextmon@mu2e-trk-01,mu2eextmon@mu2egateway01,\
+mu2etem@mu2e-mc1-worker-16,mu2etem@mu2e-mc1-worker-05,mu2eshift@mu2e-mc1-cr-04     # C-01..C-03, one run
 ```
+
+A home domain's members are only the **selected** targets that share the home: a canary that names the primary
+alone installs and verifies there only. Name member hosts known to mount the home (the baseline report's
+`home_stat.fs_source` and inode) next to the primary; run `--dry-run` first and check that every member shows
+ROLE `member` and PLAN `verify`, never a second `primary`. Members are verified with the class's access order:
+`mc2` and `gateway` are login-only, so a member whose account does not authorize the operator's principal is
+blocked `E_AUTH_DENIED` (2026-12-10: mu2eextmon on mu2e-trk-01 and mu2egateway01).
 
 C-02's home is on the MC-1 NFS share (`mu2e-mc1-worker-17.fnal.gov:/nfshome`, DESIGN A.2), so the canary reaches
 mu2etem on every MC-1 worker that mounts it, not only on mu2e-mc1-worker-16.
