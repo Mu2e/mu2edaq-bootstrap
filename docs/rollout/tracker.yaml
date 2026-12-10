@@ -370,7 +370,7 @@ tests:
     items:
       - {id: F-W1, covers: "MC-1 /nfshome (all 18 workers; replaces the per-worker W1/W2 of the plan: one NFS home)", status: pass, note: "run 20261210T145246Z-install-W1-3072, v0.9.2: 12 accounts installed on mu2e-mc1-worker-17 (the NFS server), 221 member verifications on 18 workers, mu2etem current; every install smoke-tested and verified; legacy templates, .gitconfig and .ssh/config backed up for review; no secrets; updated to v0.9.3 (run 20261210T205337Z-update-a17e: 13 installed on worker-17, 221 verified), person capture confirmed by the user on the workers"}
       - {id: F-W2, covers: "g2gateway01-02 (mu2edaq, mu2eshift)", status: pending}
-      - {id: F-W3, covers: MC-2 subsystem accounts, status: pending}
+      - {id: F-W3, covers: MC-2 subsystem accounts, status: pass, note: "v0.9.3 on the mgr-01 home (runs 20261210T215911Z-install-W2-c035 and 20261210T221835Z-install-W2-2ffa): mu2ecalo, mu2ecrv, mu2edb, mu2edcs, mu2ehwdev, mu2eraw, mu2estm, mu2etrig, mu2etrk installed once on mu2e-mgr-01 (mu2eextmon already current), verified on 30 member hosts incl. mu2egateway01/02. Hand edits carried into ~/.mu2edaq/local/ first (adopt-mgr01.sh, user-approved review; set_GIT_ID and the klist GIT_SSH_COMMAND dropped). mu2ecrv first failed safely (exit 4: ~/.gitconfig root:root 0640, unreadable); the user chowned it, reinstalled. Unverified members: calo-01, trk-09, trk-14 (changed host keys), cfo-02, crv-02, crv-03, worker-03 (forward refused by mu2egateway01), dl-01 (port 22 timeout), mu2egateway03 (no DNS)"}
       - {id: F-W4, covers: "mu2edaq, mu2eshift and mu2ecr01-06, outside data taking", status: pending}
       - {id: F-VNC, covers: restart a spare VNC display after wave 4, status: pending}
       - {id: F-W5, covers: consoles, status: pending}
@@ -583,6 +583,11 @@ risks:
     risk: "Root-owned homes on some MC-1 workers block a login-mode install (Oct 2026 survey; MC-1 homes are NFS now, recheck at S-09)."
     mitigation: Root fallback path (H-11, S-03r); Ansible fix_home_ownership listed as a G1 blocker.
     owner: C, captain (G1)
+    status: open
+  - id: R12
+    risk: "A file the installer must back up is unreadable by the account (mu2ecrv ~/.gitconfig root:root 0640): install stops at the backup step (exit 4, nothing switched), after clone and smoke tests; the baseline report did not show it."
+    mitigation: "Follow-up: an install pre-check that names unreadable legacy files before the smoke tests, and a report warning for them; meanwhile the operator fixes ownership (diagnose-only rule does not cover ordinary dotfiles)."
+    owner: captain
     status: open
   - id: R11
     risk: "Mixed Kerberos client configs: mc1-worker-17/18 (AlmaLinux 10.3) set default_ccache_name = KEYRING:persistent:%{uid}, so sshd puts every login's forwarded ticket into the account-wide keyring and no person is captured (v0.9.2); other hosts use per-login FILE caches."
