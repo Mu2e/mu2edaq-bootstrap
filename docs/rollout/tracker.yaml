@@ -368,7 +368,7 @@ tests:
   - group: F
     name: Fleet waves (each wave runs --dry-run, install --wave Wn, the report, then its G4.n gate)
     items:
-      - {id: F-W1, covers: "MC-1 /nfshome (all 18 workers; replaces the per-worker W1/W2 of the plan: one NFS home)", status: pass, note: "run 20261210T145246Z-install-W1-3072, v0.9.2: 12 accounts installed on mu2e-mc1-worker-17 (the NFS server), 221 member verifications on 18 workers, mu2etem current; every install smoke-tested and verified; legacy templates, .gitconfig and .ssh/config backed up for review; no secrets"}
+      - {id: F-W1, covers: "MC-1 /nfshome (all 18 workers; replaces the per-worker W1/W2 of the plan: one NFS home)", status: pass, note: "run 20261210T145246Z-install-W1-3072, v0.9.2: 12 accounts installed on mu2e-mc1-worker-17 (the NFS server), 221 member verifications on 18 workers, mu2etem current; every install smoke-tested and verified; legacy templates, .gitconfig and .ssh/config backed up for review; no secrets; updated to v0.9.3 (run 20261210T205337Z-update-a17e: 13 installed on worker-17, 221 verified), person capture confirmed by the user on the workers"}
       - {id: F-W2, covers: "g2gateway01-02 (mu2edaq, mu2eshift)", status: pending}
       - {id: F-W3, covers: MC-2 subsystem accounts, status: pending}
       - {id: F-W4, covers: "mu2edaq, mu2eshift and mu2ecr01-06, outside data taking", status: pending}
@@ -588,7 +588,7 @@ risks:
     risk: "Mixed Kerberos client configs: mc1-worker-17/18 (AlmaLinux 10.3) set default_ccache_name = KEYRING:persistent:%{uid}, so sshd puts every login's forwarded ticket into the account-wide keyring and no person is captured (v0.9.2); other hosts use per-login FILE caches."
     mitigation: "User decision 2026-12-10: support mixed hosts in the runtime (0.9.3): capture the person from a shared KEYRING/KCM collection only on an ssh login shell, for a person's forwarded TGT issued within KRB_COLLECTION_WINDOW (120 s), then purge; knob KRB_COLLECTION_PERSON=off disables it. Residual: two people logging in to one account on one host within the window."
     owner: captain (runtime), user (decision)
-    status: open
+    status: mitigated
   - id: R10
     risk: "openbao on mu2e-mgr-01:8200 answers only on mgr-01 itself: unreachable from trk-01, mu2egateway01, mc1-worker-05 and mc1-cr-01 (S-09b); from mu2edaq04 the new probe says timeout (curl exit 28), i.e. packets dropped by a firewall, not TLS."
     mitigation: "VAULT_LOGIN/VAULT_SECRETS stay off; the report now records the reason (dns/refused/timeout/tls); then open 8200/tcp to the DAQ subnets or fix CA trust before U1 matters."
