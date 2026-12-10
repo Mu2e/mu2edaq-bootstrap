@@ -99,7 +99,7 @@ phases:
       - "Report defects found: a missing home reported as E_TOOL_BROKEN; openbao probe gives no reason (unreachable from every host but mgr-01). Fixed in contract 1.6 (report): I_NO_HOME/E_HOME_MISSING, vault.reason, the ssh class follows the home domain (mu2egateway* -> mc2, captain 2026-12-09), deploy refuses and the report flags a domain over two ssh classes (W_DOMAIN_MIXED_SSH_CLASS, 50 codes), an unenterable home is E_HOME_NOT_OWNED/E_HOME_NOT_WRITABLE."
   - id: P5
     name: Canaries and pause for the user (G3)
-    status: pending
+    status: in-progress
     summary: Canaries C-01..C-06 incl. rollback and update drills; the user runs the canary checklist and gives go/no-go. D22/D23 re-confirmed here.
   - id: P6
     name: Waves and close-out (G4.n, G5)
@@ -126,7 +126,7 @@ gates:
       output from non-interactive shells. tcsh works.
   - id: G3
     phase: P5
-    status: pending
+    status: in-progress
     criteria: >-
       C-01..C-06 pass. The user approves after the pause. 24 h with no problems. Then shifter-tools v2.0.0 plus the
       trigger-cluster and batch-queues switches.
@@ -355,9 +355,9 @@ tests:
   - group: C
     name: Canaries
     items:
-      - {id: C-01, covers: "mu2eextmon on the mgr-01 NFS domain, with every MC-2 member verified", status: pending}
-      - {id: C-02, covers: "mu2etem on mc1-worker-16, root path", status: pending, note: "home is MC-1 /nfshome (every mounting worker verified); its ~/.ssh/config is a strict subset of the managed mc1 config"}
-      - {id: C-03, covers: mu2eshift on mc1-cr-04, status: pending, note: "user kept cr-04 (2026-12-10) although 1 mu2eshift session is active; its .bashrc is the 8e2f3d4 template plus a PATH line the runtime covers; today every non-interactive ssh there prints .local/bin/env: No such file (unguarded line 66), which the install removes"}
+      - {id: C-01, covers: "mu2eextmon on the mgr-01 NFS domain, with every MC-2 member verified", status: partial, note: "run 20261210T045850Z-canary-2e1f: installed v0.9.0 on mgr-01 (root; signature verified, smoke 88 checks, uv installed, cluster-tools t01.01.01 and shifter-tools t01.02.00 installed, nothing legacy); members trk-01 and mu2egateway01 blocked E_AUTH_DENIED (mc2/gateway are login-only and mu2eextmon does not authorize the operator)"}
+      - {id: C-02, covers: "mu2etem on mc1-worker-16, root path", status: pass, note: "same run: installed on mc1-worker-05 (root; the domain primary), member mc1-worker-16 verified (same home-id, root); ~/.ssh/config backed up for review (a subset of the managed one); bao, gh, uv in ~/.local"}
+      - {id: C-03, covers: mu2eshift on mc1-cr-04, status: pass, note: "same run: installed on cr-04 (login); .bashrc (template + PATH line) and .gitconfig ([user] block) backed up for review; bao, gh, uv in ~/.local; paused (exit 5) for the checklist"}
       - {id: C-04, covers: the user's canary checklist (DESIGN C.6), status: pending}
       - {id: C-05, covers: rollback drill, status: pending}
       - {id: C-06, covers: "update drill: v0.9.1 offered at login", status: pending}
