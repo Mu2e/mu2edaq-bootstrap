@@ -285,6 +285,7 @@ def knob_states(home):
         "SKIP": "99-none", "TRACE": "1", "BANNER": "never", "KRB": "off", "KRB_GROUP_KINIT": "never",
         "KRB_PURGE_SHARED": "never", "KRB_KEYTAB_DIR": "/opt/krb5", "KRB_FALLBACK_KEYTAB": "none",
         "KRB_PRINCIPAL": "svc/host@EXAMPLE.ORG", "KRB_REALM": "EXAMPLE.ORG", "KRB_TIMEOUT": "2",
+        "KRB_COLLECTION_PERSON": "off", "KRB_COLLECTION_WINDOW": "30",
         "IDENTITY_AUTO": "off", "IDENTITY_BIND": "off", "VAULT_ADDR": "https://vault.example:8200",
         "VAULT_KV_MOUNT": "kv", "VAULT_AUTH_PATH": "auth/x/login", "VAULT_LOGIN": "on", "VAULT_SECRETS": "on",
         "VAULT_TIMEOUT": "1", "UPDATE_MODE": "off", "UPDATE_REMOTE": "https://example.org/x.git",
