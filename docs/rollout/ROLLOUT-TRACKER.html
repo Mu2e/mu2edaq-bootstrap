@@ -67,10 +67,10 @@ footer{color:var(--muted);font-size:.85rem;padding:2rem 1rem}
 <div class="card"><h3>Phases (7)</h3><p><span class="chip tone-ok">done</span>&#160;4 <span class="chip tone-active">in-progress</span>&#160;2 <span class="chip tone-idle">pending</span>&#160;1</p></div>
 <div class="card"><h3>Gates (6)</h3><p><span class="chip tone-ok">done</span>&#160;1 <span class="chip tone-ok">pass</span>&#160;1 <span class="chip tone-active">in-progress</span>&#160;2 <span class="chip tone-idle">pending</span>&#160;2</p></div>
 <div class="card"><h3>Streams (23)</h3><p><span class="chip tone-ok">done</span>&#160;18 <span class="chip tone-idle">pending</span>&#160;4 <span class="chip tone-bad">blocked</span>&#160;1</p></div>
-<div class="card"><h3>Tests (48)</h3><p><span class="chip tone-ok">pass</span>&#160;34 <span class="chip tone-active">partial</span>&#160;2 <span class="chip tone-idle">pending</span>&#160;12</p></div>
-<div class="card"><h3>Decisions (24)</h3><p><span class="chip tone-ok">confirmed</span>&#160;22 <span class="chip tone-warn">default</span>&#160;2</p></div>
+<div class="card"><h3>Tests (48)</h3><p><span class="chip tone-ok">pass</span>&#160;35 <span class="chip tone-active">partial</span>&#160;2 <span class="chip tone-idle">pending</span>&#160;11</p></div>
+<div class="card"><h3>Decisions (24)</h3><p><span class="chip tone-ok">confirmed</span>&#160;24</p></div>
 <div class="card"><h3>Risks (10)</h3><p><span class="chip tone-active">partial</span>&#160;1 <span class="chip tone-idle">open</span>&#160;9</p></div>
-<div class="card"><h3>Needs user (10)</h3><p><span class="chip tone-ok">done</span>&#160;1 <span class="chip tone-idle">pending</span>&#160;9</p></div>
+<div class="card"><h3>Needs user (10)</h3><p><span class="chip tone-ok">done</span>&#160;3 <span class="chip tone-idle">pending</span>&#160;7</p></div>
 </div>
 <h3>Methodology</h3>
 <ul><li>Contract first: docs/INTERFACES.md is binding and wins over docs/DESIGN.md.</li><li>Parallel streams in git worktrees under mu2edaq-main/wt/, one branch per stream, merged fast-forward by the merge captain (D16).</li><li>Each stream owns a fixed set of paths; cross-ownership changes go through docs/rollout/handoff/&lt;stream&gt;.md.</li><li>Hermetic tests first (real shells in temporary HOMEs, recording shims), then a read-only baseline report, a sandbox on every host class, canaries, a pause for the user, then waves (D14).</li><li>Correctness before features: non-interactive shells run builtins only and print nothing; frozen stubs carry an out-of-band kill switch.</li></ul>
@@ -194,7 +194,7 @@ footer{color:var(--muted);font-size:.85rem;padding:2rem 1rem}
 <tr><th scope="row">S-10</th><td>deploy --dry-run across the whole fleet</td><td><span class="chip tone-idle">pending</span></td></tr>
 </tbody></table></div>
 <h3 id="tests-C">C: Canaries</h3>
-<p><span class="chip tone-ok">pass</span>&#160;2 <span class="chip tone-active">partial</span>&#160;1 <span class="chip tone-idle">pending</span>&#160;3</p>
+<p><span class="chip tone-ok">pass</span>&#160;3 <span class="chip tone-active">partial</span>&#160;1 <span class="chip tone-idle">pending</span>&#160;2</p>
 <div class="scroll" role="region" aria-labelledby="t-tests-C-cap" tabindex="0">
 <table id="t-tests-C">
 <caption id="t-tests-C-cap">Tests C</caption>
@@ -203,7 +203,7 @@ footer{color:var(--muted);font-size:.85rem;padding:2rem 1rem}
 <tr><th scope="row">C-01</th><td>mu2eextmon on the mgr-01 NFS domain, with every MC-2 member verified <small>run 20261210T045850Z-canary-2e1f: installed v0.9.0 on mgr-01 (root; signature verified, smoke 88 checks, uv installed, cluster-tools t01.01.01 and shifter-tools t01.02.00 installed, nothing legacy); members trk-01 and mu2egateway01 blocked E_AUTH_DENIED (mc2/gateway are login-only and mu2eextmon does not authorize the operator)</small></td><td><span class="chip tone-active">partial</span></td></tr>
 <tr><th scope="row">C-02</th><td>mu2etem on mc1-worker-16, root path <small>same run: installed on mc1-worker-05 (root; the domain primary), member mc1-worker-16 verified (same home-id, root); ~/.ssh/config backed up for review (a subset of the managed one); bao, gh, uv in ~/.local</small></td><td><span class="chip tone-ok">pass</span></td></tr>
 <tr><th scope="row">C-03</th><td>mu2eshift on mc1-cr-04 <small>same run: installed on cr-04 (login); .bashrc (template + PATH line) and .gitconfig ([user] block) backed up for review; bao, gh, uv in ~/.local; paused (exit 5) for the checklist</small></td><td><span class="chip tone-ok">pass</span></td></tr>
-<tr><th scope="row">C-04</th><td>the user&#x27;s canary checklist (DESIGN C.6)</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">C-04</th><td>the user&#x27;s canary checklist (DESIGN C.6) <small>user: all items passed; canary decision go 2026-12-10 05:15Z (24 h G3 clock from then)</small></td><td><span class="chip tone-ok">pass</span></td></tr>
 <tr><th scope="row">C-05</th><td>rollback drill</td><td><span class="chip tone-idle">pending</span></td></tr>
 <tr><th scope="row">C-06</th><td>update drill: v0.9.1 offered at login</td><td><span class="chip tone-idle">pending</span></td></tr>
 </tbody></table></div>
@@ -323,8 +323,8 @@ footer{color:var(--muted);font-size:.85rem;padding:2rem 1rem}
 <tr><th scope="row">D19</th><td><span class="chip tone-ok">confirmed</span></td><td>openbao kv-v2 mount mu2edaq: kerberos/&lt;identity&gt; and secrets/&lt;account&gt;/&lt;name&gt;.</td></tr>
 <tr><th scope="row">D20</th><td><span class="chip tone-ok">confirmed</span></td><td>Strict annotated vX.Y.Z tags; VERSION must equal the tag. Excluded from mu2edaq-tag-release.sh.</td></tr>
 <tr><th scope="row">D21</th><td><span class="chip tone-ok">confirmed</span></td><td>Tags are GPG-signed (B94450DBD9531A10F22952440C158B13A02A4BF4). Verification uses a private GNUPGHOME and pinned fingerprints.</td></tr>
-<tr><th scope="row">D22</th><td><span class="chip tone-warn">default</span><br><small>default — re-confirm at canary pause</small></td><td>Legacy-equivalent Kerberos (KRB_PURGE_SHARED=always, KRB_GROUP_KINIT=login). The defects are fixed.</td></tr>
-<tr><th scope="row">D23</th><td><span class="chip tone-warn">default</span><br><small>default — re-confirm at canary pause</small></td><td>Identity and Vault token are bound to the tty (IDENTITY_BIND=tty).</td></tr>
+<tr><th scope="row">D22</th><td><span class="chip tone-ok">confirmed</span><br><small>confirmed by the user at the canary pause, 2026-12-10</small></td><td>Legacy-equivalent Kerberos (KRB_PURGE_SHARED=always, KRB_GROUP_KINIT=login). The defects are fixed.</td></tr>
+<tr><th scope="row">D23</th><td><span class="chip tone-ok">confirmed</span><br><small>confirmed by the user at the canary pause, 2026-12-10</small></td><td>Identity and Vault token are bound to the tty (IDENTITY_BIND=tty).</td></tr>
 <tr><th scope="row">D24</th><td><span class="chip tone-ok">confirmed</span></td><td>YAML is rendered into runtime/generated/ at release time (tools/render-config.py, checked in CI). Install is pure POSIX sh.</td></tr>
 </tbody></table></div>
 </section>
@@ -390,14 +390,14 @@ footer{color:var(--muted);font-size:.85rem;padding:2rem 1rem}
 <tbody>
 <tr><th scope="row">U1</th><td>Set up the openbao server on mgr-01 per docs/OPENBAO.md: kv-v2 mount mu2edaq, Kerberos auth with an HTTP/mu2e-mgr-01.fnal.gov keytab, policies, entity aliases.</td><td>before VAULT_LOGIN/VAULT_SECRETS are turned on</td><td><span class="chip tone-idle">pending</span></td></tr>
 <tr><th scope="row">U2</th><td>Run migrate-keytabs --execute (mu2edaq-kerberos v1.3.0) after reviewing the dry run.</td><td>after U1</td><td><span class="chip tone-idle">pending</span></td></tr>
-<tr><th scope="row">U3</th><td>Canary go/no-go after running the DESIGN C.6 checklist.</td><td>P5 pause (G3)</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">U3</th><td>Canary go/no-go after running the DESIGN C.6 checklist.</td><td>P5 pause (G3)</td><td><span class="chip tone-ok">done</span></td></tr>
 <tr><th scope="row">U4</th><td>Schedule wave 4 (mu2edaq, mu2eshift, mu2ecr01-06) outside data taking.</td><td>before F-W4</td><td><span class="chip tone-idle">pending</span></td></tr>
 <tr><th scope="row">U6</th><td>After U1 and U2: approve merging mu2edaq-kerberos v1.3.0 to main and tagging it (power-recovery&#x27;s ticket minting then uses mgr-01).</td><td>after U2</td><td><span class="chip tone-idle">pending</span></td></tr>
 <tr><th scope="row">U7</th><td>(2026-12-09: user removed the old, stale entry) Verify mu2edaq04&#x27;s new ECDSA host key (SHA256:rhNLTjC19stI/5IQXl1eXU4oHSg5buiO22SdAp+kmCE) out of band, then ssh-keygen -R mu2edaq04.fnal.gov and rerun its baseline.</td><td>before S-08 (teststand sandbox)</td><td><span class="chip tone-ok">done</span></td></tr>
 <tr><th scope="row">U8</th><td>chmod 600 the private keys readable by others in 2 accounts on mgr-01 (W_SSH_PERMS in S-09); keys are diagnosed only, never written.</td><td>before G3</td><td><span class="chip tone-idle">pending</span></td></tr>
 <tr><th scope="row">U9</th><td>Rotate the secrets found in mu2eshift and mu2eraw login files after the install moves them to secrets.env.</td><td>after their wave</td><td><span class="chip tone-idle">pending</span></td></tr>
 <tr><th scope="row">U10</th><td>Open 8200/tcp on mu2e-mgr-01 to the DAQ hosts (or fix CA trust) once the report names the reason openbao is unreachable.</td><td>before U1 is useful</td><td><span class="chip tone-idle">pending</span></td></tr>
-<tr><th scope="row">U5</th><td>Confirm or change D22 (Kerberos purge/kinit defaults) and D23 (tty-bound identity and Vault token).</td><td>P5 pause (G3)</td><td><span class="chip tone-idle">pending</span></td></tr>
+<tr><th scope="row">U5</th><td>Confirm or change D22 (Kerberos purge/kinit defaults) and D23 (tty-bound identity and Vault token).</td><td>P5 pause (G3)</td><td><span class="chip tone-ok">done</span></td></tr>
 </tbody></table></div>
 </section>
 <section id="deviations" aria-labelledby="deviations-h">
