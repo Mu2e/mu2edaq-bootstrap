@@ -1945,7 +1945,7 @@ The owner of the remaining work is shown in brackets.
 | OD-13 | Default: readiness marker, reproduce, and fix B if the loss is real | [X] |
 | OD-14 | Default: A1's rule (the `.profile` flag); A3's documentation follows | done in 1.4 (A3 hand-off and helper; F for the user docs) |
 | OD-15 | Done: gate G1 is reset to pending and stream G1 is done; the G2/I/J/M scopes are confirmed as DESIGN C.3; the tracker artifact is published | none |
-| OD-16 | **User decision at the G3 canary pause** (D22/D23, including the shared-cache purge in VNC xterms) | — |
+| OD-16 | **Confirmed by the user at the G3 canary pause (2026-12-10):** D22 and D23 as shipped (the shared-cache purge in VNC xterms included) | none |
 
 **User decision (2026-12-09): root mode for reports and installs on mgr and mc1-worker.** `config/fleet.yaml`
 `access_order` is `[root, login]` for the `mgr` and `mc1-worker` classes (the other classes keep `[login]`). Root
@@ -1957,6 +1957,12 @@ budget every user of the gateway shares. Login stays the fallback, tried only wh
 or the reserved 103/104 on the root path), so a host that refuses root to an operator still works through the
 accounts' own `~/.k5login`; the fallback rule itself is unchanged (never after a timeout, a refusal, a dead jump or
 a throttled session). Supersedes the captain's earlier "do not change the default access order". [done in 1.6]
+
+**User decision (2026-12-10): root after a denied login on mc2 and gateway.** `access_order` is `[login, root]` for
+the `mc2` and `gateway` classes. Canary C-01 could not verify the members mu2e-trk-01 and mu2egateway01 of
+mu2eextmon's mgr-01 NFS home: those classes were login-only and mu2eextmon's `~/.k5login` does not authorize the
+operator (`E_AUTH_DENIED`). Login stays first; root is tried only after `auth_denied`, under the same fallback rule.
+Where root is not accepted either, the member stays blocked as before. [done in 1.7]
 
 **Captain decision (2026-12-09): the ssh class follows the home domain; `mu2egateway*` -> `mc2`.** The 2026-12-09
 baseline report showed mu2egateway01 mounting mu2e-mgr-01's `/home` (same inode for `~mu2edaq`), so mgr-01's

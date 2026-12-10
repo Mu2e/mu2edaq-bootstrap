@@ -13,11 +13,11 @@ access_order:                     # per host class; the next mode only after aut
   # (mu2e-mgr-01 throttles new connections from the shared gateway). Login stays the fallback for a host that
   # denies root.
   mgr: [root, login]
-  mc2: [login]
+  mc2: [login, root]               # user decision 2026-12-10: root after a denied login, so shared-home members
   mc1-worker: [root, login]
   mc1-console: [login]
   mc1-gateway: [login]
-  gateway: [login]
+  gateway: [login, root]           # whose account does not authorize the operator can still be verified (C-01)
   teststand: [login]
 limits:
   total: 12

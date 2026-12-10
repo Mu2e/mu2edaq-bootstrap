@@ -31,10 +31,10 @@ def host_of_class(cls):
         # per host; login is the fallback after auth_denied
         ("mgr", ("root", "login")),
         ("mc1-worker", ("root", "login")),
-        ("mc2", ("login",)),
+        ("mc2", ("login", "root")),  # root after a denied login (user decision 2026-12-10)
         ("mc1-console", ("login",)),
         ("mc1-gateway", ("login",)),
-        ("gateway", ("login",)),
+        ("gateway", ("login", "root")),
         ("teststand", ("login",)),
     ],
 )
