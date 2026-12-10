@@ -152,7 +152,13 @@ def test_plan_install_verify_and_report_with_the_real_tree(fleet, keys):
             or "verify" in " ".join(c["argv"])]
 
     verify = fleet.deploy("verify", "--version", "v0.9.0", *SELECT)
-    assert verify.rc == 0, verify
+    if verify.rc != 0:  # name the failing targets (pytest truncates the run's table)
+        bad = [{k: r.get(k) for k in ("target", "outcome", "code", "detail", "attempts")}
+               for r in fleet.journal(fleet.last_run()) if r.get("event") == "step" and r.get("outcome") != "verified"]
+        sessions = [{k: r.get(k) for k in ("key", "rc", "reach", "secs", "stderr_tail", "timed_out")}
+                    for r in fleet.journal(fleet.last_run()) if r.get("event") == "session" and r.get("rc")]
+        pytest.fail("verify rc %s\nsteps: %s\nsessions: %s\n%s" % (
+            verify.rc, json.dumps(bad, indent=1)[:4000], json.dumps(sessions, indent=1)[:3000], verify))
     assert set(fleet.statuses().values()) <= {"verified", "passed", "absent"}, fleet.statuses()
 
     # The report (D) stages this tree's real status on every target.
