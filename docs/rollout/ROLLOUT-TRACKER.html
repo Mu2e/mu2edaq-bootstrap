@@ -67,7 +67,7 @@ footer{color:var(--muted);font-size:.85rem;padding:2rem 1rem}
 <div class="card"><h3>Phases (7)</h3><p><span class="chip tone-ok">done</span>&#160;4 <span class="chip tone-active">in-progress</span>&#160;2 <span class="chip tone-idle">pending</span>&#160;1</p></div>
 <div class="card"><h3>Gates (6)</h3><p><span class="chip tone-ok">done</span>&#160;1 <span class="chip tone-ok">pass</span>&#160;1 <span class="chip tone-active">in-progress</span>&#160;2 <span class="chip tone-idle">pending</span>&#160;2</p></div>
 <div class="card"><h3>Streams (23)</h3><p><span class="chip tone-ok">done</span>&#160;18 <span class="chip tone-idle">pending</span>&#160;4 <span class="chip tone-bad">blocked</span>&#160;1</p></div>
-<div class="card"><h3>Tests (48)</h3><p><span class="chip tone-ok">pass</span>&#160;35 <span class="chip tone-active">partial</span>&#160;3 <span class="chip tone-idle">pending</span>&#160;10</p></div>
+<div class="card"><h3>Tests (48)</h3><p><span class="chip tone-ok">pass</span>&#160;36 <span class="chip tone-active">partial</span>&#160;2 <span class="chip tone-idle">pending</span>&#160;10</p></div>
 <div class="card"><h3>Decisions (24)</h3><p><span class="chip tone-ok">confirmed</span>&#160;24</p></div>
 <div class="card"><h3>Risks (10)</h3><p><span class="chip tone-active">partial</span>&#160;1 <span class="chip tone-idle">open</span>&#160;9</p></div>
 <div class="card"><h3>Needs user (10)</h3><p><span class="chip tone-ok">done</span>&#160;3 <span class="chip tone-idle">pending</span>&#160;7</p></div>
@@ -194,7 +194,7 @@ footer{color:var(--muted);font-size:.85rem;padding:2rem 1rem}
 <tr><th scope="row">S-10</th><td>deploy --dry-run across the whole fleet</td><td><span class="chip tone-idle">pending</span></td></tr>
 </tbody></table></div>
 <h3 id="tests-C">C: Canaries</h3>
-<p><span class="chip tone-ok">pass</span>&#160;3 <span class="chip tone-active">partial</span>&#160;2 <span class="chip tone-idle">pending</span>&#160;1</p>
+<p><span class="chip tone-ok">pass</span>&#160;4 <span class="chip tone-active">partial</span>&#160;1 <span class="chip tone-idle">pending</span>&#160;1</p>
 <div class="scroll" role="region" aria-labelledby="t-tests-C-cap" tabindex="0">
 <table id="t-tests-C">
 <caption id="t-tests-C-cap">Tests C</caption>
@@ -205,7 +205,7 @@ footer{color:var(--muted);font-size:.85rem;padding:2rem 1rem}
 <tr><th scope="row">C-03</th><td>mu2eshift on mc1-cr-04 <small>same run: installed on cr-04 (login); .bashrc (template + PATH line) and .gitconfig ([user] block) backed up for review; bao, gh, uv in ~/.local; paused (exit 5) for the checklist</small></td><td><span class="chip tone-ok">pass</span></td></tr>
 <tr><th scope="row">C-04</th><td>the user&#x27;s canary checklist (DESIGN C.6) <small>user: all items passed; canary decision go 2026-12-10 05:15Z (24 h G3 clock from then)</small></td><td><span class="chip tone-ok">pass</span></td></tr>
 <tr><th scope="row">C-05</th><td>rollback drill</td><td><span class="chip tone-idle">pending</span></td></tr>
-<tr><th scope="row">C-06</th><td>update drill: v0.9.1 offered at login <small>cr-04 moved from v0.9.0 to v0.9.1 by the login prompt (banner v0.9.1, 2026-12-10); v0.9.2 offered next. C-03 found person none after ssh -K: sshd cache name not recognised, fixed in 0.9.2</small></td><td><span class="chip tone-active">partial</span></td></tr>
+<tr><th scope="row">C-06</th><td>update drill: v0.9.1 offered at login <small>cr-04: v0.9.0 to v0.9.1 by the login prompt; v0.9.2 after a forced check (the 24 h UPDATE_INTERVAL_H had not elapsed); on v0.9.2 the user confirmed the banner shows the person after ssh -K (2026-12-10)</small></td><td><span class="chip tone-ok">pass</span></td></tr>
 </tbody></table></div>
 <h3 id="tests-F">F: Fleet waves (each wave runs --dry-run, install --wave Wn, the report, then its G4.n gate)</h3>
 <p><span class="chip tone-idle">pending</span>&#160;8</p>

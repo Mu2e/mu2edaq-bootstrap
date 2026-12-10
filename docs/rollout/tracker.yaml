@@ -360,7 +360,7 @@ tests:
       - {id: C-03, covers: mu2eshift on mc1-cr-04, status: pass, note: "same run: installed on cr-04 (login); .bashrc (template + PATH line) and .gitconfig ([user] block) backed up for review; bao, gh, uv in ~/.local; paused (exit 5) for the checklist"}
       - {id: C-04, covers: the user's canary checklist (DESIGN C.6), status: pass, note: "user: all items passed; canary decision go 2026-12-10 05:15Z (24 h G3 clock from then)"}
       - {id: C-05, covers: rollback drill, status: pending}
-      - {id: C-06, covers: "update drill: v0.9.1 offered at login", status: partial, note: "cr-04 moved from v0.9.0 to v0.9.1 by the login prompt (banner v0.9.1, 2026-12-10); v0.9.2 offered next. C-03 found person none after ssh -K: sshd cache name not recognised, fixed in 0.9.2"}
+      - {id: C-06, covers: "update drill: v0.9.1 offered at login", status: pass, note: "cr-04: v0.9.0 to v0.9.1 by the login prompt; v0.9.2 after a forced check (the 24 h UPDATE_INTERVAL_H had not elapsed); on v0.9.2 the user confirmed the banner shows the person after ssh -K (2026-12-10)"}
   - group: F
     name: Fleet waves (each wave runs --dry-run, install --wave Wn, the report, then its G4.n gate)
     items:
