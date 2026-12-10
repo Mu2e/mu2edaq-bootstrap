@@ -110,7 +110,8 @@ def test_access_login_never_uses_root(fleet):
 
 def test_root_first_default_falls_back_to_login_only_after_auth_denied(root_first):
     """The repository's config/fleet.yaml (user decision 2026-12-09): [root, login] for mgr and mc1-worker. Root
-    is tried first; login only after root was denied, never after a timeout or a dead jump; mc2 keeps [login]."""
+    is tried first; login only after root was denied, never after a timeout or a dead jump; mc2 is
+    [login, root] (2026-12-10)."""
     fleet = root_first
     result = fleet.deploy("install", "--yes", "--version", "v0.9.0", "--targets",
                           "mu2etrk@mu2e-mgr-01,mu2etrk@mu2e-mgr-02,mu2etrk@mu2e-mgr-03,mu2ecalo@mu2e-calo-08,"
@@ -134,7 +135,7 @@ def test_root_first_default_falls_back_to_login_only_after_auth_denied(root_firs
     assert [e["user"] for e in exits if e["host"] == MGR2] == ["root"]  # a timeout: no login attempt
     assert [e["user"] for e in exits if e["host"] == W07] == ["root"]  # a dead jump: no login attempt
     assert {e["user"] for e in exits if e["host"] in (MGR1, W05)} == {"root"}  # root worked: never a login
-    assert sorted(e["user"] for e in exits if e["host"] == CALO) == ["mu2ecalo", "mu2edaq", "mu2eshift"]
+    assert sorted(e["user"] for e in exits if e["host"] == CALO) == ["mu2ecalo", "mu2edaq", "mu2eshift", "root"]
     # mgr-03: root denied once (discovery), then login; later steps start with login (no denied root per step)
     assert [(e["user"], e["result"]) for e in exits if e["host"] == MGR3][:2] == [("root", "auth_denied"),
                                                                                   ("mu2edaq", "ok")]

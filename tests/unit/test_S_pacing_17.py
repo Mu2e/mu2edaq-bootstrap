@@ -320,17 +320,19 @@ def test_a_jumped_session_that_reached_the_target_proves_the_jump_host():
 
 
 def test_an_acceptance_in_another_run_counts_within_the_window(tmp_path):
-    """The g2gateway01 case: the previous runs' hops were accepted 16 s before the probe."""
+    """The g2gateway01 case: the previous runs' hops were accepted 16 s before the probe. The window is 600 clock
+    seconds (1.5 s real at the 400x clock): with 60 a slow CI runner took longer than 150 ms between the two runs
+    (CI run 48484002384, macOS)."""
     clocks = Clocks()
     path = tmp_path / "pacing.json"
     first = Pacer(Pacing(rate=0), clock=clocks.clock, wall=clocks.wall, state=PacingState(path, wall=clocks.wall))
     run_tasks([Task("hop", host="w.fnal.gov", jump="g2gateway01.fnal.gov", fn=ok)], Limits(), 30, pacer=first)
-    second = Pacer(Pacing(rate=0, window=60.0, backoff=65.0, retries=2), clock=clocks.clock, wall=clocks.wall,
+    second = Pacer(Pacing(rate=0, window=600.0, backoff=65.0, retries=2), clock=clocks.clock, wall=clocks.wall,
                    state=PacingState(path, wall=clocks.wall))
     (res,) = run_tasks([Task("probe", host="g2gateway01.fnal.gov", fn=Flaky(TIMED_OUT, 1).fn)], Limits(), 30,
                        pacer=second)
     assert res.reach == "ok" and res.throttles and res.throttles[0].reach == "timeout"
-    alone = Pacer(Pacing(rate=0, window=60.0, backoff=65.0, retries=2), clock=clocks.clock)  # no state: 1.6
+    alone = Pacer(Pacing(rate=0, window=600.0, backoff=65.0, retries=2), clock=clocks.clock)  # no state: 1.6
     (res,) = run_tasks([Task("probe", host="g2gateway01.fnal.gov", fn=Flaky(TIMED_OUT, 1).fn)], Limits(), 30,
                        pacer=alone)
     assert res.reach == "timeout" and not res.throttles
